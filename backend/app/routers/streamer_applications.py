@@ -6,12 +6,15 @@ import unicodedata
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
+from ..config import settings
+from ..core import security
 from ..core.context import actor_ip_var
 from ..core.db import tx
 from ..core.deps import Principal
+from ..core.errors import AppError
 from ..core.permissions import owner_match_visible
 from ..services import streamer_applications as applications
 from ..services.email_quota import ADDRESS
@@ -40,6 +43,8 @@ class ApplicationIn(BaseModel):
     accept_terms: StrictBool
     policy_version_id: uuid.UUID
     website: str = Field(default='', max_length=200)       # isca: pessoas não veem este campo
+    challenge: str = Field(default='', max_length=200)     # desafio anti-robô e a solução do navegador
+    solution: str = Field(default='', max_length=32)
 
     @field_validator('name')
     @classmethod
@@ -89,10 +94,43 @@ class ApplicationIn(BaseModel):
 
 
 @public.post('')
-def apply(body: ApplicationIn):
+def apply(body: ApplicationIn, background: BackgroundTasks):
+    # Sem o segredo que assina o IP do visitante, todos pareceriam o mesmo IP: melhor não receber.
+    if not settings.tdf_client_ip_secret:
+        raise AppError(503, 'applications_unavailable', 'Candidaturas indisponíveis no momento. Tente mais tarde.')
     # Robô que preenche a isca recebe a mesma resposta e nada é gravado.
     if not body.website:
-        applications.submit(body.model_dump(exclude={'website', 'accept_terms'}), actor_ip_var.get() or '-')
+        challenge, application_id = applications.submit(
+            body.model_dump(exclude={'website', 'accept_terms', 'challenge', 'solution'}), actor_ip_var.get() or '-',
+            body.challenge, body.solution)
+        if challenge:
+            return {'ok': False, 'challenge': challenge}
+        if application_id:
+            # Depois da resposta: o tempo dela não revela se o e-mail saiu.
+            background.add_task(applications.send_confirmation, application_id)
+    return {'ok': True}
+
+
+class TokenIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    token: str = Field(min_length=20, max_length=100)
+
+
+def _confirm_limit() -> None:
+    security.rate_limit(f'streamer-apply-confirm:{security.hmac_hex("streamer-apply-ip", applications.ip_group(actor_ip_var.get() or "-"))}', 30, 3600)
+
+
+@public.post('/confirm/preview')
+def confirm_preview(body: TokenIn):
+    _confirm_limit()
+    return applications.preview(body.token)
+
+
+@public.post('/confirm')
+def confirm(body: TokenIn):
+    _confirm_limit()
+    applications.confirm(body.token)
     return {'ok': True}
 
 

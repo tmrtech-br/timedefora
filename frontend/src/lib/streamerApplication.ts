@@ -34,3 +34,18 @@ export function applicationErrors(f: ApplicationForm) {
   if (!f.accept) e.accept = 'Para enviar, é preciso concordar com os Termos do Streamer.';
   return e;
 }
+
+/** Desafio anti-robô do servidor: acha o número cujo SHA-256 (com o token) começa com `bits` zeros. */
+export async function solveChallenge(token: string, bits: number) {
+  const encoder = new TextEncoder();
+  for (let n = 0; ; n += 1) {
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(`${token}:${n}`)));
+    let zeros = 0;
+    for (const byte of digest) {
+      if (byte === 0) { zeros += 8; continue; }
+      zeros += Math.clz32(byte) - 24;
+      break;
+    }
+    if (zeros >= bits) return String(n);
+  }
+}

@@ -1,6 +1,7 @@
 {
   "actions": {
     "streamer.application_approved": 90,
+    "streamer.application_blocked": 90,
     "streamer.application_deleted": 90,
     "streamer.application_duplicate": 90,
     "streamer.application_rejected": 90,

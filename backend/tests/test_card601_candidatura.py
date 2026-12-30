@@ -1,9 +1,12 @@
 """Card 601: candidatura pública de streamer, fila da equipe, convite e retenção."""
+import hashlib
+import itertools
 import re
 from datetime import timedelta
 
 import pytest
 
+from app.config import settings
 from app.core import timeutil
 from app.core.db import all_, one, tx
 from app.services import legal, streamer_applications
@@ -21,11 +24,41 @@ def _terms(api):
     return api.get('/policies/streamer_terms').json()
 
 
-def _apply(email='marina@exemplo.com', **extra):
+@pytest.fixture(autouse=True)
+def _client_ip_secret(monkeypatch):
+    monkeypatch.setattr(settings, 'tdf_client_ip_secret', 'fixture-only-key')
+
+
+def _solve(challenge):
+    for n in itertools.count():
+        digest = hashlib.sha256(f"{challenge['token']}:{n}".encode()).digest()
+        if not int.from_bytes(digest, 'big') >> (256 - challenge['bits']):
+            return {'challenge': challenge['token'], 'solution': str(n)}
+
+
+def _body(api, email, **extra):
+    return {'name': 'Marina Costa', 'email': email, 'channel_url': f"twitch.tv/{email.split('@')[0]}",
+            'platforms': ['twitch'], 'audience': '2k_10k', 'accept_terms': True,
+            'policy_version_id': _terms(api)['id'], **extra}
+
+
+def _token(email):
+    with tx() as conn:
+        mail = one(conn, """select body_text from dev_mailbox where to_address=%s and subject like 'Confirme%%'
+            order by id desc limit 1""", (email.lower(),))
+    return mail and re.search(r'#codigo=([\w-]+)', mail['body_text']).group(1)
+
+
+def _apply(email='marina@exemplo.com', confirm=True, **extra):
+    """Envia (resolvendo o desafio, se pedido) e, por padrão, confirma o e-mail pelo link."""
     api = Api()
-    body = {'name': 'Marina Costa', 'email': email, 'channel_url': f"twitch.tv/{email.split('@')[0]}", 'platforms': ['twitch'],
-            'audience': '2k_10k', 'accept_terms': True, 'policy_version_id': _terms(api)['id'], **extra}
-    return api.post('/streamer-applications', json=body)
+    body = _body(api, email, **extra)
+    r = api.post('/streamer-applications', json=body)
+    if r.status_code == 200 and r.json().get('challenge'):
+        r = api.post('/streamer-applications', json={**body, **_solve(r.json()['challenge'])})
+    if confirm and r.status_code == 200 and _token(email):
+        api.post('/streamer-applications/confirm', json={'token': _token(email)})
+    return r
 
 
 def _rows():
@@ -34,8 +67,10 @@ def _rows():
 
 
 def _mail(to):
+    """Último e-mail que não é o de confirmação."""
     with tx() as conn:
-        return one(conn, 'select * from dev_mailbox where to_address=%s order by id desc limit 1', (to,))
+        return one(conn, """select * from dev_mailbox where to_address=%s and subject not like 'Confirme%%'
+            order by id desc limit 1""", (to,))
 
 
 def _new_email_limits():
@@ -221,3 +256,149 @@ def test_nova_politica_cobre_candidatos_sem_exigir_novo_aceite(world):
             select %s, id, 'signup' from policy_documents where (kind='terms' and is_current)
                 or (kind='privacy' and not is_current and not requires_legal_review)''', (user['id'],))
         assert legal.terms_pending(conn, user['id']) is False
+
+
+def test_sem_confirmar_o_email_nao_entra_na_fila_nem_marca_repetida(admin):
+    assert _apply(confirm=False, name='Zuleica Alvo').json() == {'ok': True}
+    row, = _rows()
+    assert row['status'] == 'unconfirmed' and row['confirm_token_hash']
+    token = _token('marina@exemplo.com')
+    assert token not in str(row)
+    with tx() as conn:
+        mail = one(conn, "select * from dev_mailbox where to_address='marina@exemplo.com'")
+    assert 'Zuleica' not in mail['body_html'] and 'twitch.tv' not in mail['body_html']   # nada do que foi digitado
+    assert admin.get('/admin/streamers/applications').json() == []
+    assert admin.get(f"/admin/streamers/applications/{row['id']}").status_code == 404
+    # outra pessoa, mesmo canal, confirma primeiro: a pendente não a torna duplicada
+    _apply('real@exemplo.com', channel_url='twitch.tv/marina')
+    assert sorted(r['status'] for r in _rows()) == ['new', 'unconfirmed']
+
+    api = Api()
+    seen = api.post('/streamer-applications/confirm/preview', json={'token': token}).json()
+    assert seen == {'name': 'Zuleica Alvo', 'channel_url': 'https://twitch.tv/marina', 'confirmed': False}
+    for _ in range(2):                                             # clicar de novo não muda nada
+        assert api.post('/streamer-applications/confirm', json={'token': token}).status_code == 200
+    late = next(r for r in _rows() if r['email'] == 'marina@exemplo.com')
+    assert late['status'] == 'duplicate' and late['email_confirmed_at']
+    original = next(r for r in _rows() if r['status'] == 'new')
+    detail = admin.get(f"/admin/streamers/applications/{original['id']}").json()
+    assert [(d['email'], d['channel_url']) for d in detail['duplicates']] == [('marina@exemplo.com', 'https://twitch.tv/marina')]
+    assert detail['email_confirmed_at'] and 'confirm_token_hash' not in detail
+    listed = {r['id']: r['duplicates'] for r in admin.get('/admin/streamers/applications').json()}
+    assert listed[str(original['id'])] == 1
+
+
+def test_link_vencido_ou_falso_nao_confirma_e_o_pendente_e_apagado(world, freeze):
+    _apply(confirm=False)
+    token = _token('marina@exemplo.com')
+    assert Api().post('/streamer-applications/confirm', json={'token': 'x' * 43}).status_code == 404
+    freeze(timeutil.now() + timedelta(hours=25))
+    r = Api().post('/streamer-applications/confirm', json={'token': token})
+    assert r.status_code == 404 and r.json()['code'] == 'invalid_link'
+    with tx() as conn:
+        streamer_applications.purge(conn)
+    assert _rows() == []
+
+
+def test_sem_cota_o_formulario_segue_aberto_e_o_worker_envia_depois(world, monkeypatch, freeze):
+    monkeypatch.setattr(streamer_applications, 'CONFIRM_DAILY_EMAILS', 0)
+    assert _apply().json() == {'ok': True}
+    assert _token('marina@exemplo.com') is None
+    monkeypatch.setattr(streamer_applications, 'CONFIRM_DAILY_EMAILS', 100)
+    freeze(timeutil.now() + timedelta(minutes=3))
+    assert streamer_applications.send_pending() == 1
+    assert _token('marina@exemplo.com') and streamer_applications.send_pending() == 0
+
+
+def test_desafio_cresce_com_o_volume_vale_uma_vez_e_nao_ha_teto_global(world):
+    api = Api()
+    first = api.post('/streamer-applications', json=_body(api, 'um@exemplo.com'))
+    assert first.json() == {'ok': True}                            # primeiro envio: sem desafio
+    body = _body(api, 'dois@exemplo.com')
+    asked = api.post('/streamer-applications', json=body).json()
+    assert asked['ok'] is False and asked['challenge']['bits'] == 15 and len(_rows()) == 1
+    answer = _solve(asked['challenge'])
+    wrong = {'challenge': answer['challenge'], 'solution': 'nada'}
+    assert api.post('/streamer-applications', json={**body, **wrong}).json()['ok'] is False
+    assert api.post('/streamer-applications', json={**body, **answer}).json() == {'ok': True}
+    assert api.post('/streamer-applications', json={**body, **answer}).json()['ok'] is False      # reuso
+    with tx() as conn:
+        conn.execute("""insert into streamer_applications(name, email, channel_url, platforms, audience, terms_policy_id,
+              terms_version, terms_text_hash, terms_accepted_at, email_key, channel_key, created_at)
+            select 'Robo', 'r' || n || '@x.com', 'https://x.com/r', array['twitch'], '2k_10k', p.id, '1', 'h', now(),
+              'r' || n, 'r' || n, now() from generate_series(1, 300) n,
+              (select id from policy_documents where kind='streamer_terms' and is_current) p""")
+    _new_email_limits()
+    flood = api.post('/streamer-applications', json=_body(api, 'tres@exemplo.com')).json()
+    assert flood['challenge']['bits'] == 18
+    assert _apply('tres@exemplo.com').json() == {'ok': True}
+    assert [r['status'] for r in _rows() if r['email'] == 'tres@exemplo.com'] == ['new']
+
+
+def test_limite_por_email_e_calado(world):
+    for i in range(4):
+        _new_email_limits() if i == 0 else None
+        with tx() as conn:
+            conn.execute("delete from rate_limit_buckets where bucket_key like 'streamer-apply-ip:%%'")
+        assert _apply(confirm=False, channel_url=f'twitch.tv/c{i}').json() == {'ok': True}
+    assert len(_rows()) == 3
+
+
+def test_sem_segredo_do_ip_o_envio_fica_bloqueado(world, monkeypatch):
+    monkeypatch.setattr(settings, 'tdf_client_ip_secret', '')
+    r = _apply()
+    assert r.status_code == 503 and r.json()['code'] == 'applications_unavailable' and _rows() == []
+
+
+def test_ipv6_conta_por_bloco_e_canal_guarda_o_que_o_identifica():
+    group = streamer_applications.ip_group
+    assert group('2001:db8:1:2::1') == group('2001:db8:1:2:ffff::9') != group('2001:db8:1:3::1')
+    assert group('203.0.113.7') == group('::ffff:203.0.113.7') == '203.0.113.7'
+    key = streamer_applications.channel_key
+    assert key('https://facebook.com/profile.php?id=1') != key('https://facebook.com/profile.php?id=2')
+    assert key('https://www.twitch.tv/a/?utm=1') == key('twitch.tv/a')
+
+
+def test_recusada_recente_deixa_rastro_sem_dados_na_auditoria(admin):
+    _apply()
+    admin.post(f"/admin/streamers/applications/{_rows()[0]['id']}/reject", json={'reason': 'sem jogos'})
+    _new_email_limits()
+    assert _apply().json() == {'ok': True}
+    with tx() as conn:
+        event, = all_(conn, "select * from audit_logs where action='streamer.application_blocked'")
+    assert list(event['details']) == ['email_hash'] and not event['actor_ip']
+    assert 'marina' not in str(event) and len(_rows()) == 1
+
+
+def test_fila_nunca_esconde_aberta_e_mostra_a_mais_antiga_primeiro(admin, monkeypatch, freeze):
+    monkeypatch.setattr(streamer_applications, 'CLOSED_LIMIT', 1)
+    start = timeutil.now()
+    for i, email in enumerate(['antiga@exemplo.com', 'nova@exemplo.com', 'fim@exemplo.com']):
+        freeze(start + timedelta(minutes=i))
+        _apply(email)
+    last = _rows()[-1]['id']
+    admin.post(f'/admin/streamers/applications/{last}/reject', json={'reason': 'sem jogos'})
+    assert [r['email'] for r in admin.get('/admin/streamers/applications').json()] == [
+        'antiga@exemplo.com', 'nova@exemplo.com', 'fim@exemplo.com']
+
+
+def test_exclusao_do_titular_alcanca_variantes_do_mesmo_email(world):
+    _apply('ma.rina+live@gmail.com')
+    with tx() as conn:
+        assert streamer_applications.export_for_email(conn, 'marina@gmail.com')
+        streamer_applications.delete_for_email(conn, 'marina@gmail.com')
+    assert _rows() == []
+
+
+def test_aceite_anterior_a_versao_que_pedia_novo_aceite_nao_vale(world):
+    user = make_user('google601b')
+    with tx() as conn:
+        conn.execute('update users set password_hash=null, adult_confirmed_at=now() where id=%s', (user['id'],))
+        conn.execute("insert into linked_accounts(user_id, provider, provider_subject, link_type) values (%s,'google','g601b','oauth')",
+                     (user['id'],))
+        conn.execute("""insert into policy_documents(kind, version, title, body, is_current, published_at)
+            values ('privacy', '0.1', 'Antiga', 'x', false, now() - interval '2 years')""")
+        conn.execute("""insert into policy_acceptances(user_id, policy_id, context)
+            select %s, id, 'signup' from policy_documents where (kind='terms' and is_current)
+                or (kind='privacy' and version='0.1')""", (user['id'],))
+        assert legal.terms_pending(conn, user['id']) is True

@@ -14,9 +14,10 @@ export type Application = {
   id: string; name: string; email: string; channel_url: string; platforms: string[]; audience: string; whatsapp: string;
   message: string; status: Status; created_at: string; terms_version: string; terms_accepted_at: string;
   rejection_reason: string | null; rejection_email_at: string | null; streamer_id: string | null;
-  owner_interest_at: string | null; owner_match_labels?: string[]; duplicate_auto: boolean;
+  owner_interest_at: string | null; owner_match_labels?: string[]; duplicate_auto: boolean; duplicates?: number; email_confirmed_at: string | null;
 };
-type Detail = Application & {
+type Detail = Omit<Application, 'duplicates'> & {
+  duplicates: { id: string; name: string; email: string; channel_url: string; created_at: string }[];
   events: { at: string; note: string; by_username: string | null }[];
   original: { id: string; name: string; created_at: string } | null;
   original_streamer: { id: string; name: string } | null;
@@ -49,6 +50,8 @@ function ApproveModal({ row, onDone, onClose }: { row: Detail; onDone: (message:
     <form className="stack" onSubmit={(e) => { e.preventDefault(); void approve(); }}>
       {msg}
       <p className="small">Aprovar cria o cadastro de streamer. Nenhum e-mail sai agora: o convite para <b>{row.email}</b> só pode ser enviado depois que você definir a comissão e o cupom na aba Parceiros. Aprovar não torna a pessoa proprietária.</p>
+      <Alert inline kind="warn">O e-mail foi confirmado, mas a posse do canal não é verificada: confira no canal se ele é mesmo desta pessoa.
+        {row.duplicates.length > 0 && ` Há ${row.duplicates.length === 1 ? 'outra candidatura' : `outras ${row.duplicates.length} candidaturas`} com o mesmo e-mail ou canal: compare antes de aprovar.`}</Alert>
       <Field label="Nome do cadastro" required><input maxLength={60} value={name} onChange={(e) => setName(maskName(e.target.value))} /></Field>
       {needsCheck && <>
         <Alert inline kind="warn">{row.owner_match_labels?.length ? `Coincidência com proprietário de console (${row.owner_match_labels.join(', ')}). O cupom não vale em console próprio.` : 'Esta candidatura pede conferência pela regra de parceria.'}</Alert>
@@ -117,6 +120,7 @@ function ApplicationDetail({ id, rows, onOpen, onStreamer, onClose, onChanged }:
     ['Situação', <span key="s"><span className={`pill ${statusOf(row.status)[2]}`}>{ONE[row.status]}</span>{row.duplicate_auto && <> <span className="pill amber">Automática</span></>}</span>],
     ['Nome', row.name],
     ['E-mail', row.email],
+    ['E-mail confirmado', row.email_confirmed_at ? `Sim, em ${dateTime(row.email_confirmed_at)}` : 'Não'],
     ['WhatsApp', row.whatsapp ? maskWhatsapp(row.whatsapp) : 'Não informado'],
     ['Canal', <a key="c" className="link-purple" href={row.channel_url} target="_blank" rel="noopener noreferrer">{row.channel_url}</a>],
     ['Plataformas', platformNames(row.platforms)],
@@ -138,6 +142,10 @@ function ApplicationDetail({ id, rows, onOpen, onStreamer, onClose, onChanged }:
       {row.status === 'approved' && <Alert inline kind="info">Cadastro criado. O convite é enviado pela aba Parceiros, depois de definir comissão e cupom.</Alert>}
       {row.status === 'duplicate' && <Alert inline kind="info">{row.duplicate_auto ? 'Marcada automaticamente: mesmo e-mail ou canal de uma candidatura em aberto ou de um streamer já cadastrado.' : 'Marcada como duplicada pela equipe.'} Nenhum e-mail foi enviado. Se foi engano, volte para Novas.</Alert>}
       <dl className={styles.data}>{lines.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+      {row.duplicates.length > 0 && <div><h3>Outras candidaturas com o mesmo e-mail ou canal</h3>
+        <ul className={styles.history}>{row.duplicates.map((d) => <li key={d.id}>
+          <button type="button" className={styles.link} onClick={() => onOpen(d.id)}>{d.name}</button> · {d.email} · {d.channel_url} · {dateTime(d.created_at)}
+        </li>)}</ul></div>}
       <div><h3>Histórico</h3><ol className={styles.history}>{row.events.map((e, i) => <li key={i}><time>{dateTime(e.at)}</time> {e.note}{e.by_username ? ` — por ${e.by_username}` : ''}</li>)}</ol></div>
       <div className="row">
         {pending && <>
@@ -173,9 +181,10 @@ export default function StreamerApplications({ rows, error, reload, onChanged, o
         <option value="">Todas</option>{FILTERS.map(([status, text]) => <option key={status} value={status}>{text} ({rows?.filter((r) => r.status === status).length ?? 0})</option>)}</select></Field>
     </FilterBar>
     <DataTable mobileCards="tablet" limit={10} rows={list} error={error?.message} empty="Nenhuma candidatura para o filtro." cols={[
-      ['Nome', (r) => <><strong>{r.name}</strong>
-        {Boolean(r.owner_match_labels?.length) && <div><span className="pill amber">Coincide com proprietário</span></div>}
-        {r.owner_interest_at && <div><span className="pill cyan">Quer alugar console</span></div>}</>],
+      ['Nome', (r) => <div><strong>{r.name}</strong>
+        {Boolean(r.owner_match_labels?.length) && <div><span className={`pill amber ${styles.tag}`} title={`Coincide com proprietário de console (${r.owner_match_labels!.join(', ')})`}>Coincide com proprietário</span></div>}
+        {r.owner_interest_at && <div><span className={`pill cyan ${styles.tag}`}>Quer alugar console</span></div>}
+        {Boolean(r.duplicates) && <div><span className={`pill amber ${styles.tag}`}>Tem duplicada: confira</span></div>}</div>],
       ['E-mail', (r) => r.email],
       ['Plataformas', (r) => platformNames(r.platforms)],
       ['Audiência', (r) => labelOf(AUDIENCES, r.audience)],

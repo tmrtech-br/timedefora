@@ -9,6 +9,8 @@ import { maskPix, PIX_TYPES, pixApiType, pixError, pixKeyValue, pixTypeFromApi, 
 import AdminHeader from './AdminHeader';
 import ConsoleCheckModal from './ConsoleCheckModal';
 import StreamerApplications, { type Application } from './StreamerApplications';
+import styles from './Streamers.module.css';
+import { AUDIENCES, labelOf, maskWhatsapp } from '@/lib/streamerApplication';
 import { useNewCoupon } from './Coupons';
 import { DataTable, DropdownActions, MultiSelect, need, nowLocalInput, useAction, useAsk, useConfirm } from './common';
 import { BusyButton } from '@/components/busy/Busy';
@@ -46,6 +48,7 @@ type Streamer = {
 type Listing = { items: Streamer[]; totals: Record<'receivable_cents' | 'available_cents' | 'pending_cents' | 'blocked_cents' | 'held_cents' | 'paid_cents' | 'coupons_used', number> };
 type Detail = Streamer & {
   pix_key: string | null; email_sent_by_username: string | null; test_payout?: boolean; test_mixed?: boolean;
+  application?: { audience: string; message: string; created_at: string; terms_version: string; terms_accepted_at: string; email_confirmed_at: string | null } | null;
   coupons: { id: string; code: string; active: boolean; state: string; used: number; max_redemptions: number | null }[];
   redemptions: { id: string; created_at: string; redemption_status: string; coupon_code: string; reservation_code: string; game: string;
     price_cents: number; total_cents: number; commission_cents: number | null; commission_status: string | null; hold_reason: string | null }[];
@@ -261,7 +264,38 @@ export function PayoutModal({ streamer, onPaid, onDestinationChanged, onClose }:
   </div></Modal>;
 }
 
-function DetailModal({ id, version, onChanged, onCoupon, onClose }: { id: string; version: number; onChanged: () => void; onCoupon: (s: Detail) => void; onClose: () => void }) {
+/** Os mesmos campos do cadastro, um por linha; o que veio da candidatura aparece junto. */
+function profileLines(s: Detail, accounts: Account[] | null): [string, React.ReactNode][] {
+  const owner = accounts?.find((a) => a.id === s.owner_user_id);
+  const form = s.application;
+  return [
+    ['Nome', s.name],
+    ['E-mail', s.email ?? 'Não cadastrado'],
+    ['Contato', s.contact ? (/^\d{10,11}$/.test(s.contact) ? maskWhatsapp(s.contact) : s.contact) : 'Não informado'],
+    ['Link do canal', s.channel_url ? <a key="c" className="link-purple" href={s.channel_url} target="_blank" rel="noopener noreferrer">{s.channel_url}</a> : 'Não informado'],
+    ['Plataformas', platformNames(s.platforms)],
+    ['Comissão', percent(s.commission_bps)],
+    ['Chave Pix', s.pix_key ? <>{s.pix_key} · <span title={s.pix_updated_at ? dateTime(s.pix_updated_at) : undefined}>{pixChangedLabel(s.pix_updated_at)}</span></> : 'não cadastrada'],
+    ['Data de início', s.started_on ? day(s.started_on) : 'Não informada'],
+    ['Situação', STATUS[s.status][0]],
+    ['Conta de proprietário', owner ? `${owner.username} — ${owner.email}` : s.owner_user_id ? 'Vinculada' : 'Não é proprietário'],
+    ['É proprietário', s.owner_authorized ? 'Sim' : 'Não'],
+    ['Observações', s.notes || 'Sem observações'],
+    ...(form ? [
+      ['Audiência (declarada)', labelOf(AUDIENCES, form.audience)],
+      ['Mensagem da candidatura', form.message || 'Sem mensagem'],
+      ['Candidatura', `Enviada em ${dateTime(form.created_at)}${form.email_confirmed_at ? `, e-mail confirmado em ${dateTime(form.email_confirmed_at)}` : ''}. Concordou com os termos versão ${form.terms_version} em ${dateTime(form.terms_accepted_at)}.`],
+    ] as [string, React.ReactNode][] : []),
+  ];
+}
+
+function Values({ label, items }: { label: string; items: [string, number, string][] }) {
+  return <dl className={styles.values} aria-label={label}>{items.map(([name, cents, tone]) => <div key={name} className={styles[tone]}>
+    <dt>{name}</dt><dd>{money(cents)}</dd>
+  </div>)}</dl>;
+}
+
+function DetailModal({ id, version, accounts, onChanged, onCoupon, onEdit, onClose }: { id: string; version: number; accounts: Account[] | null; onChanged: () => void; onCoupon: (s: Detail) => void; onEdit: (s: Detail) => void; onClose: () => void }) {
   // `version` muda quando algo foi criado por cima desta janela: busca de novo.
   const detail = useApi<Detail>(`/admin/streamers/${id}?v=${version}`);
   const [paying, setPaying] = useState(false);
@@ -271,25 +305,27 @@ function DetailModal({ id, version, onChanged, onCoupon, onClose }: { id: string
     {detail.error && <Alert inline kind="error">{detail.error.message}</Alert>}
     {!s && !detail.error && <div className="skeleton" role="status" aria-label="Carregando" style={{ height: 160 }} />}
     {s && <>
-      <p className="small muted">{platformNames(s.platforms)} · comissão {percent(s.commission_bps)} · {STATUS[s.status][0]}
-        {s.started_on ? ` · desde ${day(s.started_on)}` : ''}{s.contact ? ` · ${s.contact}` : ''}
-        {s.channel_url && <> · <a className="link-purple" href={s.channel_url} target="_blank" rel="noopener noreferrer">canal</a></>}</p>
-      {s.notes && <p className="small">{s.notes}</p>}
-      <p>Liberado <strong>{money(s.available_cents)}</strong> · aguardando o prazo {money(s.pending_cents)} · retido {money(s.held_cents)}
-        {s.blocked_cents > 0 && <> · bloqueado {money(s.blocked_cents)}</>} · pago {money(s.paid_cents)}</p>
-      {!!(s.test_available_cents || s.test_pending_cents || s.test_held_cents || s.test_paid_cents) && <p className="small"><span className="pill amber">TESTE</span> sem dinheiro real, fora dos valores acima: liberado {money(s.test_available_cents ?? 0)} · aguardando o prazo {money(s.test_pending_cents ?? 0)} · retido {money(s.test_held_cents ?? 0)} · registrado {money(s.test_paid_cents ?? 0)}</p>}
+      <Values label="Valores" items={[
+        ['Liberado', s.available_cents, 'green'], ['Aguardando o prazo', s.pending_cents, 'cyan'], ['Retido', s.held_cents, 'amber'],
+        ...(s.blocked_cents > 0 ? [['Bloqueado', s.blocked_cents, 'red'] as [string, number, string]] : []),
+        ['Pago', s.paid_cents, 'purple'],
+      ]} />
+      {!!(s.test_available_cents || s.test_pending_cents || s.test_held_cents || s.test_paid_cents) && <>
+        <p className="small"><span className="pill amber">TESTE</span> sem dinheiro real, fora dos valores acima</p>
+        <Values label="Valores de teste" items={[
+          ['Liberado', s.test_available_cents ?? 0, 'green'], ['Aguardando o prazo', s.test_pending_cents ?? 0, 'cyan'],
+          ['Retido', s.test_held_cents ?? 0, 'amber'], ['Registrado', s.test_paid_cents ?? 0, 'purple'],
+        ]} />
+      </>}
       {s.test_mixed && <Alert inline kind="warn">Há comissão real e de teste liberadas juntas, e o registro é recusado. Para pagar a real, tire o ID do streamer de TEST_PAYOUT_IDS no servidor.</Alert>}
-      <p className="small">
-        Chave Pix: <b>{s.pix_key ?? 'não cadastrada'}</b>
-        {s.pix_key && (
-          <> · <span title={s.pix_updated_at ? dateTime(s.pix_updated_at) : undefined}>{pixChangedLabel(s.pix_updated_at)}</span></>
-        )}
-      </p>
       {s.access && <p className="small">Acesso: <b>{accessLabel(s)[0]}</b>{s.invite_expires_at ? ` · código vale até ${dateTime(s.invite_expires_at)}` : ''}{s.owner_authorized ? ' · é proprietário' : ''}</p>}
       {awaitingSetup(s) && <Alert inline kind="warn">Aguardando definição de comissão e cupom. O convite só pode ser enviado depois: edite o cadastro (comissão maior que zero), cadastre o cupom e então envie o e-mail ou gere o código.</Alert>}
       {s.owner_interest_at && <Alert inline kind="info">Tem interesse em alugar o console (registrado em {dateTime(s.owner_interest_at)}). Nada foi liberado.</Alert>}
       {s.payout_blocked && <Alert inline kind="warn">Vínculo desfeito: o repasse por Pix está bloqueado até um novo vínculo ou até a chave ser cadastrada de novo.</Alert>}
-      <p className="small">E-mail: {s.email ?? 'não cadastrado'} · {s.email_sent_at ? `enviado em ${dateTime(s.email_sent_at)}${s.email_sent_by_username ? ` por ${s.email_sent_by_username}` : ''}` : 'boas-vindas ainda não enviadas'}</p>
+      <p className="small">{s.email_sent_at ? `Boas-vindas enviadas em ${dateTime(s.email_sent_at)}${s.email_sent_by_username ? ` por ${s.email_sent_by_username}` : ''}` : 'Boas-vindas ainda não enviadas'}</p>
+      <div className={styles.header}><h3>Dados do cadastro</h3>
+        <button type="button" className="btn sm" onClick={() => onEdit(s)}>Editar cadastro</button></div>
+      <dl className={styles.data}>{profileLines(s, accounts).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
       <div className="row">
         <button type="button" className="btn primary" disabled={!(s.available_cents || s.test_available_cents) || s.test_mixed || !s.pix_key || s.payout_blocked} onClick={() => setPaying(true)}>Registrar repasse Pix</button>
         {s.status !== 'archived' && <button type="button" className="btn" onClick={() => onCoupon(s)}>Cadastrar novo cupom do streamer</button>}
@@ -521,7 +557,7 @@ export default function Streamers() {
     <ExpiredCommissions onChanged={reload} />
     </>}
 
-    {seeing && <DetailModal id={seeing} version={version} onClose={() => setSeeing(null)} onChanged={reload} onCoupon={(s) => setCouponFor({ id: s.id, name: s.name })} />}
+    {seeing && <DetailModal id={seeing} version={version} accounts={accounts.data} onEdit={(s) => { setMatchNotice(null); setForm({ editing: s }); }} onClose={() => setSeeing(null)} onChanged={reload} onCoupon={(s) => setCouponFor({ id: s.id, name: s.name })} />}
     {form && <StreamerForm hasAccess={hasAccess} editing={form.editing} accounts={accounts.data} onClose={() => setForm(null)} onSaved={(row, withCoupon) => {
       setForm(null); setVersion((v) => v + 1);
       setMatchNotice(row.owner_match_labels?.length

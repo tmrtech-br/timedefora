@@ -584,8 +584,13 @@ def detail(conn, streamer_id, *, include_owner_match: bool = True) -> dict:
     if not row:
         raise not_found('Streamer não encontrado.')
     out = _summaries(conn, [row])[0]
-    interest = one(conn, 'select owner_interest_at from users where id=%s', (row['user_id'],)) if row['user_id'] else None
+    interest = (one(conn, 'select owner_interest_at from users where id=%s', (row['user_id'],))
+                if include_owner_match and row['user_id'] else None)
     out['owner_interest_at'] = interest['owner_interest_at'] if interest else None
+    # Card 601: o que a pessoa informou na candidatura e não é campo do cadastro.
+    out['application'] = one(conn, '''select audience, message, created_at, terms_version, terms_accepted_at,
+            email_confirmed_at from streamer_applications where streamer_id=%s order by created_at desc limit 1''',
+        (row['id'],))
     if include_owner_match:
         out.update(owner_match_info(conn, row))
     out['pix_key'] = None

@@ -1,27 +1,46 @@
 """Card 601: candidatura pública de streamer e a fila de decisão da equipe.
 
-O envio é anônimo: a resposta é sempre a mesma e nenhum e-mail sai nele. O IP só é guardado como HMAC.
-Recusadas e duplicadas são apagadas depois de 90 dias (`purge_due`)."""
+O envio é anônimo e a resposta é sempre a mesma. A candidatura só entra na fila (e só então conta para repetida,
+duplicada e afins) depois que a pessoa confirma o e-mail pelo link. Não há teto global de envios: contra abuso há
+limite por IP e por e-mail e um desafio de processamento que aparece conforme o volume. O IP só é guardado como HMAC.
+Sem confirmação em 24 h a candidatura é apagada; recusadas e duplicadas, depois de 90 dias (`purge_due`)."""
 from __future__ import annotations
 
+import hashlib
+import hmac
 import html
+import ipaddress
 import logging
 import re
+import secrets
 from datetime import datetime, timedelta
 
+from ..config import settings
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx, update
-from ..core.errors import conflict, not_found, unprocessable
+from ..core.errors import AppError, conflict, not_found, unprocessable
 from . import email_quota, streamer_email, streamer_link, streamers
 from .email_provider import send_email
 
 log = logging.getLogger(__name__)
 
-DAILY_LIMIT = 3                  # envios por e-mail e por IP
-GLOBAL_DAILY_LIMIT = 200         # teto da fila contra envio distribuído
+DAILY_LIMIT = 3                  # envios por e-mail e por IP (IPv6: por /64)
 REAPPLY_AFTER = timedelta(days=3)
 RETENTION = timedelta(days=90)
 OPEN = ('new', 'review')
+CLOSED_LIMIT = 500               # decididas mostradas na fila; as abertas aparecem todas
+
+# Confirmação de e-mail.
+CONFIRM_PAGE = '/parceiro-streamer/confirmar'
+CONFIRM_TTL = timedelta(hours=24)
+# Confirmações por 24 h: não deixam um abuso gastar a cota dos e-mails de cadastro e de sessão. O que passar
+# disso fica na espera e o worker envia depois (o formulário continua aberto).
+CONFIRM_DAILY_EMAILS = 100
+
+# Desafio anti-robô (prova de processamento no navegador). Bits de zero exigidos no SHA-256.
+CHALLENGE_TTL_SECONDS = 600
+BUSY_PER_HOUR, FLOOD_PER_HOUR = 20, 100
+CHALLENGE_BITS, FLOOD_BITS = 15, 18
 
 
 # ------------------------------------------------------------------ envio público
@@ -39,9 +58,24 @@ def email_key(email: str) -> str:
 
 
 def channel_key(url: str) -> str:
-    """Mesmo canal: sem protocolo, www, parâmetros nem barra final."""
+    """Mesmo canal: sem protocolo, www, barra final nem parâmetros de rastreio (`id` e `v` identificam o canal)."""
     url = re.sub(r'^(https?://)?(www\.)?', '', url.strip().lower())
-    return re.split(r'[?#]', url)[0].rstrip('/')
+    base, _, query = url.split('#')[0].partition('?')
+    keep = '&'.join(sorted(p for p in query.split('&') if p.split('=')[0] in ('id', 'v')))
+    return base.rstrip('/') + (f'?{keep}' if keep else '')
+
+
+def ip_group(ip: str) -> str:
+    """Quem tem um bloco IPv6 troca de endereço à vontade: o limite vale para o /64."""
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if address.version == 4:
+        return ip
+    if address.ipv4_mapped:
+        return str(address.ipv4_mapped)
+    return str(ipaddress.ip_network(f'{address}/64', strict=False))
 
 
 def _partner(conn, keys: dict):
@@ -53,39 +87,185 @@ def _partner(conn, keys: dict):
     return None
 
 
-def submit(data: dict, ip: str) -> None:
-    """Grava a candidatura. Repetida (na fila ou já parceira) nasce como duplicada automática; recusada há menos de
-    3 dias não é gravada. Em todos os casos a resposta é a mesma e nenhum e-mail sai."""
-    keys = {'email_key': email_key(data['email']), 'channel_key': channel_key(data['channel_url'])}
-    security.rate_limit(f'streamer-apply-ip:{_key("ip", ip)}', DAILY_LIMIT, 86400)
-    security.rate_limit(f'streamer-apply-email:{_key("email", keys["email_key"])}', DAILY_LIMIT, 86400)
-    security.rate_limit('streamer-apply-all', GLOBAL_DAILY_LIMIT, 86400)
-    policy_id = data.pop('policy_version_id')
+def _challenge_bits(conn, ip_hash: str) -> int:
     now = timeutil.now()
+    seen = one(conn, """select count(*) filter (where created_at > %(hour)s) as hour,
+            count(*) filter (where ip_hash = %(ip)s) as mine
+        from streamer_applications where created_at > %(day)s""",
+               {'hour': now - timedelta(hours=1), 'day': now - timedelta(days=1), 'ip': ip_hash})
+    if seen['hour'] >= FLOOD_PER_HOUR:
+        return FLOOD_BITS
+    return CHALLENGE_BITS if seen['hour'] >= BUSY_PER_HOUR or seen['mine'] else 0
+
+
+def _new_challenge(bits: int) -> dict:
+    body = f'{int(timeutil.now().timestamp())}.{bits}.{secrets.token_hex(8)}'
+    return {'token': f"{body}.{_key('pow', body)}", 'bits': bits}
+
+
+def _solved(token: str, solution: str, bits: int) -> bool:
+    body, _, signature = token.rpartition('.')
+    if not token.isascii() or not hmac.compare_digest(signature, _key('pow', body)):
+        return False
+    issued, asked, nonce = body.split('.')
+    if int(asked) < bits or timeutil.now().timestamp() - int(issued) > CHALLENGE_TTL_SECONDS:
+        return False
+    digest = hashlib.sha256(f'{token}:{solution}'.encode()).digest()
+    if int.from_bytes(digest, 'big') >> (256 - int(asked)):
+        return False
+    try:
+        security.rate_limit(f'streamer-apply-pow:{nonce}', 1, 86400)      # cada desafio vale uma vez
+    except AppError:
+        return False
+    return True
+
+
+def _blocked(conn, keys: dict) -> bool:
+    """Recusada há menos de 3 dias: o envio é descartado. Fica na auditoria só o código do e-mail, para a equipe
+    ver que houve nova tentativa."""
+    if not one(conn, """select 1 from streamer_applications where status='rejected' and decided_at > %(cooldown)s
+            and (email_key=%(email_key)s or channel_key=%(channel_key)s) limit 1""",
+               {**keys, 'cooldown': timeutil.now() - REAPPLY_AFTER}):
+        return False
+    conn.execute("select set_config('app.actor_ip', '', true)")       # o IP em claro não entra neste registro
+    audit_event(conn, 'streamer.application_blocked', 'streamer_applications',
+                details={'email_hash': _key('email', keys['email_key'])})
+    return True
+
+
+def submit(data: dict, ip: str, challenge: str = '', solution: str = '') -> tuple[dict | None, object]:
+    """Guarda a candidatura à espera da confirmação do e-mail. Devolve (desafio a resolver, id a confirmar)."""
+    keys = {'email_key': email_key(data['email']), 'channel_key': channel_key(data['channel_url'])}
+    ip = ip_group(ip)
+    ip_hash = _key('ip', ip)
+    policy_id = data.pop('policy_version_id')
     with tx() as conn:
         terms = streamer_link.current_terms(conn)
         if str(policy_id) != str(terms['id']):
             raise conflict('outdated_terms', 'Os termos foram atualizados. Leia a nova versão e envie de novo.')
-        # Envios ao mesmo tempo com o mesmo e-mail ou canal: um por vez, senão os dois entram como novos.
-        for value in sorted(keys.values()):
+        bits = _challenge_bits(conn, ip_hash)
+    if bits and not _solved(challenge, solution, bits):
+        return _new_challenge(bits), None
+    security.rate_limit(f'streamer-apply-ip:{_key("ip", ip)}', DAILY_LIMIT, 86400)
+    now = timeutil.now()
+    with tx() as conn:
+        if _blocked(conn, keys):
+            return None, None
+    try:
+        # Também limita os e-mails de confirmação para o mesmo endereço. Calado: não revela envios de terceiros.
+        security.rate_limit(f'streamer-apply-email:{_key("email", keys["email_key"])}', DAILY_LIMIT, 86400)
+    except AppError:
+        return None, None
+    with tx() as conn:
+        row = insert(conn, 'streamer_applications', {
+            **data, **keys, 'status': 'unconfirmed', 'terms_policy_id': terms['id'],
+            'terms_version': terms['version'], 'terms_text_hash': terms['text_hash'], 'terms_accepted_at': now,
+            'ip_hash': ip_hash, 'created_at': now})
+        _event(conn, row['id'], None, 'Candidatura recebida pelo site')
+    return None, row['id']
+
+
+# ------------------------------------------------------------------ confirmação do e-mail
+def confirmation_message(link: str) -> tuple[str, str, str]:
+    # Nada do que foi digitado entra no e-mail: quem recebe pode não ser quem enviou o formulário.
+    paragraphs = [
+        'Recebemos uma candidatura de parceiro streamer com este e-mail. Para ela entrar na análise, confirme o '
+        'endereço pelo link abaixo, que vale por 24 horas.',
+        'Se não foi você, ignore este e-mail: sem a confirmação nada é analisado e os dados são apagados.',
+    ]
+    content = ('<p style="margin:0 0 14px">Olá!</p>'
+               + ''.join(f'<p style="margin:0 0 14px">{html.escape(p)}</p>' for p in paragraphs)
+               + f'<p style="margin:0 0 18px"><a href="{html.escape(link)}" style="color:#6525ad;font-weight:bold">'
+                 'Confirmar minha candidatura</a></p>')
+    text = '\n\n'.join(['Olá!', *paragraphs, link, 'Equipe Time de Fora'])
+    return ('Confirme sua candidatura de streamer', text,
+            streamer_email._layout('Confirme seu e-mail', content, why=streamer_email.WHY_APPLIED))
+
+
+def send_confirmation(application_id) -> bool:
+    """Gera o link e envia uma vez. Sem cota ou com falha, fica pendente para o worker."""
+    token, now = secrets.token_urlsafe(32), timeutil.now()
+    with tx() as conn:
+        sent = one(conn, 'select count(*) as n from streamer_applications where confirmation_sent_at > %s',
+                   (now - timedelta(days=1),))['n']
+        if sent >= CONFIRM_DAILY_EMAILS or email_quota.sent_last_24h(conn) >= email_quota.ALERT_ABOVE:
+            return False
+        row = one(conn, """update streamer_applications
+            set confirm_token_hash=%s, confirm_expires_at=%s, confirmation_sent_at=%s
+            where id=%s and status='unconfirmed' and confirmation_sent_at is null returning email""",
+                  (_key('confirm', token), now + CONFIRM_TTL, now, application_id))
+    if not row:
+        return False
+    link = f"{settings.frontend_url.rstrip('/')}{CONFIRM_PAGE}#codigo={token}"
+    try:
+        provider_id = send_email(row['email'], *confirmation_message(link))
+    except Exception as error:
+        log.warning('Falha no e-mail de confirmação da candidatura %s (%s)', application_id, type(error).__name__)
+        with tx() as conn:
+            conn.execute("""update streamer_applications
+                set confirm_token_hash=null, confirm_expires_at=null, confirmation_sent_at=null
+                where id=%s and status='unconfirmed'""", (application_id,))
+        return False
+    with tx() as conn:
+        streamer_email._record(conn, provider_id, now)
+    return True
+
+
+def send_pending() -> int:
+    """Worker: confirmações que ficaram sem envio (cota ou falha), das mais novas para as mais antigas."""
+    with tx() as conn:
+        rows = all_(conn, """select id from streamer_applications where status='unconfirmed'
+            and confirmation_sent_at is null and created_at < %s order by created_at desc limit 10""",
+                    (timeutil.now() - timedelta(minutes=2),))
+    return sum(send_confirmation(r['id']) for r in rows)
+
+
+def _by_token(conn, token: str, *, lock: bool = False) -> dict:
+    row = one(conn, 'select * from streamer_applications where confirm_token_hash=%s'
+              + (' for update' if lock else ''), (_key('confirm', token),))
+    if not row or (row['status'] == 'unconfirmed' and row['confirm_expires_at'] <= timeutil.now()):
+        raise AppError(404, 'invalid_link', 'Este link não vale mais. Envie a candidatura de novo.')
+    return row
+
+
+def preview(token: str) -> dict:
+    """O que a pessoa vai confirmar (para quem recebeu o e-mail sem ter enviado perceber)."""
+    with tx() as conn:
+        row = _by_token(conn, token)
+    return {'name': row['name'], 'channel_url': row['channel_url'], 'confirmed': row['status'] != 'unconfirmed'}
+
+
+def confirm(token: str) -> None:
+    """Põe a candidatura na fila. Repetida (na fila ou já parceira) entra como duplicada automática."""
+    with tx() as conn:
+        found = _by_token(conn, token)
+        # Confirmações ao mesmo tempo com o mesmo e-mail ou canal: uma por vez, senão as duas entram como novas.
+        for value in sorted((found['email_key'], found['channel_key'])):
             conn.execute('select pg_advisory_xact_lock(hashtextextended(%s, 601))', (value,))
-        same = '(email_key=%(email_key)s or channel_key=%(channel_key)s)'
-        if one(conn, f"""select 1 from streamer_applications where status='rejected' and decided_at > %(cooldown)s
-                and {same} limit 1""", {**keys, 'cooldown': now - REAPPLY_AFTER}):
+        row = _by_token(conn, token, lock=True)
+        if row['status'] != 'unconfirmed':
             return
-        previous = one(conn, f"""select id from streamer_applications where status in ('new','review') and {same}
-            order by created_at limit 1""", keys)
+        keys = {'email_key': row['email_key'], 'channel_key': row['channel_key']}
+        if _blocked(conn, keys):
+            conn.execute('delete from streamer_applications where id=%s', (row['id'],))
+            return
+        previous = one(conn, """select id from streamer_applications where status in ('new','review')
+            and (email_key=%(email_key)s or channel_key=%(channel_key)s) order by email_confirmed_at, id limit 1""", keys)
         partner = None if previous else _partner(conn, keys)
         duplicate = bool(previous or partner)
-        row = insert(conn, 'streamer_applications', {
-            **data, **keys, 'status': 'duplicate' if duplicate else 'new', 'duplicate_auto': duplicate,
+        now = timeutil.now()
+        update(conn, 'streamer_applications', row['id'], {
+            'status': 'duplicate' if duplicate else 'new', 'duplicate_auto': duplicate,
             'duplicate_of': previous['id'] if previous else None, 'duplicate_streamer_id': partner,
-            'terms_policy_id': terms['id'], 'terms_version': terms['version'], 'terms_text_hash': terms['text_hash'],
-            'terms_accepted_at': now, 'ip_hash': _key('ip', ip), 'created_at': now})
-        _event(conn, row['id'], None, 'Candidatura recebida pelo site')
+            'email_confirmed_at': now, 'confirm_expires_at': None})
+        _event(conn, row['id'], None, 'E-mail confirmado pelo link')
         if duplicate:
             _event(conn, row['id'], None, 'Marcada como duplicada automaticamente: mesmo e-mail ou canal de '
                    + ('outra candidatura em aberto' if previous else 'um streamer já cadastrado'))
+        if previous:
+            _event(conn, previous['id'], None, 'Chegou outra candidatura com o mesmo e-mail ou canal: veja as duplicadas')
+        conn.execute("""delete from streamer_applications where status='unconfirmed'
+            and email_key=%(email_key)s and channel_key=%(channel_key)s""", keys)
 
 
 # ------------------------------------------------------------------ equipe
@@ -94,27 +274,38 @@ def _event(conn, application_id, by_user, note: str) -> None:
                                                  'by_user': by_user, 'note': note})
 
 
-def _view(conn, row: dict, include_owner_match: bool) -> dict:
-    out = {k: v for k, v in row.items() if k not in ('ip_hash', 'terms_text_hash', 'terms_policy_id', 'email_key', 'channel_key')}
-    # Interesse em alugar: o da conta vinculada ao cadastro ou, antes disso, o da conta com o mesmo e-mail confirmado.
-    interest = one(conn, '''select min(u.owner_interest_at) at from users u
-        where u.deleted_at is null and (u.id=(select user_id from streamers where id=%(sid)s)
-              or (lower(u.email)=%(email)s and u.email_verified_at is not null))''',
-                   {'sid': row['streamer_id'], 'email': row['email']})
-    out['owner_interest_at'] = interest['at']
-    if include_owner_match:
+def _view(conn, row: dict, *, owner_visible: bool, with_match: bool) -> dict:
+    hidden = ('ip_hash', 'terms_text_hash', 'terms_policy_id', 'email_key', 'channel_key', 'confirm_token_hash',
+              'confirm_expires_at', 'confirmation_sent_at')
+    out = {k: v for k, v in row.items() if k not in hidden}
+    out['owner_interest_at'] = None
+    # Interesse em alugar (mesma permissão da coincidência de proprietário): o da conta vinculada ao cadastro ou,
+    # antes disso, o da conta com o mesmo e-mail confirmado.
+    if owner_visible:
+        out['owner_interest_at'] = one(conn, '''select min(u.owner_interest_at) at from users u
+            where u.deleted_at is null and (u.id=(select user_id from streamers where id=%(sid)s)
+                  or (lower(u.email)=%(email)s and u.email_verified_at is not null))''',
+            {'sid': row['streamer_id'], 'email': row['email']})['at']
+    if with_match:
         out.update(streamers.owner_match_info(conn, {'email': row['email']}))
     return out
 
 
 def listing(conn, *, include_owner_match: bool) -> list[dict]:
-    rows = all_(conn, 'select * from streamer_applications order by created_at desc limit 500')
+    # Todas as abertas, das mais antigas para as novas; decididas só as mais recentes. Sem confirmação não entra.
+    rows = all_(conn, "select * from streamer_applications where status in ('new','review') order by created_at, id")
+    rows += all_(conn, """select * from streamer_applications where status in ('approved','rejected','duplicate')
+        order by created_at desc, id limit %s""", (CLOSED_LIMIT,))
+    duplicates = {r['duplicate_of']: r['n'] for r in all_(conn, """select duplicate_of, count(*) as n
+        from streamer_applications where status='duplicate' and duplicate_of is not null group by duplicate_of""")}
     # A coincidência só decide algo na fila aberta (e custa várias consultas por linha).
-    return [_view(conn, r, include_owner_match and r['status'] in OPEN) for r in rows]
+    return [{**_view(conn, r, owner_visible=include_owner_match,
+                     with_match=include_owner_match and r['status'] in OPEN),
+             'duplicates': duplicates.get(r['id'], 0)} for r in rows]
 
 
 def detail(conn, application_id, *, include_owner_match: bool) -> dict:
-    row = one(conn, 'select * from streamer_applications where id=%s', (application_id,))
+    row = one(conn, "select * from streamer_applications where id=%s and status<>'unconfirmed'", (application_id,))
     if not row:
         raise not_found('Candidatura não encontrada.')
     events = all_(conn, '''select e.at, e.note, u.username by_username from streamer_application_events e
@@ -123,8 +314,10 @@ def detail(conn, application_id, *, include_owner_match: bool) -> dict:
                 if row['duplicate_of'] else None)
     partner = (one(conn, 'select id, name from streamers where id=%s', (row['duplicate_streamer_id'],))
                if row['duplicate_streamer_id'] else None)
-    return {**_view(conn, row, include_owner_match), 'events': events, 'original': original,
-            'original_streamer': partner}
+    duplicates = all_(conn, '''select id, name, email, channel_url, created_at from streamer_applications
+        where duplicate_of=%s and status='duplicate' order by created_at, id''', (application_id,))
+    return {**_view(conn, row, owner_visible=include_owner_match, with_match=include_owner_match),
+            'events': events, 'original': original, 'original_streamer': partner, 'duplicates': duplicates}
 
 
 def _lock(conn, application_id, allowed: tuple[str, ...] = OPEN) -> dict:
@@ -143,8 +336,11 @@ def start_review(conn, application_id, by_user) -> None:
 
 
 def mark_duplicate(conn, application_id, original_id, by_user) -> None:
+    # Uma marcação por vez: sem isso, A→B e B→A ao mesmo tempo passariam.
+    conn.execute('select pg_advisory_xact_lock(hashtextextended(%s, 601))', ('streamer-duplicate',))
     row = _lock(conn, application_id)
-    original = one(conn, "select id, name from streamer_applications where id=%s and status<>'duplicate'",
+    original = one(conn, """select id, name from streamer_applications
+            where id=%s and status not in ('duplicate','unconfirmed')""",
                    (original_id,))
     if not original or original['id'] == row['id']:
         raise unprocessable('invalid_original', 'Escolha a candidatura original.')
@@ -169,13 +365,13 @@ def approve(application_id, *, name: str | None, confirm_owner_match: bool, by_u
     sai depois de a equipe definir comissão e cupom (`streamer_email._require_ready`)."""
     with tx(by_user) as conn:
         row = _lock(conn, application_id)
-        if one(conn, "select 1 from streamers where lower(email)=%s and status<>'archived'", (row['email'],)):
-            raise conflict('email_taken', 'Já existe um streamer com este e-mail. Marque como duplicada.')
+        if _partner(conn, row):
+            raise conflict('email_taken', 'Já existe um streamer com este e-mail ou canal. Marque como duplicada.')
         if not confirm_owner_match and streamers.owner_match_reasons(conn, {'email': row['email']}):
             raise conflict('owner_match', 'Esta candidatura pede conferência pela regra de parceria. Confirme para aprovar.')
         created = streamers.create(conn, {
             'name': name or row['name'], 'platforms': sorted(row['platforms']), 'commission_bps': 0,
-            'email': row['email'], 'channel_url': row['channel_url'], 'contact': row['whatsapp'],
+            'email': row['email'], 'channel_url': row['channel_url'], 'contact': row['whatsapp'], 'notes': row['message'],
             'invite_same_email': True,
         }, None, by_user, include_owner_match=False)
         update(conn, 'streamer_applications', row['id'], {
@@ -209,14 +405,17 @@ def send_rejection(application_id, by_user) -> bool:
             raise conflict('already_sent', 'O e-mail de recusa já foi enviado.')
         if email_quota.sent_last_24h(conn) >= email_quota.NEAR_LIMIT:
             return False
+        # Marca antes de enviar: dois cliques ao mesmo tempo não mandam dois e-mails.
+        conn.execute('update streamer_applications set rejection_email_at=%s where id=%s', (timeutil.now(), row['id']))
     try:
         provider_id = send_email(row['email'], *rejection_message(row['name'], row['rejection_reason']))
     except Exception as error:
         log.warning('Falha no e-mail de recusa da candidatura %s (%s)', row['id'], type(error).__name__)
+        with tx(by_user) as conn:
+            conn.execute('update streamer_applications set rejection_email_at=null where id=%s', (row['id'],))
         return False
     with tx(by_user) as conn:
         streamer_email._record(conn, provider_id, timeutil.now())
-        conn.execute('update streamer_applications set rejection_email_at=%s where id=%s', (timeutil.now(), row['id']))
         _event(conn, row['id'], by_user, 'E-mail de recusa enviado')
     return True
 
@@ -240,6 +439,16 @@ def remove(conn, application_id, reason: str) -> None:
 
 # ------------------------------------------------------------------ retenção
 def purge(conn) -> int:
+    now = timeutil.now()
+    # Sem confirmação no prazo (link vencido ou e-mail que nunca saiu em 48 h): nada fica guardado.
+    conn.execute("""delete from streamer_applications where status='unconfirmed'
+        and (confirm_expires_at <= %s or (confirm_expires_at is null and created_at <= %s))""",
+                 (now, now - 2 * CONFIRM_TTL))
+    # O código do IP só serve para limitar envios recentes.
+    conn.execute('update streamer_applications set ip_hash=null where ip_hash is not null and created_at <= %s',
+                 (now - timedelta(days=2),))
+    conn.execute("delete from rate_limit_buckets where bucket_key like 'streamer-apply-%%' and window_started_at <= %s",
+                 (now - timedelta(days=2),))
     rows = all_(conn, '''delete from streamer_applications
         where status in ('rejected','duplicate') and coalesce(decided_at, created_at) <= %s returning id''',
                 (timeutil.now() - RETENTION,))
@@ -265,13 +474,13 @@ def purge_due() -> int:
 
 # ------------------------------------------------------------------ titular (exclusão de conta e portabilidade)
 def delete_for_email(conn, email: str) -> None:
-    conn.execute('delete from streamer_applications where email=lower(%s)', (email,))
+    conn.execute('delete from streamer_applications where email_key=%s', (email_key(email),))
 
 
 def export_for_email(conn, email: str) -> list[dict]:
     return all_(conn, '''select name, email, channel_url, platforms, audience, whatsapp, message, status,
             terms_version, terms_accepted_at, rejection_reason, created_at
-        from streamer_applications where email=lower(%s) order by created_at''', (email,))
+        from streamer_applications where email_key=%s order by created_at''', (email_key(email),))
 
 
 # ------------------------------------------------------------------ normalização

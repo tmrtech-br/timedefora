@@ -1,16 +1,24 @@
 'use client';
 import Link from 'next/link';
 import { useState } from 'react';
-import { CircleCheckBig, Plus, X } from 'lucide-react';
+import { MailCheck, Plus, Search, Send, TicketCheck, X } from 'lucide-react';
 import { policySections } from '@/components/PolicyPage';
 import { BusyButton } from '@/components/busy/Busy';
 import { Alert, BlockError, Field, Modal, Skeleton, Switch } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
-import { AUDIENCES, MAX_PLATFORMS, PLATFORMS, applicationErrors, maskName, maskWhatsapp, type ApplicationForm } from '@/lib/streamerApplication';
+import { AUDIENCES, MAX_PLATFORMS, PLATFORMS, applicationErrors, maskName, maskWhatsapp, solveChallenge, type ApplicationForm } from '@/lib/streamerApplication';
 import styles from './page.module.css';
 
 type Terms = { id: string; version: string; title: string; body: string };
+type Sent = { ok: boolean; challenge?: { token: string; bits: number } };
+
+const STEPS = [
+  [Send, 'Envie a candidatura', 'Leva uns dois minutos. Não pedimos CPF nem chave Pix agora.'],
+  [MailCheck, 'Confirme o e-mail', 'Mandamos um link, que vale por 24 horas. Só depois dele a análise começa.'],
+  [Search, 'A equipe analisa o canal', 'A resposta chega no e-mail informado, aprovada ou não.'],
+  [TicketCheck, 'Receba o convite', 'Se aprovar, um código que vale 7 dias liga a sua conta à parceria.'],
+] as const;
 
 const EMPTY: ApplicationForm = { name: '', email: '', channel_url: '', platforms: [''], audience: '', whatsapp: '', message: '', accept: false, website: '' };
 
@@ -41,7 +49,14 @@ export default function Page() {
     setState('sending');
     try {
       const { accept, ...data } = form;
-      await post('/streamer-applications', { ...data, accept_terms: accept, policy_version_id: terms.data.id });
+      const body = { ...data, accept_terms: accept, policy_version_id: terms.data.id };
+      let answer = await post<Sent>('/streamer-applications', body);
+      // Volume alto: o navegador resolve um desafio e envia de novo, sem a pessoa precisar fazer nada.
+      if (answer.challenge) {
+        const solution = await solveChallenge(answer.challenge.token, answer.challenge.bits);
+        answer = await post<Sent>('/streamer-applications', { ...body, challenge: answer.challenge.token, solution });
+      }
+      if (!answer.ok) { setState('idle'); setFailure('Não foi possível concluir o envio. Tente de novo.'); return; }
       setState('sent');
       window.scrollTo(0, 0);
     } catch (cause) {
@@ -54,9 +69,10 @@ export default function Page() {
 
   if (state === 'sent') {
     return <section className={`card stack ${styles.done}`} role="status">
-      <CircleCheckBig size={44} aria-hidden />
+      <MailCheck size={44} aria-hidden />
       <h1>Recebemos sua candidatura</h1>
-      <p>Respondemos por e-mail. Confira também a caixa de spam.</p>
+      <p><strong>Falta confirmar o seu e-mail.</strong> Enviamos um link que vale por 24 horas: sem a confirmação, a candidatura não entra na análise.</p>
+      <p>Não chegou em alguns minutos? Confira a caixa de spam.</p>
       <Link className="btn" href="/">Voltar ao início</Link>
     </section>;
   }
@@ -71,9 +87,10 @@ export default function Page() {
         <p>Divulgue o Time de Fora com um cupom seu e receba comissão sobre as vendas feitas com ele.</p>
         <h2 className={styles.how}>Como funciona</h2>
         <ol className={styles.steps}>
-          <li><b>Você envia a candidatura</b><span>Leva uns dois minutos. Não pedimos CPF nem chave Pix agora.</span></li>
-          <li><b>A equipe analisa o seu canal</b><span>A resposta chega no e-mail informado, aprovada ou não.</span></li>
-          <li><b>Se aprovar, você recebe um convite</b><span>Um código que vale 7 dias, para ligar sua conta à parceria.</span></li>
+          {STEPS.map(([Icon, title, text], i) => <li key={title} className="card">
+            <span className={styles.mark}><b>{i + 1}</b><Icon size={22} aria-hidden /></span>
+            <strong>{title}</strong><span>{text}</span>
+          </li>)}
         </ol>
       </header>
       <form className={`card ${styles.form}`} noValidate onSubmit={submit}>

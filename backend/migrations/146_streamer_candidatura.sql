@@ -11,13 +11,19 @@ create table public.streamer_applications (
   audience text not null check (audience in ('upto_500', '500_2k', '2k_10k', '10k_50k', 'over_50k')),
   whatsapp text not null default '' check (length(whatsapp) <= 11),
   message text not null default '' check (length(message) <= 500),
-  status text not null default 'new' check (status in ('new', 'review', 'approved', 'rejected', 'duplicate')),
+  -- 'unconfirmed' espera o clique no link enviado ao e-mail e não aparece na fila.
+  status text not null default 'unconfirmed'
+    check (status in ('unconfirmed', 'new', 'review', 'approved', 'rejected', 'duplicate')),
+  confirm_token_hash text unique,        -- HMAC do código do link
+  confirm_expires_at timestamptz,
+  confirmation_sent_at timestamptz,
+  email_confirmed_at timestamptz,
   -- Concordância no envio (o aceite formal, com senha, continua no portal).
   terms_policy_id uuid not null references public.policy_documents(id),
   terms_version text not null,
   terms_text_hash text not null,
   terms_accepted_at timestamptz not null,
-  ip_hash text not null,                 -- HMAC: o IP em claro não é guardado
+  ip_hash text,                          -- HMAC (o IP em claro não é guardado); apagado em 2 dias
   decided_at timestamptz,
   decided_by uuid references public.users(id),
   rejection_reason text,
@@ -31,6 +37,7 @@ create table public.streamer_applications (
   streamer_id uuid references public.streamers(id) on delete set null,
   created_at timestamptz not null default now()
 );
+create index streamer_applications_created_idx on public.streamer_applications (created_at);
 create index streamer_applications_status_idx on public.streamer_applications (status, created_at desc);
 create index streamer_applications_email_idx on public.streamer_applications (email);
 create index streamer_applications_email_key_idx on public.streamer_applications (email_key);
@@ -80,7 +87,7 @@ begin
   insert into public.policy_documents
     (kind, version, title, body, is_current, requires_legal_review, requires_reacceptance, published_at)
   values ('privacy', major || '.' || minor, cur.title, rtrim(cur.body, E' \n') || E'\n\n' || $candidates$## Candidatura a parceiro streamer
-Quem se candidata à parceria de streamer pelo formulário do site informa nome, e-mail, link do canal, plataformas, tamanho da audiência e, se quiser, WhatsApp e uma mensagem. Registramos também a versão dos Termos do Streamer com que concordou, a data, a hora e um código irreversível derivado do endereço IP.
+Quem se candidata à parceria de streamer pelo formulário do site informa nome, e-mail, link do canal, plataformas, tamanho da audiência e, se quiser, WhatsApp e uma mensagem. Registramos também a versão dos Termos do Streamer com que concordou, a data, a hora e, por até 2 dias, um código derivado do endereço IP. A candidatura só é analisada depois que o e-mail é confirmado pelo link enviado; sem confirmação, os dados são apagados.
 Usamos esses dados somente para avaliar a candidatura, responder à pessoa e prevenir abuso do formulário, como procedimento preliminar a um contrato a pedido do titular (art. 7º, V, da LGPD) e, na prevenção de abuso, por legítimo interesse (art. 7º, IX). O WhatsApp é opcional e serve apenas para contato sobre a candidatura.
 Candidaturas recusadas ou duplicadas são apagadas 90 dias depois da recusa ou do envio. As aprovadas passam a fazer parte do cadastro da parceria. O titular pode pedir a exclusão antes do prazo pelo e-mail {email_privacidade}.$candidates$,
     true, cur.requires_legal_review, false, now());

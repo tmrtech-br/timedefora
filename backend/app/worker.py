@@ -555,6 +555,8 @@ def tick() -> dict:
     _step(out, 'streamer_retention', streamer_retention.run_due)
     # Card 601: candidaturas recusadas e duplicadas são apagadas depois de 90 dias.
     _step(out, 'streamer_applications', streamer_applications.purge_due)
+    # Card 601: confirmações de e-mail que ficaram sem envio (cota ou falha).
+    _step(out, 'streamer_confirmations', streamer_applications.send_pending)
     def _reconcile_psn_operations():
         from .routers import psn_accounts
         with tx() as conn:

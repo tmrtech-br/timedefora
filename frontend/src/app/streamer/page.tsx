@@ -65,14 +65,13 @@ function TermsForm({ terms, onDone, askRent = false }: { terms: Terms; onDone: (
       if (needsAdult) { await post('/me/confirm-adult', { confirm_adult: true }); await refresh(); }
       await post('/streamer/terms/accept', { policy_version_id: terms.id, text_hash: terms.text_hash,
         accepted_sections: accepted.map((_, i) => i), password });
+      notifyStreamerAccessChanged();
+      onDone();
       if (wantsRent) {
         // Só registra o interesse (não dá permissão). Se falhar, a própria página tem o botão "Tenho interesse".
         await post('/me/owner-interest', { source: 'streamer' }).catch(() => {});
         router.push('/alugue-seu-console');
-        return;
       }
-      notifyStreamerAccessChanged();
-      onDone();
     } catch (cause) {
       setError(failure(cause));
       if (cause instanceof ApiError && cause.code === 'outdated_terms') onDone();
