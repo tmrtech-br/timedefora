@@ -1,15 +1,18 @@
 """Card 601: candidatura pública de streamer, fila da equipe, convite e retenção."""
 import hashlib
+import hmac
 import itertools
 import re
+import time
 from datetime import timedelta
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from app.config import settings
 from app.core import timeutil
 from app.core.db import all_, one, tx
-from app.services import legal, streamer_applications
+from app.services import legal, streamer_applications, streamers
 
 from conftest import Api, admin_api, login, make_user
 
@@ -24,9 +27,33 @@ def _terms(api):
     return api.get('/policies/streamer_terms').json()
 
 
+SECRET = 'fixture-only-key'
+
+
+def _signed():
+    """Cabeçalhos que o proxy do site manda: IP do visitante assinado."""
+    ts = str(int(time.time()))
+    signature = hmac.new(SECRET.encode(), f'203.0.113.7|{ts}'.encode(), hashlib.sha256).hexdigest()
+    return {'x-tdf-client-ip': '203.0.113.7', 'x-tdf-client-ts': ts, 'x-tdf-client-sig': signature}
+
+
+class Site(Api):
+    def post(self, url, json=None, headers=None, **kw):
+        return super().post(url, json=json, headers={**_signed(), **(headers or {})}, **kw)
+
+
+def _setting(key, value):
+    with tx() as conn:
+        conn.execute('insert into global_settings(key, value) values (%s,%s) on conflict (key) do update set value=excluded.value',
+                     (key, Jsonb(value)))
+
+
 @pytest.fixture(autouse=True)
-def _client_ip_secret(monkeypatch):
-    monkeypatch.setattr(settings, 'tdf_client_ip_secret', 'fixture-only-key')
+def _ready(monkeypatch, request):
+    monkeypatch.setattr(settings, 'tdf_client_ip_secret', SECRET)
+    if 'world' in request.fixturenames or 'admin' in request.fixturenames:
+        request.getfixturevalue('world')
+        _setting('streamer_applications_enabled', True)
 
 
 def _solve(challenge):
@@ -51,7 +78,7 @@ def _token(email):
 
 def _apply(email='marina@exemplo.com', confirm=True, **extra):
     """Envia (resolvendo o desafio, se pedido) e, por padrão, confirma o e-mail pelo link."""
-    api = Api()
+    api = Site()
     body = _body(api, email, **extra)
     r = api.post('/streamer-applications', json=body)
     if r.status_code == 200 and r.json().get('challenge'):
@@ -300,18 +327,50 @@ def test_link_vencido_ou_falso_nao_confirma_e_o_pendente_e_apagado(world, freeze
     assert _rows() == []
 
 
-def test_sem_cota_o_formulario_segue_aberto_e_o_worker_envia_depois(world, monkeypatch, freeze):
-    monkeypatch.setattr(streamer_applications, 'CONFIRM_DAILY_EMAILS', 0)
-    assert _apply().json() == {'ok': True}
-    assert _token('marina@exemplo.com') is None
-    monkeypatch.setattr(streamer_applications, 'CONFIRM_DAILY_EMAILS', 100)
+def test_cota_cheia_avisa_o_candidato_registra_alerta_e_o_worker_segue_a_ordem_de_chegada(world, monkeypatch, freeze):
+    _setting('streamer_confirmation_daily_limit', 2)
+    start = timeutil.now()
+    sender = streamer_applications.send_email
+
+    def broken(*args, **kwargs):
+        raise RuntimeError('smtp')
+
+    monkeypatch.setattr(streamer_applications, 'send_email', broken)
+    for i, email in enumerate(['primeiro@exemplo.com', 'segundo@exemplo.com']):
+        freeze(start + timedelta(seconds=i))
+        assert _apply(email).json() == {'ok': True}
+    full = _apply('terceiro@exemplo.com')
+    assert full.status_code == 503 and full.json()['code'] == 'confirmations_full'
+    assert _apply('quarto@exemplo.com').status_code in (429, 503)
+    assert [r['email'] for r in _rows()] == ['primeiro@exemplo.com', 'segundo@exemplo.com']   # nada guardado
+    with tx() as conn:
+        event, = all_(conn, "select * from audit_logs where action='streamer.application_quota_full'")   # uma vez
+    assert not event['actor_ip'] and not event['actor_user_id']
+
+    order = []
+    monkeypatch.setattr(streamer_applications, 'send_email', lambda to, *a, **k: order.append(to) or sender(to, *a, **k))
+    freeze(start + timedelta(minutes=3))
+    assert streamer_applications.send_pending() == 2
+    assert order == ['primeiro@exemplo.com', 'segundo@exemplo.com'] and streamer_applications.send_pending() == 0
+
+
+def test_endereco_que_falha_tres_vezes_deixa_de_ser_tentado(world, monkeypatch, freeze):
+    calls = []
+
+    def broken(*args, **kwargs):
+        calls.append(1)
+        raise RuntimeError('smtp')
+
+    monkeypatch.setattr(streamer_applications, 'send_email', broken)
+    _apply()
     freeze(timeutil.now() + timedelta(minutes=3))
-    assert streamer_applications.send_pending() == 1
-    assert _token('marina@exemplo.com') and streamer_applications.send_pending() == 0
+    for _ in range(4):
+        streamer_applications.send_pending()
+    assert len(calls) == 3 and _rows()[0]['confirmation_attempts'] == 3
 
 
-def test_desafio_cresce_com_o_volume_vale_uma_vez_e_nao_ha_teto_global(world):
-    api = Api()
+def test_desafio_cresce_com_o_volume_e_vale_uma_vez(world):
+    api = Site()
     first = api.post('/streamer-applications', json=_body(api, 'um@exemplo.com'))
     assert first.json() == {'ok': True}                            # primeiro envio: sem desafio
     body = _body(api, 'dois@exemplo.com')
@@ -324,9 +383,9 @@ def test_desafio_cresce_com_o_volume_vale_uma_vez_e_nao_ha_teto_global(world):
     assert api.post('/streamer-applications', json={**body, **answer}).json()['ok'] is False      # reuso
     with tx() as conn:
         conn.execute("""insert into streamer_applications(name, email, channel_url, platforms, audience, terms_policy_id,
-              terms_version, terms_text_hash, terms_accepted_at, email_key, channel_key, created_at)
+              terms_version, terms_text_hash, terms_accepted_at, email_key, channel_key, created_at, confirmation_attempts)
             select 'Robo', 'r' || n || '@x.com', 'https://x.com/r', array['twitch'], '2k_10k', p.id, '1', 'h', now(),
-              'r' || n, 'r' || n, now() from generate_series(1, 300) n,
+              'r' || n, 'r' || n, now(), 3 from generate_series(1, 300) n,
               (select id from policy_documents where kind='streamer_terms' and is_current) p""")
     _new_email_limits()
     flood = api.post('/streamer-applications', json=_body(api, 'tres@exemplo.com')).json()
@@ -344,10 +403,41 @@ def test_limite_por_email_e_calado(world):
     assert len(_rows()) == 3
 
 
-def test_sem_segredo_do_ip_o_envio_fica_bloqueado(world, monkeypatch):
-    monkeypatch.setattr(settings, 'tdf_client_ip_secret', '')
+def test_sem_ip_assinado_pelo_site_o_envio_fica_bloqueado(world, monkeypatch):
+    api = Api()                                            # sem os cabeçalhos do site (segredo faltando na Vercel)
+    r = api.post('/streamer-applications', json=_body(api, 'marina@exemplo.com'))
+    assert r.status_code == 503 and r.json()['code'] == 'applications_unavailable'
+    monkeypatch.setattr(settings, 'tdf_client_ip_secret', 'outro-segredo')     # segredos diferentes
+    assert _apply().status_code == 503 and _rows() == []
+
+
+def test_so_liga_a_candidatura_com_o_site_assinando_o_ip(world):
+    api, _ = admin_api('dono601', 'superadmin')
+    _setting('streamer_applications_enabled', False)
     r = _apply()
-    assert r.status_code == 503 and r.json()['code'] == 'applications_unavailable' and _rows() == []
+    assert r.status_code == 409 and r.json()['code'] == 'feature_disabled' and _rows() == []
+    assert api.get('/admin/settings').json()['streamer_readiness']['ready'] is False
+    url = '/admin/settings/streamer_applications_enabled'
+    refused = api.put(url, json={'value': True})
+    assert refused.status_code == 409 and refused.json()['code'] == 'streamer_not_ready'
+    assert api.get('/admin/settings', headers=_signed()).json()['streamer_readiness']['ready'] is True
+    ok = api.put(url, json={'value': True}, headers=_signed())
+    assert ok.status_code == 200, ok.text
+    assert _apply().json() == {'ok': True}
+
+
+def test_exclusao_de_conta_nao_deixa_o_texto_do_candidato(admin):
+    _apply(message='meu texto pessoal')
+    app_id = _rows()[0]['id']
+    sid = admin.post(f'/admin/streamers/applications/{app_id}/approve', json={}).json()['streamer_id']
+    user = make_user('marina', email='marina@exemplo.com')
+    with tx() as conn:
+        assert one(conn, 'select notes from streamers where id=%s', (sid,))['notes'] == ''      # não é copiado
+        conn.execute("update streamers set notes='anotado pela equipe' where id=%s", (sid,))
+        conn.execute("update streamer_applications set email_key='outro@x', email='outro@x.com' where id=%s", (app_id,))
+        streamers.release_account(conn, user['id'], 'marina@exemplo.com', email_verified=True)
+        assert one(conn, 'select notes from streamers where id=%s', (sid,))['notes'] == ''
+    assert _rows() == []
 
 
 def test_ipv6_conta_por_bloco_e_canal_guarda_o_que_o_identifica():

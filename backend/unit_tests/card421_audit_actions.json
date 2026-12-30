@@ -4,6 +4,7 @@
     "streamer.application_blocked": 90,
     "streamer.application_deleted": 90,
     "streamer.application_duplicate": 90,
+    "streamer.application_quota_full": 90,
     "streamer.application_rejected": 90,
     "streamer.application_restored": 90,
     "streamer.applications_purged": 90,

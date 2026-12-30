@@ -540,6 +540,9 @@ def release_account(conn, user_id, email: str, *, email_verified: bool) -> None:
             pix_key_type=null, destination_enc=null, destination_masked=null, pix_updated_at=null, contact='', channel_url='',
             status=case when status='active' then 'paused' else status end
         where {mine} returning id''', params)
+    # Card 601: nada do que a pessoa escreveu fica no cadastro que veio de candidatura, nem a candidatura dele.
+    conn.execute(f"update streamers set notes='' where invite_same_email and {mine}", params)
+    conn.execute('delete from streamer_applications where streamer_id = any(%(mine)s)', params)
     for row in rows:
         streamer_link.invalidate_invites(conn, row['id'])
         audit_event(conn, 'streamer.account_released', 'streamers', row['id'], reason='account_deleted')

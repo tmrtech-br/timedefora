@@ -17,6 +17,7 @@ create table public.streamer_applications (
   confirm_token_hash text unique,        -- HMAC do código do link
   confirm_expires_at timestamptz,
   confirmation_sent_at timestamptz,
+  confirmation_attempts int not null default 0,   -- falhas de envio do link
   email_confirmed_at timestamptz,
   -- Concordância no envio (o aceite formal, com senha, continua no portal).
   terms_policy_id uuid not null references public.policy_documents(id),

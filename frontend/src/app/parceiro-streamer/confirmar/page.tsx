@@ -40,7 +40,7 @@ export default function Page() {
     return <section className={`card stack ${styles.done}`} role="status">
       <CircleCheckBig size={44} aria-hidden />
       <h1>E-mail confirmado</h1>
-      <p>Sua candidatura entrou na análise. Respondemos por e-mail.</p>
+      <p>Se os dados puderem ser analisados, respondemos por e-mail. Não é preciso fazer mais nada.</p>
       <Link className="btn" href="/">Voltar ao início</Link>
     </section>;
   }

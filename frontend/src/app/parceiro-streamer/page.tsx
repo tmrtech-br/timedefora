@@ -6,6 +6,7 @@ import { policySections } from '@/components/PolicyPage';
 import { BusyButton } from '@/components/busy/Busy';
 import { Alert, BlockError, Field, Modal, Skeleton, Switch } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
+import { useFeatures } from '@/lib/features';
 import { useApi } from '@/lib/hooks';
 import { AUDIENCES, MAX_PLATFORMS, PLATFORMS, applicationErrors, maskName, maskWhatsapp, solveChallenge, type ApplicationForm } from '@/lib/streamerApplication';
 import styles from './page.module.css';
@@ -26,7 +27,8 @@ export default function Page() {
   const terms = useApi<Terms>('/policies/streamer_terms');
   const [form, setForm] = useState<ApplicationForm>(EMPTY);
   const [errors, setErrors] = useState<Partial<Record<keyof ApplicationForm, string>>>({});
-  const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'limit'>('idle');
+  const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'limit' | 'full'>('idle');
+  const closed = useFeatures()?.streamer_applications_enabled === false;
   const [failure, setFailure] = useState('');
   const [reading, setReading] = useState(false);
   const set = (changes: Partial<ApplicationForm>) => {
@@ -61,6 +63,7 @@ export default function Page() {
       window.scrollTo(0, 0);
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 429) { setState('limit'); return; }
+      if (cause instanceof ApiError && cause.code === 'confirmations_full') { setState('full'); window.scrollTo(0, 0); return; }
       setState('idle');
       if (cause instanceof ApiError && cause.code === 'outdated_terms') { set({ accept: false }); void terms.reload(); }
       setFailure(cause instanceof ApiError ? cause.message : 'Sem conexão com o servidor. Nada foi perdido: confira sua internet e envie de novo.');
@@ -71,8 +74,16 @@ export default function Page() {
     return <section className={`card stack ${styles.done}`} role="status">
       <MailCheck size={44} aria-hidden />
       <h1>Recebemos sua candidatura</h1>
-      <p><strong>Falta confirmar o seu e-mail.</strong> Enviamos um link que vale por 24 horas: sem a confirmação, a candidatura não entra na análise.</p>
-      <p>Não chegou em alguns minutos? Confira a caixa de spam.</p>
+      <p><strong>Falta confirmar o seu e-mail.</strong> Se os dados puderem ser analisados, chega em alguns minutos um link que vale por 24 horas: sem a confirmação, a candidatura não entra na análise.</p>
+      <p>Confira também a caixa de spam.</p>
+      <Link className="btn" href="/">Voltar ao início</Link>
+    </section>;
+  }
+
+  if (closed) {
+    return <section className={`card stack ${styles.confirm}`}>
+      <h1>Candidaturas fechadas</h1>
+      <p>No momento não estamos recebendo candidaturas de streamer. Volte outro dia.</p>
       <Link className="btn" href="/">Voltar ao início</Link>
     </section>;
   }
@@ -96,6 +107,7 @@ export default function Page() {
       <form className={`card ${styles.form}`} noValidate onSubmit={submit}>
         {count > 0 && <Alert inline kind="error">{count === 1 ? 'Revise o campo marcado abaixo.' : `Revise os ${count} campos marcados abaixo.`}</Alert>}
         {state === 'limit' && <Alert inline kind="warn">Limite de envios atingido. Tente de novo amanhã. O que você digitou continua aqui.</Alert>}
+        {state === 'full' && <Alert inline kind="warn">Hoje já enviamos o máximo de e-mails de confirmação. Sua candidatura não foi registrada: tente de novo amanhã. O que você digitou continua aqui.</Alert>}
         {failure && <Alert inline kind="error">{failure}</Alert>}
         <BlockError what="os termos" error={terms.error} onRetry={() => void terms.reload()} />
         <p className="small muted">Campos com * são obrigatórios.</p>

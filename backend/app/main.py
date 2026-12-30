@@ -17,11 +17,11 @@ from psycopg.errors import (CheckViolation, ExclusionViolation, IdleInTransactio
                             QueryCanceled)
 
 from .config import settings
-from .core.context import actor_id_var, actor_ip_var, bind_route_context, request_id_var, route_var
+from .core.context import actor_id_var, actor_ip_var, bind_route_context, client_signed_var, request_id_var, route_var
 from .core import polling_gate
 from .core.db import audit_event, close_pool, get_pool, is_invalid_text_db_error, tx
 from .core.db_egress import EgressMiddleware, flush as flush_egress_metrics
-from .core.deps import CSRF_COOKIE, SESSION_COOKIE, client_ip, load_principal, require_role
+from .core.deps import CSRF_COOKIE, SESSION_COOKIE, client_ip, is_signed_client, load_principal, require_role
 from .core.body_limit import BodyLimitMiddleware
 from .core.booking_duration import MINIMUM_DURATION_MESSAGE
 from .core.errors import AppError
@@ -182,6 +182,7 @@ async def security_middleware(request: Request, call_next):
     rid = raw_rid or uuid.uuid4().hex
     request_id_var.set(rid[:64])
     actor_ip_var.set(client_ip(request))
+    client_signed_var.set(is_signed_client(request))
     actor_id_var.set(None)
     route_var.set(None)
     request.state.principal = None

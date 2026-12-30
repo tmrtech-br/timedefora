@@ -73,6 +73,8 @@ DEFAULTS = {
     'spectator_console_ids': [],             # allowlist por console; vazio = nenhum
     'spectator_requires_screen_guard': True, # desligar pode expor telas sensíveis do jogo à fila
     'spectator_max_per_console': 1,          # padrão 1; aceita de 1 a 50 (acima de 10 sem capacidade validada)
+    'streamer_applications_enabled': False,   # card 601: formulário público de candidatura de streamer
+    'streamer_confirmation_daily_limit': 100, # card 601: e-mails de confirmação de candidatura por 24 h
     'support_tickets_enabled': True,          # abertura de novos chamados (mensagens em chamados abertos continuam)
     'share_button_enabled': False,            # botão Share do controle (compartilhar/transmitir pela conta do console)
     'card_payments_enabled': False,            # pagamento com cartão (desligado: só Pix, estorno sem custo)
@@ -114,7 +116,7 @@ DEFAULTS = {
 # Parâmetros expostos ao público (para a interface esconder o que estiver desligado).
 PUBLIC_FLAGS = ('sales_paused', 'sales_paused_reason', 'signup_enabled', 'google_login_enabled', 'queue_mode_enabled',
                 'scheduled_mode_enabled', 'coupons_enabled', 'keyboard_mouse_enabled', 'controls_menu_enabled', 'public_streams_enabled',
-                'spectator_mode_enabled', 'support_tickets_enabled', 'share_button_enabled', 'card_payments_enabled', 'disabled_platforms',
+                'spectator_mode_enabled', 'support_tickets_enabled', 'streamer_applications_enabled', 'share_button_enabled', 'card_payments_enabled', 'disabled_platforms',
                 'game_image_rights_enabled', 'catalog_ratings_enabled', 'instagram_handle', 'owner_share_bps', 'support_hours_text',
                 'min_download_mbps', 'max_rtt_ms', 'max_jitter_ms', 'max_packet_loss_pct', 'payout_provider', 'owner_payout_sla_text')
 

@@ -21,6 +21,7 @@ from ..core.db import all_, audit_event, insert, one, tx, update
 from ..core.errors import AppError, conflict, not_found, unprocessable
 from . import email_quota, streamer_email, streamer_link, streamers
 from .email_provider import send_email
+from .settings_store import get_settings
 
 log = logging.getLogger(__name__)
 
@@ -33,9 +34,10 @@ CLOSED_LIMIT = 500               # decididas mostradas na fila; as abertas apare
 # Confirmação de e-mail.
 CONFIRM_PAGE = '/parceiro-streamer/confirmar'
 CONFIRM_TTL = timedelta(hours=24)
-# Confirmações por 24 h: não deixam um abuso gastar a cota dos e-mails de cadastro e de sessão. O que passar
-# disso fica na espera e o worker envia depois (o formulário continua aberto).
-CONFIRM_DAILY_EMAILS = 100
+# Confirmações por 24 h (parâmetro `streamer_confirmation_daily_limit`): não deixam um abuso gastar a cota dos
+# e-mails de cadastro e de sessão. Cheia, o envio é recusado dizendo para tentar amanhã. Cada IP faz no máximo
+# DAILY_LIMIT envios por dia, então um só não a monopoliza.
+CONFIRM_ATTEMPTS = 3             # falhas de envio antes de desistir do endereço
 
 # Desafio anti-robô (prova de processamento no navegador). Bits de zero exigidos no SHA-256.
 CHALLENGE_TTL_SECONDS = 600
@@ -120,6 +122,35 @@ def _solved(token: str, solution: str, bits: int) -> bool:
     return True
 
 
+def _anonymous_audit(conn) -> None:
+    """Registro sem quem enviou: nem IP, nem conta (se estava logada), nem id do pedido."""
+    conn.execute("""select set_config('app.actor_ip', '', true), set_config('app.actor_id', '', true),
+        set_config('app.request_id', '', true)""")
+
+
+def confirmations(conn) -> dict:
+    """Uso da cota de confirmações nas últimas 24 h, contando as que ainda esperam envio."""
+    limit = get_settings(conn)['streamer_confirmation_daily_limit']
+    used = one(conn, """select count(*) as n from streamer_applications where confirmation_sent_at > %s
+            or (status='unconfirmed' and confirmation_sent_at is null and confirmation_attempts < %s)""",
+               (timeutil.now() - timedelta(days=1), CONFIRM_ATTEMPTS))['n']
+    return {'used': used, 'limit': limit,
+            'full': used >= limit or email_quota.sent_last_24h(conn) >= email_quota.ALERT_ABOVE}
+
+
+def _alert_full() -> None:
+    """Uma vez por dia: a equipe precisa saber que candidatos estão sendo mandados para amanhã."""
+    try:
+        security.rate_limit('streamer-apply-full-alert', 1, 86400)
+    except AppError:
+        return
+    log.warning('Cota diária de e-mails de confirmação de candidatura esgotada')
+    with tx() as conn:
+        _anonymous_audit(conn)
+        audit_event(conn, 'streamer.application_quota_full', 'streamer_applications',
+                    details={'limit': confirmations(conn)['limit']})
+
+
 def _blocked(conn, keys: dict) -> bool:
     """Recusada há menos de 3 dias: o envio é descartado. Fica na auditoria só o código do e-mail, para a equipe
     ver que houve nova tentativa."""
@@ -127,7 +158,7 @@ def _blocked(conn, keys: dict) -> bool:
             and (email_key=%(email_key)s or channel_key=%(channel_key)s) limit 1""",
                {**keys, 'cooldown': timeutil.now() - REAPPLY_AFTER}):
         return False
-    conn.execute("select set_config('app.actor_ip', '', true)")       # o IP em claro não entra neste registro
+    _anonymous_audit(conn)
     audit_event(conn, 'streamer.application_blocked', 'streamer_applications',
                 details={'email_hash': _key('email', keys['email_key'])})
     return True
@@ -146,6 +177,13 @@ def submit(data: dict, ip: str, challenge: str = '', solution: str = '') -> tupl
         bits = _challenge_bits(conn, ip_hash)
     if bits and not _solved(challenge, solution, bits):
         return _new_challenge(bits), None
+    # Antes de tudo o que depende dos dados: a resposta é a mesma para qualquer e-mail.
+    with tx() as conn:
+        full = confirmations(conn)['full']
+    if full:
+        _alert_full()
+        raise AppError(503, 'confirmations_full', 'Hoje já enviamos o máximo de e-mails de confirmação. Nada foi '
+                                                  'registrado: tente de novo amanhã.')
     security.rate_limit(f'streamer-apply-ip:{_key("ip", ip)}', DAILY_LIMIT, 86400)
     now = timeutil.now()
     with tx() as conn:
@@ -188,7 +226,8 @@ def send_confirmation(application_id) -> bool:
     with tx() as conn:
         sent = one(conn, 'select count(*) as n from streamer_applications where confirmation_sent_at > %s',
                    (now - timedelta(days=1),))['n']
-        if sent >= CONFIRM_DAILY_EMAILS or email_quota.sent_last_24h(conn) >= email_quota.ALERT_ABOVE:
+        if (sent >= get_settings(conn)['streamer_confirmation_daily_limit']
+                or email_quota.sent_last_24h(conn) >= email_quota.ALERT_ABOVE):
             return False
         row = one(conn, """update streamer_applications
             set confirm_token_hash=%s, confirm_expires_at=%s, confirmation_sent_at=%s
@@ -203,7 +242,8 @@ def send_confirmation(application_id) -> bool:
         log.warning('Falha no e-mail de confirmação da candidatura %s (%s)', application_id, type(error).__name__)
         with tx() as conn:
             conn.execute("""update streamer_applications
-                set confirm_token_hash=null, confirm_expires_at=null, confirmation_sent_at=null
+                set confirm_token_hash=null, confirm_expires_at=null, confirmation_sent_at=null,
+                    confirmation_attempts=confirmation_attempts + 1
                 where id=%s and status='unconfirmed'""", (application_id,))
         return False
     with tx() as conn:
@@ -212,11 +252,11 @@ def send_confirmation(application_id) -> bool:
 
 
 def send_pending() -> int:
-    """Worker: confirmações que ficaram sem envio (cota ou falha), das mais novas para as mais antigas."""
+    """Worker: confirmações que ficaram sem envio (cota ou falha), por ordem de chegada."""
     with tx() as conn:
         rows = all_(conn, """select id from streamer_applications where status='unconfirmed'
-            and confirmation_sent_at is null and created_at < %s order by created_at desc limit 10""",
-                    (timeutil.now() - timedelta(minutes=2),))
+            and confirmation_sent_at is null and confirmation_attempts < %s and created_at < %s
+            order by created_at, id limit 10""", (CONFIRM_ATTEMPTS, timeutil.now() - timedelta(minutes=2)))
     return sum(send_confirmation(r['id']) for r in rows)
 
 
@@ -276,7 +316,7 @@ def _event(conn, application_id, by_user, note: str) -> None:
 
 def _view(conn, row: dict, *, owner_visible: bool, with_match: bool) -> dict:
     hidden = ('ip_hash', 'terms_text_hash', 'terms_policy_id', 'email_key', 'channel_key', 'confirm_token_hash',
-              'confirm_expires_at', 'confirmation_sent_at')
+              'confirm_expires_at', 'confirmation_sent_at', 'confirmation_attempts')
     out = {k: v for k, v in row.items() if k not in hidden}
     out['owner_interest_at'] = None
     # Interesse em alugar (mesma permissão da coincidência de proprietário): o da conta vinculada ao cadastro ou,
@@ -371,7 +411,8 @@ def approve(application_id, *, name: str | None, confirm_owner_match: bool, by_u
             raise conflict('owner_match', 'Esta candidatura pede conferência pela regra de parceria. Confirme para aprovar.')
         created = streamers.create(conn, {
             'name': name or row['name'], 'platforms': sorted(row['platforms']), 'commission_bps': 0,
-            'email': row['email'], 'channel_url': row['channel_url'], 'contact': row['whatsapp'], 'notes': row['message'],
+            # A mensagem não é copiada para o cadastro: fica só na candidatura, que a exclusão apaga.
+            'email': row['email'], 'channel_url': row['channel_url'], 'contact': row['whatsapp'],
             'invite_same_email': True,
         }, None, by_user, include_owner_match=False)
         update(conn, 'streamer_applications', row['id'], {

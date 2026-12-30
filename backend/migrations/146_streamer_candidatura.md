@@ -8,6 +8,7 @@ Migração aditiva; executar antes da publicação do backend, com autorização
 
 ## Antes de ligar em produção
 
-- `TDF_CLIENT_IP_SECRET` precisa existir, com o mesmo valor, na API e no site (Vercel). Sem ele o envio responde 503 (bloqueado de propósito).
-- Publicar o backend logo depois da migração: entre os dois, o backend antigo ainda pede novo aceite da Privacidade a contas que entram só com Google.
-- O e-mail de confirmação usa `FRONTEND_URL` no link.
+1. Criar `TDF_CLIENT_IP_SECRET` com o mesmo valor na API e no site (Vercel). Sem ele, ou com valores diferentes, o envio responde 503.
+2. Publicar o backend logo depois da migração: entre os dois, o backend antigo ainda pede novo aceite da Privacidade a contas que entram só com Google.
+3. Superadmin: em Parâmetros, ligar "Candidatura pública de streamer" (nasce desligada). O painel só deixa ligar quando o pedido chega com o IP assinado pelo site.
+- O limite diário de e-mails de confirmação (padrão 100) também é parâmetro. O link do e-mail usa `FRONTEND_URL`.

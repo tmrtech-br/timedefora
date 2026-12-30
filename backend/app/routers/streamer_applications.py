@@ -9,15 +9,15 @@ from typing import Literal
 from fastapi import APIRouter, BackgroundTasks, Depends
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
-from ..config import settings
 from ..core import security
-from ..core.context import actor_ip_var
+from ..core.context import actor_ip_var, client_signed_var
 from ..core.db import tx
 from ..core.deps import Principal
 from ..core.errors import AppError
 from ..core.permissions import owner_match_visible
 from ..services import streamer_applications as applications
 from ..services.email_quota import ADDRESS
+from ..services.settings_store import require_enabled
 from .admin import ADMIN
 from .common import DeleteIn, jsonable
 
@@ -95,8 +95,10 @@ class ApplicationIn(BaseModel):
 
 @public.post('')
 def apply(body: ApplicationIn, background: BackgroundTasks):
-    # Sem o segredo que assina o IP do visitante, todos pareceriam o mesmo IP: melhor não receber.
-    if not settings.tdf_client_ip_secret:
+    with tx() as conn:
+        require_enabled(conn, 'streamer_applications_enabled', 'Candidaturas fechadas no momento.')
+    # Sem o IP do visitante assinado pelo site (segredo ausente ou diferente), todos pareceriam o mesmo IP.
+    if not client_signed_var.get():
         raise AppError(503, 'applications_unavailable', 'Candidaturas indisponíveis no momento. Tente mais tarde.')
     # Robô que preenche a isca recebe a mesma resposta e nada é gravado.
     if not body.website:
