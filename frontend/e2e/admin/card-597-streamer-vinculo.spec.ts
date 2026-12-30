@@ -52,12 +52,12 @@ test('mostra a situação do acesso, gera código e desvincula com motivo', asyn
   await expect.poll(() => calls.find((c) => c.path === '/api/admin/streamers/s1/unlink')?.body).toEqual({ reason: 'Conta errada' });
 });
 
-test('cadastro tem "É proprietário" desligado por padrão e envia a escolha', async ({ page }) => {
+test('cadastro tem "Autorizar a cadastrar consoles" desligado por padrão e envia a escolha', async ({ page }) => {
   assertNotProduction('card-597-s1');
   const calls = await openAdmin(page);
   await page.getByRole('button', { name: 'Cadastrar novo' }).click();
   const form = page.getByRole('dialog', { name: 'Cadastrar streamer' });
-  const owner = form.getByRole('switch', { name: 'É proprietário' });
+  const owner = form.getByRole('switch', { name: 'Autorizar a cadastrar consoles' });
   await expect(owner).not.toBeChecked();
   await owner.check();
   await form.getByLabel('Nome').fill('Sicrana');
