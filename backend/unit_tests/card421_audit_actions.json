@@ -6,6 +6,7 @@
     "streamer.application_duplicate": 90,
     "streamer.application_quota_full": 90,
     "streamer.application_rejected": 90,
+    "streamer.application_reopened": 90,
     "streamer.application_restored": 90,
     "streamer.rejection_reason_created": 90,
     "streamer.rejection_reason_updated": 90,
