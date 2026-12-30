@@ -175,6 +175,11 @@ def callback(code: str, state: str, ip: str, ua: str, session_id: str | None = N
         linked = conn.execute("""select l.user_id from linked_accounts l join users u on u.id=l.user_id
                                  where l.provider='google' and l.provider_subject=%s and l.unlinked_at is null
                                  and u.deleted_at is null""", (sub,)).fetchone()
+        # card 610: vínculo que sobrou em conta excluída (até rodar release_deleted_identities).
+        if not linked and conn.execute("""select 1 from linked_accounts where provider='google'
+                and provider_subject=%s and unlinked_at is null""", (sub,)).fetchone():
+            return {'redirect': '/perfil?google=ja_vinculado' if st['intent'] == 'link'
+                    else '/entrar?erro=google_conta_excluida'}
         if st['intent'] == 'link':
             if linked and str(linked['user_id']) != str(st['user_id']):
                 return {'redirect': '/perfil?google=ja_vinculado'}

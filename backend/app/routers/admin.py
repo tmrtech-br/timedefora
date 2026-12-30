@@ -30,7 +30,7 @@ from ..services import connection_config, agent_capacity, console_power, game_of
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
 from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, payout_reminder, preparation, recovery, scheduling, sessions, streamer_applications, streamer_retention, streamer_terms, streamers, support, support_attachments
 from ..services.connection_config import ConnectionIn
-from ..services import owners as owner_program
+from ..services import deleted_identity, owners as owner_program
 from ..services.consoles import console_ref, retire_console, retire_owner_consoles
 from ..services.settings_store import DEFAULTS, PS5_SCREEN_LIMIT_MAX, get_settings, invalidate_settings_snapshots, settings_snapshot, without_settings_snapshot
 from .common import DeleteIn, Number, SupportMessageIn, jsonable
@@ -3155,8 +3155,10 @@ def delete_user(uid: uuid.UUID, body: DeleteIn, p: Principal = Depends(SUPER)):
                                   email_verified=target['email_verified_at'] is not None)
         conn.execute('update role_assignments set revoked_at=%s, revoked_by=%s where user_id=%s and revoked_at is null',
                      (timeutil.now(), p.user_id, uid))
-        conn.execute("update users set deleted_at=%s, status='suspended', suspended_reason=%s where id=%s",
-                     (timeutil.now(), body.reason, uid))
+        # card 610: nome público e Google ficam livres; e-mail, nome completo e histórico permanecem.
+        conn.execute("update users set deleted_at=%s, status='suspended', suspended_reason=%s, username=%s where id=%s",
+                     (timeutil.now(), body.reason, deleted_identity.free_username(conn), uid))
+        deleted_identity.unlink_google(conn, str(uid))
         conn.execute("update auth_sessions set revoked_at=%s, revoked_reason='deleted' where user_id=%s and revoked_at is null",
                      (timeutil.now(), uid))
         audit_event(conn, 'user.deleted', 'users', uid, reason=body.reason)

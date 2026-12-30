@@ -136,6 +136,10 @@ class _FakeOAuthEnv:
                             if user and user['deleted_at'] is None:
                                 return _Result({'user_id': link['user_id']})
                     return _Result(None)
+                if q.startswith("select 1 from linked_accounts where provider='google'"):
+                    found = any(link['provider'] == 'google' and link['provider_subject'] == params[0]
+                                and link['unlinked_at'] is None for link in env.linked_accounts)
+                    return _Result({'ok': 1} if found else None)
                 if q.startswith('select status from users where id=%s'):
                     user = env.users.get(str(params[0]))
                     return _Result({'status': user['status']} if user else None)

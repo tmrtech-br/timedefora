@@ -13,6 +13,8 @@ import { BusyButton } from '@/components/busy/Busy';
 const GOOGLE_ERR: Record<string, string> = {
   cadastro_desativado: 'Novos cadastros estão desativados no momento.',
   google_vincular: 'Já existe uma conta com este e-mail. Entre com sua senha e vincule o Google em Perfil > Contas vinculadas.',
+  google_conta_excluida: 'Este Google está ligado a uma conta excluída. Fale com o suporte.',
+  email_unavailable: 'Este e-mail não pode ser usado em um novo cadastro. Fale com o suporte.',
   google_cancelado: 'Login com Google cancelado.', conta_suspensa: 'Conta suspensa. Fale com o suporte.',
   google_not_configured: 'Login com Google não configurado.', invalid_state: 'Sessão de login expirada. Tente novamente.',
 };

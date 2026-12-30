@@ -358,6 +358,10 @@ class _FakeGoogleAvatarEnv:
                             if u and u['deleted_at'] is None:
                                 return _Res({'user_id': link['user_id']})
                     return _Res(None)
+                if q.startswith("select 1 from linked_accounts where provider='google'"):
+                    found = any(link['provider'] == 'google' and link['provider_subject'] == params[0]
+                                and link['unlinked_at'] is None for link in env.linked_accounts)
+                    return _Res({'ok': 1} if found else None)
                 if q.startswith('select status from users where id=%s'):
                     u = env.users.get(str(params[0]))
                     return _Res({'status': u['status']} if u else None)
