@@ -145,16 +145,21 @@ def _notice_email(subject: str, blocks: list[tuple[str, str]], href: str, label:
     return '\n\n'.join(text), _email_layout(subject, ''.join(content))
 
 
+def _paragraph_notice(subject: str, paragraphs: list[str], label: str, *, text_prefix: str = '') -> dict:
+    """Aviso curto em parágrafos: HTML no layout padrão; o texto simples é o mesmo em um só parágrafo."""
+    _, body_html = _notice_email(subject, [('p', p) for p in paragraphs], '{link}', label)
+    return {'subject': subject, 'body_text': text_prefix + ' '.join(paragraphs), 'body_html': body_html}
+
+
 def _template(conn, code: str, channel: str) -> dict | None:
     if code == 'multiplayer_resolution' and channel in ('email', 'in_app'):
-        body = ('A conta do segundo jogador da reserva {codigo} está indisponível. '
-                'Se houver pagamento, solicite o estorno integral ou procure a equipe de suporte.')
-        return {'subject': 'Reserva multiplayer indisponível', 'body_text': body, 'body_html': '<p>' + body + '</p>'}
+        return _paragraph_notice('Reserva multiplayer indisponível', [
+            'A conta do segundo jogador da reserva {codigo} está indisponível.',
+            'Se houver pagamento, solicite o estorno integral ou procure a equipe de suporte.'], 'Ver minhas sessões')
     if code == 'refund_resolution' and channel in ('email', 'in_app'):
-        body = ('O reembolso da reserva {codigo} está em análise. '
-                'Entre em contato com o suporte para resolver sua reserva.')
-        return {'subject': 'Reembolso da reserva em análise', 'body_text': body,
-                'body_html': '<p>' + body + '</p><p><a href="{link}">Falar com o suporte</a></p>'}
+        return _paragraph_notice('Reembolso da reserva em análise', [
+            'O reembolso da reserva {codigo} está em análise.',
+            'Entre em contato com o suporte para resolver sua reserva.'], 'Falar com o suporte')
     if code == 'stripe_onboarding_code' and channel in ('email', 'in_app'):
         subject = 'Código para o cadastro de recebimento'
         body_text = (
@@ -314,28 +319,21 @@ def _template(conn, code: str, channel: str) -> dict | None:
             account_button),
     }
     if code == 'wrong_game_ended' and channel in ('email', 'in_app'):
-        body = ('O console não estava com {jogo}, o jogo da sua reserva {codigo}, e não conseguimos corrigir. '
-                'Encerramos a sessão. {devolucao}')
-        return {'subject': 'Sessão encerrada: não conseguimos abrir o seu jogo', 'body_text': 'Olá, {nome_usuario}! ' + body,
-                'body_html': '<!doctype html><html lang="pt-BR"><body><p>Olá, {nome_usuario}!</p><p>' + body +
-                             '</p><p><a href="{link}">Ver a reserva</a></p><p>Equipe Time de Fora</p></body></html>'}
+        return _paragraph_notice('Sessão encerrada: não conseguimos abrir o seu jogo', [
+            'O console não estava com {jogo}, o jogo da sua reserva {codigo}, e não conseguimos corrigir.',
+            'Encerramos a sessão. {devolucao}'], 'Ver a reserva', text_prefix='Olá, {nome_usuario}! ')
     if code == 'stripe_money_alert' and channel in ('email', 'in_app'):
-        body = 'Stripe (ambiente de teste), {codigo}: {aviso}'
-        return {'subject': 'Atenção: transferência no Stripe', 'body_text': body,
-                'body_html': '<!doctype html><html lang="pt-BR"><body><p>' + body +
-                             '</p><p><a href="{link}">Ver repasses</a></p></body></html>'}
+        return _paragraph_notice('Atenção: transferência no Stripe',
+                                 ['Stripe (ambiente de teste), {codigo}: {aviso}'], 'Ver repasses')
     if code == 'stripe_batch_report' and channel in ('email', 'in_app'):
-        body = ('Lote de {data} (Stripe, ambiente de teste) fechado: {vendas} venda(s), {enviado} enviados, '
-                '{retido} retidos, {falhas} falha(s). O relatório está em Repasses.')
-        return {'subject': 'Relatório semanal do repasse', 'body_text': body,
-                'body_html': '<!doctype html><html lang="pt-BR"><body><p>' + body +
-                             '</p><p><a href="{link}">Ver repasses</a></p></body></html>'}
+        return _paragraph_notice('Relatório semanal do repasse', [
+            'Lote de {data} (Stripe, ambiente de teste) fechado: {vendas} venda(s), {enviado} enviados, '
+            '{retido} retidos, {falhas} falha(s).',
+            'O relatório está em Repasses.'], 'Ver repasses')
     if code == 'stripe_payout_summary' and channel in ('email', 'in_app'):
-        body = ('Repasse de {data} (Stripe, ambiente de teste): {enviado} em {vendas} venda(s). Retido: {retido}.'
-                '{motivo} O repasse por Pix não muda.')
-        return {'subject': 'Seu repasse semanal', 'body_text': 'Olá, {nome_usuario}! ' + body,
-                'body_html': '<!doctype html><html lang="pt-BR"><body><p>Olá, {nome_usuario}!</p><p>' + body +
-                             '</p><p><a href="{link}">Ver meu cadastro</a></p><p>Equipe Time de Fora</p></body></html>'}
+        return _paragraph_notice('Seu repasse semanal', [
+            'Repasse de {data} (Stripe, ambiente de teste): {enviado} em {vendas} venda(s). Retido: {retido}.{motivo}',
+            'O repasse por Pix não muda.'], 'Ver meu cadastro', text_prefix='Olá, {nome_usuario}! ')
     if code in payout_templates and channel in ('email', 'in_app'):
         subject, in_app_body, blocks, button = payout_templates[code]
         if channel == 'in_app':
