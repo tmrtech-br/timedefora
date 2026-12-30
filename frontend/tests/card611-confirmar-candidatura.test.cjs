@@ -44,42 +44,119 @@ test('Card 611: detectChannelPlatform identifica plataformas conhecidas e recusa
   assert.deepStrictEqual(detect(''), { key: 'other', label: null });
 });
 
-test('Card 611: tela de confirmação separa os dados em lista semântica com rótulos, ícones e aviso informativo', () => {
+test('Card 611: isDefinitiveInvalidLinkError distingue link inválido (404/410/invalid_link) de falha temporária (rede/5xx/429)', () => {
+  const { isDefinitiveInvalidLinkError } = loadTs('src/lib/streamerApplication.ts');
+  assert.strictEqual(typeof isDefinitiveInvalidLinkError, 'function');
+
+  // Erros definitivos de link inválido/expirado
+  assert.strictEqual(isDefinitiveInvalidLinkError({ status: 404, code: 'invalid_link' }), true);
+  assert.strictEqual(isDefinitiveInvalidLinkError({ status: 404, code: 'error' }), true);
+  assert.strictEqual(isDefinitiveInvalidLinkError({ status: 410, code: 'error' }), true);
+  assert.strictEqual(isDefinitiveInvalidLinkError({ status: 400, code: 'invalid_link' }), true);
+
+  // Falhas temporárias (devem oferecer "Tentar novamente", nunca "Link indisponível")
+  assert.strictEqual(isDefinitiveInvalidLinkError(new TypeError('Failed to fetch')), false);
+  assert.strictEqual(isDefinitiveInvalidLinkError({ status: 500, code: 'service_unavailable' }), false);
+  assert.strictEqual(isDefinitiveInvalidLinkError({ status: 502, code: 'service_unavailable' }), false);
+  assert.strictEqual(isDefinitiveInvalidLinkError({ status: 503, code: 'service_unavailable' }), false);
+  assert.strictEqual(isDefinitiveInvalidLinkError({ status: 429, code: 'rate_limited' }), false);
+  assert.strictEqual(isDefinitiveInvalidLinkError(null), false);
+  assert.strictEqual(isDefinitiveInvalidLinkError(undefined), false);
+});
+
+test('Card 611: ApplicationSummary renderiza <dl> válido em HTML (dl > div > dt + dd diretamente, sem wrapper inválido)', () => {
+  const React = require('react');
+  const { renderToStaticMarkup } = require('react-dom/server');
+  const { ApplicationSummary } = (() => {
+    const source = read('src/app/parceiro-streamer/confirmar/ApplicationSummary.tsx');
+    const { outputText } = ts.transpileModule(source, {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+        jsx: ts.JsxEmit.ReactJSX,
+      },
+    });
+    const streamerApp = loadTs('src/lib/streamerApplication.ts');
+    const fakeStyles = new Proxy({}, { get: (_, prop) => String(prop) });
+    const fakeStylesMod = { __esModule: true, default: fakeStyles };
+    const fakeIcon = () => React.createElement('svg', { 'aria-hidden': true });
+    const customRequire = (id) => {
+      if (id === 'react') return React;
+      if (id === 'react/jsx-runtime') return require('react/jsx-runtime');
+      if (id === 'next/link') return ({ href, children, ...rest }) => React.createElement('a', { href, ...rest }, children);
+      if (id === 'lucide-react') return new Proxy({}, { get: () => fakeIcon });
+      if (id === '@/components/busy/Busy') return { BusyButton: ({ children, ...rest }) => React.createElement('button', rest, children) };
+      if (id === '@/components/ui') return { Alert: ({ children }) => React.createElement('div', null, children), Skeleton: () => React.createElement('div') };
+      if (id === '@/lib/api') return { ApiError: class ApiError extends Error {}, post: async () => ({}) };
+      if (id === '@/lib/streamerApplication') return streamerApp;
+      if (id === './confirm.module.css') return fakeStylesMod;
+      return require(id);
+    };
+    const module = { exports: {} };
+    vm.runInNewContext(outputText, {
+      module,
+      exports: module.exports,
+      require: customRequire,
+      URL,
+      URLSearchParams,
+      String,
+      Object,
+    });
+    return module.exports;
+  })();
+
+  assert.strictEqual(typeof ApplicationSummary, 'function');
+  const html = renderToStaticMarkup(
+    React.createElement(ApplicationSummary, {
+      preview: { name: 'Teste Streamer', channel_url: 'https://twitch.tv/testestreamer', confirmed: false },
+    }),
+  );
+
+  // Deve haver 1 <dl> com 2 grupos <div>, e cada <div> contendo exatamente <dt>...</dt><dd>...</dd> como filhos diretos.
+  assert.ok(html.startsWith('<dl ') && html.endsWith('</dl>'), `HTML inesperado: ${html}`);
+  assert.ok(html.includes('Teste Streamer'));
+  assert.ok(html.includes('https://twitch.tv/testestreamer'));
+  assert.ok(html.includes('Twitch'));
+  assert.ok(!html.includes('<a '), 'Link do canal não pode ser âncora clicável');
+
+  // Valida que não existe <span> ou <div> irmão direto de <dt>/<dd> dentro de <dl> > <div>.
+  const groups = html.match(/<div class="detailRow">[\s\S]*?<\/div>/g) || [];
+  assert.strictEqual(groups.length, 2, `Esperados 2 grupos <div class="detailRow">, encontrados ${groups.length}`);
+  for (const group of groups) {
+    const inner = group.slice('<div class="detailRow">'.length, -'</div>'.length);
+    assert.ok(
+      /^<dt\b[\s\S]*<\/dt><dd\b[\s\S]*<\/dd>$/.test(inner),
+      `Grupo <dl> > <div> deve conter somente <dt> seguido de <dd> diretamente: ${inner}`,
+    );
+  }
+});
+
+test('Card 611: tela cobre erro temporário com Tentar novamente, região viva persistente e foco após confirmação', () => {
   const source = read('src/app/parceiro-streamer/confirmar/page.tsx');
 
-  // Remove o bloco antigo em texto corrido.
+  // Remove o bloco antigo em texto corrido e não inventa campos ausentes da API.
   assert.ok(!source.includes('<b>{preview.name}</b><br />{preview.channel_url}'));
+  assert.ok(!source.includes('href={preview.channel_url}'));
+  assert.ok(!source.includes('email_masked') && !source.includes('masked_email'));
 
-  // Dados em linhas/cartões separados (<dl>, <dt>, <dd>) com rótulos claros e ícones.
-  assert.ok(source.includes('<dl'));
-  assert.ok(source.includes('<dt'));
-  assert.ok(source.includes('<dd'));
-  assert.ok(source.includes('Nome'));
-  assert.ok(source.includes('Link do canal'));
-  assert.ok(source.includes('UserRound'));
-  assert.ok(source.includes('detectChannelPlatform'));
+  // Erro temporário com botão Tentar novamente separado de Link indisponível.
+  assert.ok(source.includes('isDefinitiveInvalidLinkError'));
+  assert.ok(source.includes('temporary_error'));
+  assert.ok(source.includes('Tentar novamente'));
+  assert.ok(source.includes('Link indisponível'));
 
-  // Aviso em caixa informativa, botão principal e link secundário discreto.
+  // Hierarquia, estados e acessibilidade (região viva persistente + foco no título).
   assert.ok(source.includes('kind="info"'));
   assert.ok(source.includes('Se não foi você que enviou, apenas feche esta página.'));
   assert.ok(source.includes('Confirmar meu e-mail'));
   assert.ok(source.includes('Enviar uma nova candidatura'));
-
-  // Segurança: o link do canal vindo do formulário continua texto simples, nunca <a href={preview.channel_url}>.
-  assert.ok(!source.includes('href={preview.channel_url}'));
-
-  // Só usa os campos devolvidos pela API (name, channel_url, confirmed).
-  assert.ok(!source.includes('email_masked') && !source.includes('masked_email'));
-});
-
-test('Card 611: cobre todos os estados (carregando, inválido/expirado, já confirmada e sucesso) no mesmo padrão visual', () => {
-  const source = read('src/app/parceiro-streamer/confirmar/page.tsx');
-
   assert.ok(source.includes('aria-busy'));
-  assert.ok(source.includes('Link indisponível'));
   assert.ok(source.includes('E-mail já confirmado'));
   assert.ok(source.includes('E-mail confirmado'));
   assert.ok(source.includes('Se os dados puderem ser analisados, respondemos por e-mail.'));
+  assert.ok(source.includes('aria-live="polite"'));
+  assert.ok(source.includes('tabIndex={-1}'));
+  assert.ok(source.includes('.focus()'));
 });
 
 test('Card 611: estilos dedicados garantem quebra segura de URL, alvos de 44px e redução de movimento', () => {

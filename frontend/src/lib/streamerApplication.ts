@@ -33,6 +33,17 @@ export function detectChannelPlatform(channelUrl: string): ChannelPlatformInfo {
   return { key: 'other', label: null };
 }
 
+/**
+ * Distingue link definitivamente inválido/expirado (404, 410 ou código `invalid_link`)
+ * de falhas temporárias (rede, 5xx, 429) que devem oferecer "Tentar novamente".
+ */
+export function isDefinitiveInvalidLinkError(cause: unknown): boolean {
+  if (!cause || typeof cause !== 'object') return false;
+  const candidate = cause as { status?: unknown; code?: unknown };
+  if (candidate.code === 'invalid_link') return true;
+  return candidate.status === 404 || candidate.status === 410;
+}
+
 export type ApplicationForm = {
   name: string; email: string; channel_url: string; platforms: string[]; audience: string; whatsapp: string; message: string;
   accept: boolean; adult: boolean; website: string;

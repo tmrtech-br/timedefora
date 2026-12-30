@@ -29,13 +29,28 @@ async function assertNoHorizontalOverflow(page: Page) {
   expect(overflow).toBeLessThanOrEqual(1);
 }
 
+async function assertValidDl(page: Page) {
+  const valid = await page.evaluate(() => {
+    const dl = document.querySelector('dl[aria-label="Dados da candidatura"]');
+    if (!dl) return false;
+    const groups = Array.from(dl.children);
+    if (groups.length !== 2) return false;
+    return groups.every((group) => {
+      if (group.tagName !== 'DIV') return false;
+      const tags = Array.from(group.children).map((el) => el.tagName);
+      return tags.length === 2 && tags[0] === 'DT' && tags[1] === 'DD';
+    });
+  });
+  expect(valid).toBe(true);
+}
+
 async function resetPage(page: Page) {
   await page.goto('about:blank');
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 }
 
-test('Card 611: estados da tela Confirmar candidatura, acessibilidade e responsividade (1440 e 390)', async ({ page }) => {
-  test.setTimeout(120_000);
+test('Card 611: estados da tela Confirmar candidatura, erro temporário com retry, dl válido e foco (1440 e 390)', async ({ page }) => {
+  test.setTimeout(150_000);
   assertNotProduction('card611-confirmar-candidatura');
 
   for (const vp of VIEWPORTS) {
@@ -53,14 +68,62 @@ test('Card 611: estados da tela Confirmar candidatura, acessibilidade e responsi
       return false;
     });
     await page.goto('/parceiro-streamer/confirmar#codigo=token_carregando_1234567890', { waitUntil: 'domcontentloaded' });
-    const loadingCard = page.locator('section[aria-busy="true"]');
-    await expect(loadingCard).toBeVisible();
+    await expect(page.locator('section[aria-busy="true"]')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Confirmar candidatura' })).toBeVisible();
     await assertNoHorizontalOverflow(page);
     await snap(page, `depois-carregando-${vp.tag}`);
     releasePreview?.();
 
-    // 2) Estado: Pronta para confirmar + 3) Sucesso após confirmar
+    // 2) Preview com falha temporária (rede, 500, 429) -> NÃO vira "Link indisponível", oferece "Tentar novamente" e recupera
+    let stage: 'network' | '500' | '429' | 'ok' = 'network';
+    await resetPage(page);
+    await installMockApi(page, ANON, async ({ route, path: api }) => {
+      if (api === '/api/streamer-applications/confirm/preview') {
+        if (stage === 'network') {
+          await route.abort('failed');
+          return true;
+        }
+        if (stage === '500') {
+          await route.fulfill({ status: 500, json: { code: 'service_unavailable', detail: 'Serviço temporariamente indisponível.' } });
+          return true;
+        }
+        if (stage === '429') {
+          await route.fulfill({ status: 429, json: { code: 'rate_limited', detail: 'Muitas tentativas. Aguarde e tente novamente.' } });
+          return true;
+        }
+        await route.fulfill({ json: SAMPLE });
+        return true;
+      }
+      return false;
+    });
+    await page.goto('/parceiro-streamer/confirmar#codigo=token_retry_12345678901234567890', { waitUntil: 'domcontentloaded' });
+    // Falha de rede
+    await expect(page.getByRole('heading', { name: 'Confirmar candidatura', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Link indisponível' })).toHaveCount(0);
+    await expect(page.getByText('Sem conexão com o servidor. Verifique sua internet.')).toBeVisible();
+    const retryBtn = page.getByRole('button', { name: 'Tentar novamente' });
+    await expect(retryBtn).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+    await snap(page, `depois-erro-temporario-${vp.tag}`);
+
+    // Retry -> 500
+    stage = '500';
+    await retryBtn.click();
+    await expect(page.getByText('Serviço temporariamente indisponível.')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Link indisponível' })).toHaveCount(0);
+
+    // Retry -> 429
+    stage = '429';
+    await retryBtn.click();
+    await expect(page.getByText('Muitas tentativas. Aguarde e tente novamente.')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Link indisponível' })).toHaveCount(0);
+
+    // Retry -> recupera para pronta para confirmar
+    stage = 'ok';
+    await retryBtn.click();
+    await expect(page.getByText('Se não foi você que enviou, apenas feche esta página.')).toBeVisible();
+
+    // 3) Pronta para confirmar + validação HTML de <dl> + foco visível por teclado + erro temporário e sucesso no POST /confirm
     let confirmCalls = 0;
     await resetPage(page);
     await installMockApi(page, ANON, async ({ route, path: api }) => {
@@ -70,6 +133,10 @@ test('Card 611: estados da tela Confirmar candidatura, acessibilidade e responsi
       }
       if (api === '/api/streamer-applications/confirm') {
         confirmCalls += 1;
+        if (confirmCalls === 1) {
+          await route.fulfill({ status: 500, json: { code: 'service_unavailable', detail: 'Serviço temporariamente indisponível.' } });
+          return true;
+        }
         await route.fulfill({ json: { ok: true } });
         return true;
       }
@@ -80,6 +147,7 @@ test('Card 611: estados da tela Confirmar candidatura, acessibilidade e responsi
     await expect(page.getByText('Se não foi você que enviou, apenas feche esta página.')).toBeVisible();
     const dl = page.locator('dl[aria-label="Dados da candidatura"]');
     await expect(dl).toBeVisible();
+    await assertValidDl(page);
     await expect(dl.locator('dt', { hasText: 'Nome' })).toBeVisible();
     await expect(dl.locator('dd', { hasText: SAMPLE.name })).toBeVisible();
     await expect(dl.locator('dt', { hasText: 'Link do canal' })).toBeVisible();
@@ -103,20 +171,58 @@ test('Card 611: estados da tela Confirmar candidatura, acessibilidade e responsi
     await assertNoHorizontalOverflow(page);
     await snap(page, `depois-pendente-${vp.tag}`);
 
-    // Foco por teclado no botão principal
-    await confirmBtn.focus();
+    // Foco por teclado (Tab até o botão principal) + verificação de contorno visível (:focus-visible)
+    await page.locator('main').focus();
+    for (let step = 0; step < 6; step += 1) {
+      await page.keyboard.press('Tab');
+      if (await confirmBtn.evaluate((el) => document.activeElement === el)) break;
+    }
     await expect(confirmBtn).toBeFocused();
+    const outline = await confirmBtn.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return { style: style.outlineStyle, width: parseFloat(style.outlineWidth), matches: el.matches(':focus-visible') };
+    });
+    expect(outline.matches).toBe(true);
+    expect(outline.style).not.toBe('none');
+    expect(outline.width).toBeGreaterThanOrEqual(2);
 
-    // Confirma pelo clique -> estado Sucesso após confirmar
+    // 1º clique no POST /confirm falha com 500: mantém os dados na tela e mostra erro
     await confirmBtn.click();
-    await expect(page.getByRole('heading', { name: 'E-mail confirmado', exact: true })).toBeVisible();
+    await expect(page.getByText('Serviço temporariamente indisponível.')).toBeVisible();
+    await expect(dl).toBeVisible();
+
+    // 2º clique no POST /confirm sucede -> foco move para o novo título e região viva persistente anuncia
+    await confirmBtn.click();
+    const doneHeading = page.getByRole('heading', { name: 'E-mail confirmado', exact: true });
+    await expect(doneHeading).toBeVisible();
+    await expect(doneHeading).toBeFocused();
+    await expect(page.locator('[role="status"][aria-live="polite"]')).toContainText('E-mail confirmado');
     await expect(page.getByText('Se os dados puderem ser analisados, respondemos por e-mail. Não é preciso fazer mais nada.')).toBeVisible();
-    await expect(page.locator('dl[aria-label="Dados da candidatura"]')).toBeVisible();
-    expect(confirmCalls).toBe(1);
+    await assertValidDl(page);
+    expect(confirmCalls).toBe(2);
     await assertNoHorizontalOverflow(page);
     await snap(page, `depois-sucesso-${vp.tag}`);
 
-    // 4) Estado: Já confirmada
+    // 4) POST /confirm devolve 404 invalid_link após preview carregado -> vai para "Link indisponível" e move foco
+    await resetPage(page);
+    await installMockApi(page, ANON, async ({ route, path: api }) => {
+      if (api === '/api/streamer-applications/confirm/preview') {
+        await route.fulfill({ json: SAMPLE });
+        return true;
+      }
+      if (api === '/api/streamer-applications/confirm') {
+        await route.fulfill({ status: 404, json: { code: 'invalid_link', detail: 'Este link não vale mais. Envie a candidatura de novo.' } });
+        return true;
+      }
+      return false;
+    });
+    await page.goto('/parceiro-streamer/confirmar#codigo=token_expirou_ao_clicar_12345', { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: 'Confirmar meu e-mail' }).click();
+    const expiredHeading = page.getByRole('heading', { name: 'Link indisponível', exact: true });
+    await expect(expiredHeading).toBeVisible();
+    await expect(expiredHeading).toBeFocused();
+
+    // 5) Estado: Já confirmada
     await resetPage(page);
     await installMockApi(page, ANON, async ({ route, path: api }) => {
       if (api === '/api/streamer-applications/confirm/preview') {
@@ -127,12 +233,19 @@ test('Card 611: estados da tela Confirmar candidatura, acessibilidade e responsi
     });
     await page.goto('/parceiro-streamer/confirmar#codigo=token_ja_confirmado_1234567890', { waitUntil: 'domcontentloaded' });
     await expect(page.getByRole('heading', { name: 'E-mail já confirmado', exact: true })).toBeVisible();
-    await expect(page.locator('dl[aria-label="Dados da candidatura"]')).toBeVisible();
+    await assertValidDl(page);
     await expect(page.getByRole('button', { name: 'Confirmar meu e-mail' })).toHaveCount(0);
     await assertNoHorizontalOverflow(page);
     await snap(page, `depois-ja-confirmada-${vp.tag}`);
 
-    // 5) Estado: Link inválido / expirado
+    // 6) Estado: Link incompleto (sem #codigo)
+    await resetPage(page);
+    await installMockApi(page, ANON);
+    await page.goto('/parceiro-streamer/confirmar', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('heading', { name: 'Link indisponível', exact: true })).toBeVisible();
+    await expect(page.getByText('Este link está incompleto. Abra o link direto do e-mail.')).toBeVisible();
+
+    // 7) Estado: Link inválido / expirado (404 invalid_link)
     await resetPage(page);
     await installMockApi(page, ANON, async ({ route, path: api }) => {
       if (api === '/api/streamer-applications/confirm/preview') {
