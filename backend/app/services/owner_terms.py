@@ -2,17 +2,23 @@
 import hashlib
 import hmac
 import json
+import re
 from datetime import datetime, timedelta
 from uuid import UUID
 
 from ..core import timeutil
 from ..core.errors import conflict, forbidden, unprocessable
-from .settings_store import get_settings
+from .settings_store import get_settings, without_settings_snapshot
 
 VERSION = '2.1'
 SETTING_KEYS = {'owner_terms_v21_enabled', 'owner_terms_v21_starts_at', 'owner_terms_v21_notice_at'}
 # Namespace exclusivo, compartilhado por aceite/venda e exclusivo para publicação/configuração.
 LOCK_ID = 390021
+
+
+def is_payout_terms(version):
+    match = re.fullmatch(r'(\d+)\.(\d+)(?:\.\d+)*', str(version or ''))
+    return bool(match and tuple(map(int, match.groups())) >= (2, 4))
 
 
 def acceptance_required():
@@ -56,7 +62,8 @@ def rollout(settings, now):
 
 
 def document(conn):
-    plan = rollout(get_settings(conn), timeutil.now())
+    with without_settings_snapshot():
+        plan = rollout(get_settings(conn), timeutil.now())
     if plan and plan['active']:
         row = conn.execute("select id, version, title, body, published_at from policy_documents "
                            "where kind='owner_terms' and version=%s and not requires_legal_review", (VERSION,)).fetchone()
@@ -68,7 +75,8 @@ def document(conn):
 
 
 def notice(conn):
-    plan = rollout(get_settings(conn), timeutil.now())
+    with without_settings_snapshot():
+        plan = rollout(get_settings(conn), timeutil.now())
     return plan if plan and timeutil.now() >= plan['notice_at'] else None
 
 
@@ -83,12 +91,11 @@ def confirm_text(terms, digest):
 
 
 def sale_policy_id(conn):
-    plan = rollout(get_settings(conn), timeutil.now())
+    with without_settings_snapshot():
+        plan = rollout(get_settings(conn), timeutil.now())
     if not plan or not plan['active']:
-        # A 2.4 só é considerada após publicação explícita da candidata revisada.
-        terms = conn.execute("select id from policy_documents where kind='owner_terms' and version='2.4' "
-                             "and is_current and not requires_legal_review").fetchone()
-        return terms['id'] if terms else None
+        return None  # versões atuais de repasse não bloqueiam vendas sem aceite
+
     terms = conn.execute("select id from policy_documents where kind='owner_terms' and version=%s "
                          "and not requires_legal_review", (VERSION,)).fetchone()
     # Ausência de candidata bloqueia apenas inventário de terceiros, nunca o da Plataforma.
@@ -104,6 +111,23 @@ def require_sale_acceptance(conn, owner_id):
             "select 1 from policy_acceptances where user_id=%s and policy_id=%s and context='owner_enrollment'",
             (owner_id, policy_id)).fetchone():
         raise conflict('owner_terms_required', 'Proprietário com aceite pendente. Escolha outro console.')
+
+
+def prepare_publication(conn, version):
+    """A publicação explícita de termo posterior substitui o rollout legado, sob a mesma trava."""
+    if version == VERSION:
+        raise conflict('owner_terms_scheduled', 'A versão 2.1 usa vigência agendada.')
+    with without_settings_snapshot():
+        old_enabled = get_settings(conn)['owner_terms_v21_enabled'] is True
+    if old_enabled:
+        if not is_payout_terms(version):
+            raise conflict('owner_terms_scheduled', 'O rollout anterior está ativo.')
+        from psycopg.types.json import Jsonb
+        from ..core.db import audit_event
+        conn.execute("insert into global_settings(key,value) values ('owner_terms_v21_enabled',%s) "
+                     "on conflict (key) do update set value=excluded.value", (Jsonb(False),))
+        audit_event(conn, 'owner.terms_rollout_superseded', 'global_settings', 'owner_terms_v21_enabled',
+                    details={'previous_value': True, 'new_value': False, 'version': version})
 
 
 def validate_setting(conn, key, value):

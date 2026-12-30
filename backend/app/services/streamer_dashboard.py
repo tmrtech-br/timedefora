@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from ..core import timeutil
 from ..core.db import all_, one
-from . import payout_deadline, owner_payouts, stripe_accounts, stripe_provider, stripe_splits, streamers
+from . import owner_payouts, stripe_accounts, stripe_provider, stripe_splits, streamers
 
 PAGE_SIZE = 25
 
@@ -48,7 +48,7 @@ def _facts_sql() -> str:
                        and exists (select 1 from payments pp
                          where pp.reservation_id=cr.reservation_id and not pp.is_duplicate
                            and pp.status='approved' and ((pp.provider<>'stripe' and %(test_payout)s) or
-                           (pp.approved_at <= %(stripe_cutoff)s and exists
+                           (pp.approved_at + coalesce(r.streamer_payout_days,7) * interval '1 day' <= %(stripe_cutoff)s and exists
                              (select 1 from stripe_splits sp where sp.payment_id=pp.id and sp.hold_reason is null
                                and sp.streamer_user_id=%(user)s and sp.streamer_cents>0)
                             and %(stripe_payable)s and exists (select 1 from stripe_accounts sa
@@ -57,13 +57,15 @@ def _facts_sql() -> str:
                               and t.recipient_user_id=%(user)s and t.status in ('held','sending','failed')))))
                        else {real_payable} end) then 'liberada'
                   else 'retida' end as situacao,
-             case when st.status='eligible' and s.ended_at > %(cutoff)s then 'Aguardando 24 horas após a sessão.'
+             case when st.status='eligible' and {streamers._MISSING_APPROVAL} then 'Pagamento sem data de aprovação; em análise.'
+                  when st.status='eligible' and s.ended_at > %(cutoff)s then 'Aguardando 24 horas após a sessão.'
                   when st.status='eligible' and {streamers._RECENT_PAYMENT}
                     and not {streamers._REFUND_IN_FLIGHT}
                     and not exists (select 1 from payments pp join stripe_splits sp on sp.payment_id=pp.id
                       where pp.reservation_id=cr.reservation_id and sp.hold_reason is not null
                         and sp.hold_reason <> 'aguarda_24h')
-                    then 'Aguardando o prazo de ' || %(payout_days)s || ' dias.'
+                    then 'Aguardando o prazo de ' || coalesce(r.streamer_payout_days,7) ||
+                         case when coalesce(r.streamer_payout_days,7)=1 then ' dia.' else ' dias.' end
                   when st.status in ('cancelled','rejected') or cr.status='released' then 'Comissão cancelada.'
                   when st.status='held' then 'Comissão em análise.'
                   when st.id is null then 'Aguardando apuração.'
@@ -71,11 +73,11 @@ def _facts_sql() -> str:
              st.status as commission_status, s.ended_at,
              exists (select 1 from payments pp where pp.reservation_id=cr.reservation_id
                  and pp.provider='stripe' and not pp.is_duplicate) as stripe,
-             ({streamers._RECENT_PAYMENT} and not {streamers._REFUND_IN_FLIGHT}
+             ({streamers._RECENT_PAYMENT} and not {streamers._MISSING_APPROVAL} and not {streamers._REFUND_IN_FLIGHT}
                and not exists (select 1 from payments pp join stripe_splits sp on sp.payment_id=pp.id
                  where pp.reservation_id=cr.reservation_id and sp.hold_reason is not null
                    and sp.hold_reason <> 'aguarda_24h')) as waiting_seven,
-             (not {streamers._REFUND_IN_FLIGHT} and not exists
+             (not {streamers._MISSING_APPROVAL} and not {streamers._REFUND_IN_FLIGHT} and not exists
                  (select 1 from payments pp join stripe_splits sp on sp.payment_id=pp.id
                   where pp.reservation_id=cr.reservation_id and sp.hold_reason is not null
                     and sp.hold_reason <> 'aguarda_24h')) as waiting_safe
@@ -98,7 +100,7 @@ def _params(conn, user_id, streamer_id, de=None, ate=None, is_owner=False):
     now = timeutil.now()
     stripe_enabled = _stripe_visible(conn, user_id, streamer_id)
     return {'user': user_id, 'streamer': streamer_id, 'de': de, 'ate': ate,
-            **streamers._deadlines(conn), 'stripe_cutoff': now - payout_deadline.delay(conn), 'payout_days': payout_deadline.delay(conn).days,
+            **streamers._deadlines(conn), 'stripe_cutoff': now,
             'stripe_enabled': stripe_enabled,
             'stripe_payable': stripe_accounts.enabled_for(conn, user_id),
             'owner': is_owner,

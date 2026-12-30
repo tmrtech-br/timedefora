@@ -190,6 +190,8 @@ export default function Params() {
   const [pending, setPending] = useState<Pending | null>(null);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [reason, setReason] = useState('');
+  const [payoutDraft, setPayoutDraft] = useState<string | null>(null);
+  const [payoutError, setPayoutError] = useState('');
   const [nums, setNums] = useState<Record<string, string>>({});
   const [pausedReason, setPausedReason] = useState<string | null>(null);
   // Filtros e seções recolhíveis com preferência do navegador.
@@ -239,6 +241,7 @@ export default function Params() {
     setPending({ key, value, label });
   }
   function closePending() {
+    if (pending?.key === 'payout_delay_days') setPayoutDraft(null);
     setConfirmError(null);
     setPending(null);
   }
@@ -268,6 +271,7 @@ export default function Params() {
       return true;
     }, 'Parâmetro salvo.');
     if (ok) {
+      if (pending.key === 'payout_delay_days') setPayoutDraft(null);
       setConfirmError(null);
       setPending(null);
     }
@@ -356,10 +360,17 @@ export default function Params() {
           </fieldset>
           <fieldset className="param param-advanced" style={{ margin: 0, minWidth: 0 }} disabled={busy || !isSuper}>
             <div><h3>Prazo dos repasses<span className="pill amber" style={{ marginLeft: 8 }}>crítico</span></h3>
-              <p>Aplica-se a repasses pendentes de proprietário e streamer, por Pix e Stripe. O prazo começa na aprovação do pagamento; a sessão deve ter terminado sem incidente há pelo menos 24 horas.</p></div>
+              <p>Vale para novas vendas após o aceite dos termos, por Pix e Stripe. Vendas anteriores mantêm seu prazo. A sessão deve ter terminado sem incidente há pelo menos 24 horas.</p></div>
             <label className="field">Dias
-              <input key={String(v.payout_delay_days)} type="number" min={1} max={30} defaultValue={Number(v.payout_delay_days ?? 7)}
-                onBlur={(e) => { const days = Number(e.target.value); if (e.target.value !== '' && Number.isInteger(days) && days >= 1 && days <= 30 && days !== Number(v.payout_delay_days ?? 7)) ask('payout_delay_days', days, `Prazo dos repasses: ${days} dias`); }} />
+              <input type="number" min={1} max={30} value={payoutDraft ?? String(v.payout_delay_days ?? 7)} aria-invalid={!!payoutError}
+                onChange={(e) => { setPayoutDraft(e.target.value); setPayoutError(''); }}
+                onBlur={(e) => { const days = Number(e.target.value);
+                  if (e.target.value === '' || !Number.isInteger(days) || days < 1 || days > 30) {
+                    setPayoutError('Informe um número inteiro de 1 a 30 dias.'); setPayoutDraft(null); return;
+                  }
+                  if (days !== Number(v.payout_delay_days ?? 7)) ask('payout_delay_days', days, `Prazo dos repasses: ${days} dias`);
+                }} />
+              {payoutError && <small role="alert">{payoutError}</small>}
             </label>
           </fieldset>
           {v.payment_gateway === 'stripe' && <fieldset className="param param-advanced" style={{ margin: 0, minWidth: 0 }} disabled={busy || !isSuper}>
@@ -549,7 +560,7 @@ export default function Params() {
           <div className="stack">
             {confirmError ? <Alert inline kind="error">{confirmError}</Alert> : msg}
             <Alert inline kind="warn">{pending.label}</Alert>
-            <Field label="Motivo (registrado na auditoria)" hint={pending.key === 'payments_live' ? 'Obrigatório: pelo menos 5 caracteres.' : 'Opcional, mas recomendado.'}><input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+            <Field label="Motivo (registrado na auditoria)" hint={['payments_live', 'payout_delay_days'].includes(pending.key) ? 'Obrigatório: pelo menos 5 caracteres.' : 'Opcional, mas recomendado.'}><input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
             <div className="row"><BusyButton className="btn primary" busy={busy} busyLabel="Salvando…" disabled={busy} onClick={confirm}>Confirmar</BusyButton><button className="btn" onClick={closePending}>Cancelar</button></div>
           </div>
         </Modal>)}

@@ -8,12 +8,12 @@ const folder = path.resolve('../output/card598-prints');
 const read = (file: string) => fs.readFileSync(path.resolve('../backend/migrations', file), 'utf8');
 const ownerOriginal = read('124_documentos_juridicos_publicados.sql').split('$owner_v23$')[1];
 const candidate = read('145_card598_termos_candidatos.sql');
-const replacement = candidate.match(/'O repasse é liberado \{prazo_repasse_novo\}[^']*'/)?.[0].slice(1, -1) || '';
+const replacement = candidate.match(/'Para vendas realizadas após o aceite deste termo[^']*'/)?.[0].slice(1, -1) || '';
 const ownerBody = ownerOriginal.replace(/O repasse é apurado após o encerramento[^\n]+/, replacement)
   .replace('{prazo_repasse_novo}', '7 dias após a aprovação do pagamento e somente depois de a sessão terminar sem incidente, com mínimo de 24 horas após a sessão');
 const streamerBody = read('143_streamer_retencao_pix.sql').split('$streamer$')[1]
-  .replace('{prazo_streamer}', 'Liberada 7 dias depois da aprovação do pagamento e somente depois de a sessão terminar sem incidente (mínimo de 24 horas após a sessão). Pelo Stripe, o envio é no repasse semanal de segunda-feira, 10h, horário de Brasília.');
-const notice = 'O prazo mudou de 7 para 10 dias após a aprovação do pagamento. Repasses pendentes são recalculados; a sessão deve estar encerrada sem incidente há pelo menos 24 horas.';
+  .replace('{prazo_streamer}', 'Liberada 7 dias depois da aprovação do pagamento e somente depois de a sessão terminar sem incidente (mínimo de 24 horas após a sessão). Pelo Stripe, o envio é no repasse semanal de segunda-feira, 10h, horário de Brasília.\n\nEste prazo se aplica a novas vendas após o aceite deste termo. Vendas anteriores mantêm o prazo aplicável quando foram feitas; alterações posteriores não modificam vendas já realizadas.');
+const notice = 'O prazo proposto foi alterado de 7 para 10 dias. A aplicação a novas vendas depende da publicação e do aceite do termo correspondente; vendas anteriores mantêm o prazo registrado.';
 
 test('capturas locais: parâmetros, minutas de termos e aviso', async ({ page }) => {
   test.setTimeout(180000);
@@ -32,7 +32,7 @@ test('capturas locais: parâmetros, minutas de termos e aviso', async ({ page })
   await page.unrouteAll({ behavior: 'wait' });
   await installMockApi(page, makeUserSession(['client', 'owner']), async ({ route, path: api }) => {
     if (api === '/api/owner/program-terms') { await route.fulfill({ json: { id:'previa', version:'2.4', title:'Termos do Proprietário — prévia local', body:ownerBody, published_at:'2000-01-01T00:00:00Z', accepted_at:null, is_owner:true, previously_accepted:true, text_hash:'a'.repeat(64) } }); return true; }
-    if (api === '/api/me/notifications') { await route.fulfill({ json: [{ id:'previa', title:'Prazo dos repasses atualizado', body:notice, link:'/recebimentos', read_at:null, created_at:'2000-01-01T00:00:00Z' }] }); return true; }
+    if (api === '/api/me/notifications') { await route.fulfill({ json: [{ id:'previa', title:'Prazo dos repasses atualizado', body:notice, link:'/proprietario/termos', read_at:null, created_at:'2000-01-01T00:00:00Z' }] }); return true; }
     return false;
   });
   await page.goto('/proprietario/termos');
@@ -46,7 +46,7 @@ test('capturas locais: parâmetros, minutas de termos e aviso', async ({ page })
   await card.screenshot({ path: path.join(folder, 'aviso.png') });
   await page.unrouteAll({ behavior: 'wait' });
   await installMockApi(page, makeUserSession(['client'], { is_streamer:true }), async ({ route, path: api }) => {
-    if (api === '/api/streamer/access') { await route.fulfill({ json: { linked:true, name:'Streamer de teste', status:'active', owner_authorized:false, is_owner:false, terms:{ id:'previa', version:'card598-v1', title:'Termos do streamer — prévia local', body:streamerBody, accepted_at:null, text_hash:'b'.repeat(64) } } }); return true; }
+    if (api === '/api/streamer/access') { await route.fulfill({ json: { linked:true, name:'Streamer de teste', status:'active', owner_authorized:false, is_owner:false, terms:{ id:'previa', version:'1.3', title:'Termos do streamer — prévia local', body:streamerBody, accepted_at:null, text_hash:'b'.repeat(64) } } }); return true; }
     return false;
   });
   await page.goto('/streamer');

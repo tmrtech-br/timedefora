@@ -222,7 +222,13 @@ def send(streamer_id, by_user) -> dict:
             raise conflict('no_email', 'Cadastre o e-mail do streamer antes de enviar.')
         _check_quota(conn)
         st = get_settings(conn)
-        payout_rule, retention_rule = legal.streamer_payout_rule(st), legal.streamer_retention_rule(st)
+        terms = streamer_link.current_terms(conn)
+        from . import payout_deadline
+        if not payout_deadline._numeric_version_at_least(terms['version'], (1, 3)):
+            st = {**st, 'payout_delay_days': 7}
+        payout_rule = (legal.streamer_payout_rule(st) + ' O prazo descrito no termo novo vale para novas vendas '
+                       'após o aceite; vendas anteriores mantêm o prazo original.')
+        retention_rule = legal.streamer_retention_rule(st)
         invite_id, invite_code = (None, None) if streamer['user_id'] else streamer_link.prepare_invite(conn, streamer, by_user)
         streamer = {**streamer, 'is_owner': _already_owner(conn, [streamer['user_id'], streamer['owner_user_id']])}
     code, discount, valid = _texts(coupon)

@@ -1,5 +1,6 @@
 """Prazo compartilhado dos repasses, contado desde a aprovação."""
 from datetime import timedelta
+import re
 
 from .settings_store import get_settings, without_settings_snapshot
 
@@ -18,50 +19,132 @@ def lock(conn, *, exclusive=False):
     conn.execute(f'select {function}(%s)', (598071,))
 
 
-def notify_change(conn, previous, days, change_id):
-    """Avisa no site e por e-mail as contas com repasse pendente."""
+def _numeric_version_at_least(value, minimum):
+    match = re.fullmatch(r'(\d+)\.(\d+)(?:\.\d+)*', str(value or ''))
+    return bool(match and tuple(map(int, match.groups())) >= minimum)
+
+
+def _accepted_days(body, *, owner):
+    """Extrai o prazo do texto efetivamente aceito, nunca do parâmetro atual."""
+    pattern = r'(?<!\d)(\d{1,2})\s+dias?\s+(?:após a|depois da)\s+aprovação do pagamento'
+    matches = [int(n) for n in re.findall(pattern, str(body or ''), flags=re.IGNORECASE)]
+    return matches[0] if len(matches) == 1 and 1 <= matches[0] <= 30 else None
+
+
+def sale_snapshot(conn, owner_user_id, streamer_user_id):
+    """Congela o prazo do texto aceito; NULL preserva a regra anterior do respectivo meio."""
+    from . import owner_terms
+    from ..core.errors import conflict
+    lock(conn)
+    owner_policy = owner_terms.document(conn) if owner_user_id else None
+    owner_days = None
+    if owner_policy and owner_terms.is_payout_terms(owner_policy['version']):
+        accepted = conn.execute("""select details->>'body' as body from policy_acceptances
+            where user_id=%s and policy_id=%s and context='owner_enrollment'""",
+            (owner_user_id, owner_policy['id'])).fetchone()
+        if accepted:
+            owner_days = _accepted_days(accepted['body'], owner=True)
+            if owner_days is None:
+                raise conflict('payout_terms_invalid', 'O prazo aceito pelo proprietário precisa ser revisado antes da venda.')
+    streamer_days = None
+    if streamer_user_id:
+        accepted = conn.execute("""select d.version, a.details->>'body' as body from policy_acceptances a
+            join policy_documents d on d.id=a.policy_id
+            where a.user_id=%s and a.context='streamer_enrollment' and d.kind='streamer_terms'
+              and d.is_current for share of d""", (streamer_user_id,)).fetchone()
+        if accepted and _numeric_version_at_least(accepted['version'], (1, 3)):
+            streamer_days = _accepted_days(accepted['body'], owner=False)
+            if streamer_days is None:
+                raise conflict('payout_terms_invalid', 'O prazo aceito pelo streamer precisa ser revisado antes da venda.')
+    return {'owner_payout_days': owner_days, 'streamer_payout_days': streamer_days}
+
+
+def freeze_policy_body(conn, kind, version, body):
+    """Fixa o texto de prazo na publicação para que não mude sob aceites já registrados."""
+    from . import legal, owner_terms
+    if kind == 'owner_terms' and owner_terms.is_payout_terms(version):
+        marker = '{prazo_repasse_novo}'
+        value = legal.variables_from_settings(get_settings(conn))[marker]
+    elif kind == 'streamer_terms' and _numeric_version_at_least(version, (1, 3)):
+        marker = '{prazo_streamer}'
+        st = get_settings(conn)
+        value = legal.streamer_payout_rule(st)
+        current_slot = (f"{legal._WEEKDAYS[int(st.get('stripe_payout_weekday', 0))]}, "
+                        f"{int(st.get('stripe_payout_hour', 10))}h, horário de Brasília.")
+        value = value.replace(current_slot, '{dia_repasse_stripe}, {hora_repasse_stripe}h, horário de Brasília.')
+    else:
+        return body
+    frozen = body.replace(marker, value)
+    if _accepted_days(frozen, owner=kind == 'owner_terms') is None:
+        from ..core.errors import conflict
+        raise conflict('payout_terms_invalid', 'Revise o prazo no termo antes de publicar.')
+    return frozen
+
+
+def prepare_revised_terms(conn):
+    """Cria candidatas para revisão, sem publicar nem presumir início de vigência."""
+    from ..core.db import all_, insert, one
+    from ..core.errors import conflict
+    from . import owner_terms
+    for kind, minimum in (('owner_terms', (2, 4)), ('streamer_terms', (1, 3))):
+        doc = one(conn, 'select * from policy_documents where kind=%s and is_current for update', (kind,))
+        if not doc or not _numeric_version_at_least(doc['version'], minimum):
+            continue  # as candidatas iniciais já existem e ainda não estão vigentes
+        if kind == 'owner_terms':
+            pattern = r'\b\d{1,2} dias? após a aprovação do pagamento e somente depois de a sessão terminar sem incidente, com mínimo de 24 horas após a sessão'
+            marker = '{prazo_repasse_novo}'
+        else:
+            pattern = r'Liberada \d{1,2} dias? depois da aprovação do pagamento e somente depois de a sessão terminar sem incidente \(mínimo de 24 horas após a sessão\)\. Pelo Stripe, o envio é no repasse semanal de [^.]+\.'
+            marker = '{prazo_streamer}'
+        candidate_body, count = re.subn(pattern, marker, doc['body'], count=1)
+        if count != 1:
+            raise conflict('payout_terms_review_required', 'Não foi possível preparar o termo de repasse; revise a cláusula antes de alterar o prazo.')
+        versions = {r['version'] for r in all_(conn, 'select version from policy_documents where kind=%s', (kind,))}
+        major, minor = map(int, doc['version'].split('.')[:2])
+        while f'{major}.{minor + 1}' in versions:
+            minor += 1
+        insert(conn, 'policy_documents', {'kind': kind, 'version': f'{major}.{minor + 1}',
+               'title': doc['title'], 'body': candidate_body, 'is_current': False,
+               'requires_legal_review': True, 'published_at': None})
+
+
+def _notify_recipients(conn, *, message, dedupe):
     from ..core.db import all_
     from . import notifications
-    rows = all_(conn, """select distinct p.owner_user_id user_id from owner_payouts p
-        where p.status in ('scheduled','waiting_destination','awaiting_manual','failed')
-        union select distinct st.owner_user_id from owner_settlements st
-        where st.status='eligible' and st.owner_cents > 0
-        union select distinct sm.user_id from streamer_commissions st
-        join streamers sm on sm.id=st.streamer_id
-        where sm.user_id is not null and st.status in ('eligible','held') and st.amount_cents > 0""")
-    for row in rows:
-        uid = str(row['user_id'])
-        notifications.notify(conn, uid, 'payout_delay_changed', {'aviso':
-            f'O prazo mudou de {previous} para {days} dias após a aprovação do pagamento. '
-            'Repasses pendentes são recalculados; a sessão deve estar encerrada sem incidente há pelo menos 24 horas.'},
-            dedupe=f'payout_delay_changed:{change_id}:{uid}', link='/recebimentos')
+    owners = all_(conn, """select distinct ra.user_id from role_assignments ra
+        join roles r on r.id=ra.role_id where r.code='owner' and ra.revoked_at is null""")
+    streamers = all_(conn, "select distinct user_id from streamers where user_id is not null")
+    for role, rows, link in (('owner', owners, '/proprietario/termos'),
+                             ('streamer', streamers, '/streamer')):
+        for row in rows:
+            uid = str(row['user_id'])
+            notifications.notify(conn, uid, 'payout_delay_changed', {'aviso': message},
+                                 dedupe=f'{dedupe}:{role}:{uid}', link=link)
+
+
+def notify_change(conn, previous, days, change_id):
+    """Uma alteração vale somente para vendas futuras com o termo correspondente aceito."""
+    _notify_recipients(conn, message=(
+        f'O prazo proposto foi alterado de {previous} para {days} {'dia' if days == 1 else 'dias'}. '
+        'A aplicação a novas vendas depende da publicação e do aceite do termo correspondente; '
+        'vendas anteriores mantêm o prazo registrado.'), dedupe=f'payout_delay_changed:{change_id}')
 
 
 def notify_terms_rollout(conn):
-    """Enfileira o aviso inicial uma única vez após publicação explícita das duas candidatas."""
+    """Avisa uma vez após publicação explícita das duas minutas revisadas."""
     from ..core.db import all_, one
-    from . import notifications
     from psycopg.types.json import Jsonb
-
     lock(conn, exclusive=True)
-    ready = one(conn, """select count(*) n from policy_documents
-        where is_current and not requires_legal_review and
-        ((kind='owner_terms' and version='2.4') or
-         (kind='streamer_terms' and version='card598-v1'))""")
-    if not ready or ready['n'] != 2:
+    rows = all_(conn, """select kind, version from policy_documents
+        where is_current and not requires_legal_review and kind in ('owner_terms','streamer_terms')""")
+    versions = {row['kind']: row['version'] for row in rows}
+    if not (_numeric_version_at_least(versions.get('owner_terms'), (2, 4)) and
+            _numeric_version_at_least(versions.get('streamer_terms'), (1, 3))):
         return
     marker = one(conn, """insert into global_settings(key,value) values ('card598_rollout_notified',%s)
         on conflict (key) do nothing returning key""", (Jsonb(True),))
-    if not marker:
-        return
-    days = delay(conn).days
-    recipients = all_(conn, """select distinct ra.user_id from role_assignments ra
-        join roles r on r.id=ra.role_id where r.code='owner' and ra.revoked_at is null
-        union select distinct s.user_id from streamers s where s.user_id is not null""")
-    for row in recipients:
-        uid = str(row['user_id'])
-        notifications.notify(conn, uid, 'payout_delay_changed', {'aviso':
-            f'Os termos de repasse foram atualizados. O prazo é de {days} dias após a aprovação do pagamento; '
-            'repasses pendentes são recalculados e a sessão deve ter terminado sem incidente há pelo menos 24 horas. '
-            'Consulte os termos atuais e registre seu aceite.'},
-            dedupe=f'card598:rollout:{uid}', link='/recebimentos')
+    if marker:
+        _notify_recipients(conn, message=(
+            'Os termos de repasse foram atualizados. O prazo indicado em cada termo vale somente para '
+            'vendas posteriores ao aceite; as anteriores mantêm o prazo anterior. '
+            'A sessão deve terminar sem incidente há pelo menos 24 horas.'), dedupe='card598:rollout')

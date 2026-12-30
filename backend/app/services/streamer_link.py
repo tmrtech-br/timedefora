@@ -207,7 +207,14 @@ def current_terms(conn) -> dict:
                        where kind=%s and is_current''', (TERMS_KIND,))
     if not doc:
         raise unprocessable('no_terms', 'Termos do streamer indisponíveis. Fale com o suporte.')
-    body = legal.render(conn, doc['body'])
+    from . import payout_deadline
+    if payout_deadline._numeric_version_at_least(doc['version'], (1, 3)):
+        body = legal.render(conn, doc['body'])
+    else:
+        # Versões antigas mantêm os sete dias publicados, mesmo após troca do parâmetro.
+        from .settings_store import get_settings
+        st = {**get_settings(conn), 'payout_delay_days': 7}
+        body = legal.render_from_settings(st, doc['body'], ai_retention_days=legal._ai_retention_days(conn))
     result = {**doc, 'body': body, 'sections': legal.sections(body)}
     return {**result, 'text_hash': owner_terms.fingerprint(result)}
 

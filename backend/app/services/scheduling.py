@@ -22,7 +22,7 @@ from ..core.booking_duration import MINIMUM_BOOKING_MINUTES, validate_booking_mi
 from ..core import public_cache, timeutil
 from ..core.db import after_commit, audit_event, get_pool, insert
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
-from . import agent_capacity, game_offerings, legal, maintenance, notifications, owner_terms, psapp_flow
+from . import agent_capacity, game_offerings, legal, maintenance, notifications, owner_terms, payout_deadline, psapp_flow
 from .settings_store import disabled_platforms, get_settings
 
 OCCUPYING = ('pending_payment', 'confirmed', 'active')
@@ -676,7 +676,7 @@ def apply_coupon(conn, code: str | None, user_id, game_id, minutes: int, price: 
         if owns_console(conn, streamer, owner_user_id):
             raise unprocessable('invalid_coupon', OWN_CONSOLE_COUPON, subcode='own_console')
         commission_bps = streamer['commission_bps']
-        c = {**c, 'streamer_share_bps': commission_bps}
+        c = {**c, 'streamer_share_bps': commission_bps, 'streamer_user_id': streamer['user_id']}
     disc = price * c['discount_value'] // 100 if c['discount_type'] == 'percent' else c['discount_value']
     disc = min(price, disc)
     if owner_share_bps is not None or c.get('streamer_id'):
@@ -788,6 +788,7 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
                 'assignment_id': chosen.assignment_id, 'package_id': pkg['id'], 'coupon_id': coupon['id'] if coupon else None,
                 'owner_user_id': inventory['owner_user_id'],
                 'owner_share_bps': st['owner_share_bps'] if inventory['owner_user_id'] else None,
+                **payout_deadline.sale_snapshot(conn, inventory['owner_user_id'], coupon.get('streamer_user_id') if coupon else None),
                 'mode': mode, 'minutes': minutes, 'setup_minutes': int(st['setup_minutes']),
                 'starts_at': chosen.start, 'ends_at': chosen.end, 'blocked_until': chosen.blocked_until,
                 'status': 'pending_payment', 'price_cents': pkg['price_cents'], 'discount_cents': discount,

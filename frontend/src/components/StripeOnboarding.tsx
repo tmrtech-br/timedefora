@@ -10,7 +10,6 @@ import { toast } from '@/components/Toaster';
 import { Alert, BlockError, ModalShell, Skeleton } from '@/components/ui';
 import { api as request, ApiError, post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { useFeatures } from '@/lib/features';
 import { dateTime } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import {
@@ -95,7 +94,6 @@ type StripeStepProps = {
 
 /** Passo 2 (ou passo único para streamer): cadastro adicional no Stripe de teste com código 8 dígitos estilo MFA. */
 export function StripeOnboardingStep({ status, stepNumber, onReload, renew = false, open, onToggle, onAttention, verification = null, refreshing = false, onRefresh }: StripeStepProps) {
-  const payoutFeatures = useFeatures();
   const [asking, setAsking] = useState(false);
   const [code, setCode] = useState('');
   const [codeError, setCodeError] = useState('');
@@ -291,7 +289,7 @@ export function StripeOnboardingStep({ status, stepNumber, onReload, renew = fal
         <div className={styles.box}>
           <h3><Info size={16} aria-hidden="true" />Repasse pelo Stripe (modo teste)</h3>
           <ul aria-label="Regra de repasse pelo Stripe">
-            <li><b>Quando:</b> automático, uma vez por semana, no dia e horário definidos pela Time de Fora. Entram vendas aprovadas há pelo menos {payoutFeatures?.payout_delay_days ?? 7} dias, de sessões encerradas sem incidente há pelo menos 24 horas.</li>
+            <li><b>Quando:</b> automático, uma vez por semana, no dia e horário definidos pela Time de Fora. Cada venda segue o prazo aplicável quando foi feita, após a aprovação e no mínimo 24 horas depois de a sessão terminar sem incidente.</li>
             <li><b>Como:</b> transferência para a sua conta Stripe. Sua parte de cada sessão segue o percentual vigente na data da venda; se a mesma pessoa for proprietário e streamer da venda, as duas partes vão juntas.</li>
             <li><b>O que trava:</b> com a conta Stripe incompleta ou restrita, os valores ficam retidos e identificados até regularizar. Venda estornada não é repassada.</li>
           </ul>
@@ -487,7 +485,6 @@ export function PayoutSetup({
   const destinationApi = useApi<Destination | null>(showPix ? '/owner/payout-destination' : null);
   const streamerPixApi = useApi<StreamerPixResponse>(shouldFetchStreamerPix ? '/streamer/pix' : null);
   const stripeApi = useApi<StripeView>(readOnly ? null : '/me/stripe-account');
-  const features = useFeatures();
   const [editingPix, setEditingPix] = useState(false);
   // Um cartão aberto por vez; começam retraídos, salvo na volta do Stripe.
   const [openCard, setOpenCard] = useState<'pix' | 'streamer-pix' | 'stripe' | 'extrato' | null>(returned || renew ? 'stripe' : null);
@@ -670,7 +667,6 @@ export function PayoutSetup({
       })
     : null;
 
-  const payoutDays = features?.payout_delay_days ?? 7;
   const showPixForm = !pixError && (!hasPix || editingPix || !stripeEnabled || stripeStatus === 'active');
   const willCollapsePixForm = shouldToastPixSaved({ stripeEnabled, stripeStatus });
   const stripeCard = stripeError || stripeEnabled;
@@ -759,7 +755,7 @@ export function PayoutSetup({
                   <div className={styles.box}>
                     <h3><Info size={16} aria-hidden="true" />Repasse por Pix</h3>
                     <ul className="owner-payout-rules" aria-label="Regra de repasse">
-                      <li><b>Quando:</b> liberação após {payoutDays} dias da aprovação do pagamento e pelo menos 24 horas após o fim da sessão sem incidente.</li>
+                      <li><b>Quando:</b> o prazo de cada venda depende do termo aceito quando ela foi feita; em qualquer caso, a sessão deve ter terminado sem incidente há pelo menos 24 horas.</li>
                       <li><b>Como:</b> apenas por Pix. Sua parte de cada sessão é apurada conforme o percentual vigente registrado na data da venda.</li>
                       <li><b>O que trava:</b> só conta sessão concluída sem problemas. Sem chave Pix cadastrada em seu nome, os valores permanecem identificados e disponíveis para regularização, e o console não pode ser publicado (a chave é obrigatória).</li>
                     </ul>

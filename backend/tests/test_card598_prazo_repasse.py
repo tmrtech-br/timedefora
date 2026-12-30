@@ -1,12 +1,29 @@
 """Bordas do prazo para repasses existentes e novas apurações."""
+import pytest
+
 from app import worker
-from app.core.db import one, tx
+from app.core.db import all_, one, tx
 from app.services import owner_payouts
 from conftest import admin_api, at, enrollment_payload, login, make_user, pay, reserve
 from test_repasses import _console_do_dono, _real_sale
 
 
-def test_proprietario_aprovacao_e_recalculo_do_pendente(world, freeze):
+@pytest.fixture(autouse=True)
+def preservar_politicas(clean):
+    with tx() as conn:
+        rows = all_(conn, "select id, is_current, requires_legal_review, published_at, body from policy_documents where kind in ('owner_terms','streamer_terms')")
+    yield
+    ids = [row['id'] for row in rows]
+    with tx() as conn:
+        conn.execute("update policy_documents set is_current=false where kind in ('owner_terms','streamer_terms') and is_current")
+        conn.execute("delete from policy_acceptances where policy_id in (select id from policy_documents where kind in ('owner_terms','streamer_terms') and not (id = any(%s)))", (ids,))
+        conn.execute("delete from policy_documents where kind in ('owner_terms','streamer_terms') and not (id = any(%s))", (ids,))
+        for row in rows:
+            conn.execute('update policy_documents set is_current=%s, requires_legal_review=%s, published_at=%s, body=%s where id=%s',
+                         (row['is_current'], row['requires_legal_review'], row['published_at'], row['body'], row['id']))
+
+
+def test_venda_antiga_conserva_24h_quando_parametro_muda(world, freeze):
     owner = make_user('dono_card598', roles=('client', 'owner'))
     _console_do_dono(world, owner)
     freeze(at(2, 8))
@@ -18,10 +35,10 @@ def test_proprietario_aprovacao_e_recalculo_do_pendente(world, freeze):
     session = player.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).json()
     freeze(at(2, 8, 5))
     assert player.post(f"/sessions/{session['session_id']}/end").status_code == 200
-    freeze(at(9, 7, 59))
+    freeze(at(3, 8, 4))
     with tx() as conn:
         assert owner_payouts.schedule_due(conn) == 0
-    freeze(at(9, 8))
+    freeze(at(3, 8, 5))
     with tx() as conn:
         assert owner_payouts.schedule_due(conn) == 1
         payout = one(conn, 'select p.id from owner_payouts p join owner_settlements s on s.id=p.settlement_id where s.reservation_id=%s', (rid,))
@@ -29,12 +46,38 @@ def test_proprietario_aprovacao_e_recalculo_do_pendente(world, freeze):
     assert superadmin.put('/admin/settings/payout_delay_days', json={'value': 10, 'reason': 'Prazo atualizado'}).status_code == 200
     with tx() as conn:
         assert one(conn, "select 1 from notifications where user_id=%s and event_code='payout_delay_changed'", (owner['id'],))
-        assert one(conn, "select 1 from notification_deliveries where user_id=%s and event_code='payout_delay_changed'", (owner['id'],))
-        assert owner_payouts.dispatch(conn) == 0
-        assert one(conn, 'select status from owner_payouts where id=%s', (payout['id'],))['status'] == 'scheduled'
-    freeze(at(12, 8))
-    with tx() as conn:
         assert owner_payouts.dispatch(conn) == 1
+        assert one(conn, 'select status from owner_payouts where id=%s', (payout['id'],))['status'] == 'awaiting_manual'
+
+
+def test_repasse_manual_imaturo_nao_expoe_chave_nem_acao(world, freeze):
+    owner = make_user('dono_imaturidade598', roles=('client', 'owner'))
+    _console_do_dono(world, owner)
+    freeze(at(2, 8))
+    player = login(make_user('jogador_imaturidade598'))
+    rid = reserve(player, world, 10).json()['id']
+    assert pay(player, rid).status_code == 200
+    _real_sale(rid)
+    worker.tick()
+    session = player.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).json()
+    freeze(at(2, 8, 5))
+    assert player.post(f"/sessions/{session['session_id']}/end").status_code == 200
+    freeze(at(3, 9))
+    with tx() as conn:
+        conn.execute('update reservations set owner_payout_days=7 where id=%s', (rid,))
+        st = one(conn, 'select * from owner_settlements where reservation_id=%s', (rid,))
+        payout = one(conn, """insert into owner_payouts(settlement_id,owner_user_id,amount_cents,
+                     destination_kind,destination_masked,status,scheduled_for)
+                     values (%s,%s,%s,'pix','***','awaiting_manual',%s) returning id""",
+                     (st['id'], owner['id'], st['owner_cents'], at(3, 9)))
+    admin, _ = admin_api('super_imaturidade598')
+    assert not any(row['id'] == str(payout['id']) for row in admin.get('/admin/owner-payouts').json())
+    response = admin.post(f"/admin/owner-payouts/{payout['id']}/mark-paid", json={})
+    assert response.status_code == 409 and response.json()['code'] == 'payout_unavailable'
+    freeze(at(9, 8))
+    admin, _ = admin_api('super_imaturidade598_depois')
+    rows = admin.get('/admin/owner-payouts').json()
+    assert any(row['id'] == str(payout['id']) and row['destination'] for row in rows)
 
 
 def test_prazo_restrito_validado_e_auditado(world):
@@ -42,11 +85,12 @@ def test_prazo_restrito_validado_e_auditado(world):
     superadmin, actor = admin_api('super_prazo598')
     body = {'value': 10, 'reason': 'Atualização do prazo'}
     assert admin.put('/admin/settings/payout_delay_days', json=body).status_code == 403
+    assert superadmin.put('/admin/settings/payout_delay_days', json={'value': 10, 'reason': ''}).status_code == 422
     for value in (0, 31, True, '7'):
         assert superadmin.put('/admin/settings/payout_delay_days', json={**body, 'value': value}).status_code == 422
     assert superadmin.put('/admin/settings/payout_delay_days', json=body).status_code == 200
     with tx() as conn:
-        event = one(conn, "select actor_user_id, details, occurred_at from audit_logs where action='settings.changed' and record_id='payout_delay_days' order by occurred_at desc limit 1")
+        event = one(conn, "select actor_user_id, details, occurred_at from audit_logs where action='owner.payout_delay_changed' and record_id='payout_delay_days' order by occurred_at desc limit 1")
     assert event['actor_user_id'] == actor['id']
     assert event['details']['previous_value'] == 7
     assert event['details']['value'] == 10
@@ -55,9 +99,6 @@ def test_prazo_restrito_validado_e_auditado(world):
 
 def test_candidata_proprietario_exige_novo_aceite_apos_publicacao(world):
     from app.services import owner_terms
-    from app.core.errors import AppError
-    import pytest
-
     owner = make_user('dono_termos598', roles=('client', 'owner'))
     api = _console_do_dono(world, owner)
     with tx() as conn:
@@ -67,9 +108,10 @@ def test_candidata_proprietario_exige_novo_aceite_apos_publicacao(world):
         conn.execute("update policy_documents set is_current=false where kind='owner_terms' and is_current")
         conn.execute("update policy_documents set is_current=true, requires_legal_review=false, published_at=now() where id=%s", (candidate['id'],))
     with tx() as conn:
-        with pytest.raises(AppError) as exc:
-            owner_terms.require_sale_acceptance(conn, owner['id'])
-        assert exc.value.code == 'owner_terms_required'
+        owner_terms.require_sale_acceptance(conn, owner['id'])  # termo novo não bloqueia a venda
+    assert api.get('/owner/payouts').status_code == 200
+    assert api.get('/owner/payout-destination').status_code == 200
+    assert api.put('/owner/payout-destination', json={'kind':'pix', 'pix_key':'dono@exemplo.com', 'current_password':'SenhaForte123'}).status_code == 200
     terms = api.get('/owner/program-terms').json()
     assert terms['version'] == '2.4' and terms['accepted_at'] is None
     assert api.post('/owner/terms/accept', json=enrollment_payload(terms)).status_code == 200
@@ -85,7 +127,7 @@ def test_candidata_streamer_exige_novo_aceite_apos_publicacao(world):
     _, user, api = _linked(admin, 'streamer_card598')
     assert _accept(api).status_code == 200
     with tx() as conn:
-        candidate = one(conn, "select id, is_current, requires_legal_review from policy_documents where kind='streamer_terms' and version='card598-v1'")
+        candidate = one(conn, "select id, is_current, requires_legal_review from policy_documents where kind='streamer_terms' and version='1.3'")
         assert candidate and not candidate['is_current'] and candidate['requires_legal_review']
         conn.execute("update policy_documents set is_current=false where kind='streamer_terms' and is_current")
         conn.execute("update policy_documents set is_current=true, requires_legal_review=false, published_at=now() where id=%s", (candidate['id'],))
@@ -93,3 +135,27 @@ def test_candidata_streamer_exige_novo_aceite_apos_publicacao(world):
     assert _accept(api).status_code == 200
     with tx() as conn:
         assert not streamer_link.terms_pending(conn, user['id'])
+
+
+def test_venda_nova_congela_aceite_mesmo_apos_mudar_parametro(world, freeze):
+    from app.services import payout_deadline
+    owner = make_user('dono_snapshot598', roles=('client', 'owner'))
+    api = _console_do_dono(world, owner)
+    with tx() as conn:
+        candidate = one(conn, "select id,body from policy_documents where kind='owner_terms' and version='2.4'")
+        body = payout_deadline.freeze_policy_body(conn, 'owner_terms', '2.4', candidate['body'])
+        conn.execute("update policy_documents set is_current=false where kind='owner_terms' and is_current")
+        conn.execute("update policy_documents set is_current=true, requires_legal_review=false, published_at=now(), body=%s where id=%s", (body, candidate['id']))
+    terms = api.get('/owner/program-terms').json()
+    assert api.post('/owner/terms/accept', json=enrollment_payload(terms)).status_code == 200
+    freeze(at(2, 8))
+    first = reserve(login(make_user('snapshot_598_a')), world, 10).json()['id']
+    admin, _ = admin_api('super_snapshot598')
+    assert admin.put('/admin/settings/payout_delay_days', json={'value': 30, 'reason': 'Novo prazo proposto'}).status_code == 200
+    second = reserve(login(make_user('snapshot_598_b')), world, 10).json()['id']
+    with tx() as conn:
+        rows = all_(conn, 'select id, owner_payout_days from reservations where id = any(%s)', ([first, second],))
+        assert {row['owner_payout_days'] for row in rows} == {7}
+        draft = one(conn, "select is_current, requires_legal_review, body from policy_documents where kind='owner_terms' and version='2.5'")
+        assert draft and not draft['is_current'] and draft['requires_legal_review']
+        assert '{prazo_repasse_novo}' in draft['body']

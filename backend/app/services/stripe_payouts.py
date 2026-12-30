@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 from ..core import timeutil
 from ..core.db import all_, audit_event, one, tx
 from ..core.errors import AppError
-from . import payout_deadline, notifications, stripe_accounts, stripe_provider, stripe_splits
+from . import notifications, stripe_accounts, stripe_provider, stripe_splits
 from .settings_store import get_settings
 
 log = logging.getLogger(__name__)
@@ -38,12 +38,16 @@ def slot(now: datetime, weekday: int, hour: int) -> datetime:
 
 def _candidates(conn, batch_id, due: datetime, now: datetime, limit: int | None = PER_CYCLE) -> list:
     return all_(conn, '''select p.id from payments p join stripe_splits s on s.payment_id=p.id
+        join reservations r on r.id=p.reservation_id
         left join stripe_batch_items i on i.payment_id=p.id and i.batch_id=%s
-        where p.provider='stripe' and not p.is_duplicate and p.status='approved' and p.approved_at <= %s
+        where p.provider='stripe' and not p.is_duplicate and p.status='approved' and p.approved_at + least(
+          case when s.owner_cents>0 then coalesce(r.owner_payout_days,7) else 31 end,
+          case when s.streamer_cents>0 then coalesce(r.streamer_payout_days,7) else 31 end
+        ) * interval '1 day' <= %s
           and least(s.owner_cents + s.streamer_cents, s.total_cents - s.refunded_cents) > coalesce((select sum(t.owner_cents + t.streamer_cents)
                 from stripe_transfers t where t.payment_id=p.id and t.status in ('created', 'offset')), 0)
           and (i.payment_id is null or (i.status='retry' and i.updated_at <= %s))
-        order by p.approved_at limit %s''', (batch_id, due - payout_deadline.delay(conn), now - RETRY_AFTER, limit))
+        order by p.approved_at limit %s''', (batch_id, due, now - RETRY_AFTER, limit))
 
 
 def _send(batch_id, payment_id, reason: str) -> None:

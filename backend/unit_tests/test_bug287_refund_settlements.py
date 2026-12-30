@@ -1,4 +1,3 @@
-from datetime import timedelta
 """BUG-287: estornos acumulados e liquidação nunca usam o repasse antigo."""
 from types import SimpleNamespace
 
@@ -95,8 +94,6 @@ def test_dispatch_revalidates_locked_settlement_before_provider(monkeypatch, set
             return SimpleNamespace(fetchall=lambda: [payout])
         return SimpleNamespace()
 
-    monkeypatch.setattr(owner_payouts.payout_deadline, 'lock', lambda conn: None)
-    monkeypatch.setattr(owner_payouts.payout_deadline, 'delay', lambda conn: timedelta(days=7))
     monkeypatch.setattr(owner_payouts, 'cancel_stale', lambda *a, **kw: reconciled.append(kw))
     monkeypatch.setattr(owner_payouts, 'destination', lambda *a: {})
     monkeypatch.setattr(owner_payouts, 'provider', lambda *a: SimpleNamespace(send=lambda *a: calls.append(a)))

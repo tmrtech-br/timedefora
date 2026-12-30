@@ -51,7 +51,7 @@ test('paginas de proprietario e como-funciona nao prometem Pix automatico ou 10 
     assert.doesNotMatch(content, /Repasse automático/i, `${rel} nao deve prometer repasse automatico`);
     assert.doesNotMatch(content, /10 minutos após o fim/i, `${rel} nao deve prometer 10 minutos apos o fim`);
   }
-  assert.match(src('components/StripeOnboarding.tsx'), /features\?\.payout_delay_days/);
+  assert.match(src('components/StripeOnboarding.tsx'), /prazo de cada venda depende do termo aceito/);
   assert.match(src('components/StripeOnboarding.tsx'), /pelo menos 24 horas/);
   assert.match(src('components/owner/MyPayouts.tsx'), /owner_share_bps/);
   assert.match(src('app/alugue-seu-console/page.tsx'), /autorização comercial da Sony/i);
@@ -102,9 +102,23 @@ test('admin politicas permite editar rascunho e publicar versao revisada', () =>
 test('textos publicos nao prometem confirmacao/reembolso inexistente na fila e informam prazo configurado', () => {
   assert.doesNotMatch(src('app/checkout/[id]/page.tsx'), /pedimos sua confirmação/i);
   assert.doesNotMatch(src('app/suporte/page.tsx'), /pedimos confirmação antes/i);
-  assert.match(src('components/StripeOnboarding.tsx'), /liberação após \{payoutDays\} dias da aprovação do pagamento/);
-  assert.match(src('components/StripeOnboarding.tsx'), /pelo menos 24 horas após o fim da sessão sem incidente/);
-  assert.match(src('app/alugue-seu-console/page.tsx'), /features\?\.payout_delay_days/);
-  assert.match(src('app/alugue-seu-console/page.tsx'), /mínimo de 24 horas/);
-  assert.match(src('components/owner/OwnerHelp.tsx'), /features\?\.payout_delay_days/);
+  assert.match(src('components/StripeOnboarding.tsx'), /prazo de cada venda depende do termo aceito/);
+  assert.match(src('components/StripeOnboarding.tsx'), /pelo menos 24 horas/);
+  assert.match(src('app/alugue-seu-console/page.tsx'), /vendas anteriores mantêm seu prazo/i);
+  assert.match(src('app/alugue-seu-console/page.tsx'), /pelo menos 24 horas/);
+  assert.match(src('components/owner/OwnerHelp.tsx'), /vendas posteriores ao aceite/);
+});
+
+
+test('prazo de repasse informa limites e restaura valor ao cancelar', () => {
+  const params = src('components/admin/Params.tsx');
+  assert.match(params, /Informe um número inteiro de 1 a 30 dias/);
+  assert.match(params, /aria-invalid=\{!!payoutError\}/);
+  assert.match(params, /pending\?\.key === 'payout_delay_days'\) setPayoutDraft\(null\)/);
+});
+
+test('portal do proprietário preserva consulta com termo de repasse pendente', () => {
+  const portal = src('app/proprietario/page.tsx');
+  assert.match(portal, /t\.is_owner && !t\.accepted_at/);
+  assert.match(portal, /t\.accepted_at \|\| t\.notice\?\.active \|\| payoutTerms\(t\.version\)/);
 });

@@ -1,6 +1,6 @@
 """Repasse ao proprietário: agenda e envia o valor para a chave Pix cadastrada no portal (destinos bancários legados já gravados continuam pagáveis pelo admin).
 
-- Agendado `PAYOUT_DELAY` após o fim de uma sessão concluída sem problemas (apuração "eligible").
+- Agendado após `PAYOUT_DELAY` do fim da sessão e, quando houver, o prazo da venda desde a aprovação.
 - Enviado por um provedor configurável (parâmetro `payout_provider`). Hoje só existe "manual": o repasse fica
   "aguardando pagamento manual" no admin, que mostra o destino completo; a equipe paga pelo banco e marca como pago
   (com comprovante). Um provedor com API de envio de Pix (Efí, Asaas, Inter, Stark Bank…) entra implementando
@@ -16,7 +16,7 @@ from ..config import settings
 from ..core import security, timeutil
 from ..core.db import audit_event, insert
 from ..core.errors import conflict, not_found
-from . import notifications, payout_deadline
+from . import notifications
 from .settings_store import get_settings
 
 log = logging.getLogger('locaplay.payouts')
@@ -76,9 +76,11 @@ def with_test(sql: str, column: str = 'st.owner_user_id') -> str:
 
 
 # Cupom integral não tem pagamento: mantém a liberação humana auditada existente.
-MATURE_PAYMENT = """not exists (select 1 from payments pmaturity
-    where pmaturity.reservation_id=st.reservation_id and not pmaturity.is_duplicate
-      and pmaturity.status='approved' and (pmaturity.approved_at is null or pmaturity.approved_at > %s))"""
+MATURE_PAYMENT = """not exists (select 1 from reservations rs
+    join payments pmaturity on pmaturity.reservation_id=rs.id and not pmaturity.is_duplicate
+    where rs.id=st.reservation_id and rs.owner_payout_days is not null
+      and pmaturity.status='approved' and (pmaturity.approved_at is null
+        or pmaturity.approved_at + rs.owner_payout_days * interval '1 day' > %s))"""
 
 
 APPROVED_PAYMENT = """exists (select 1 from payments pa where pa.reservation_id=st.reservation_id
@@ -183,7 +185,6 @@ def streamer_test_receipts(conn, user_id) -> list[dict]:
 
 def schedule_due(conn, n=None) -> int:
     """Cria o repasse das apurações liberadas cujo atraso já passou (uma vez por apuração)."""
-    payout_deadline.lock(conn)
     n = n or timeutil.now()
     rows = conn.execute(f'''
         select st.id, st.owner_user_id, st.owner_cents, s.ended_at from owner_settlements st
@@ -191,7 +192,7 @@ def schedule_due(conn, n=None) -> int:
         where st.status='eligible' and st.owner_cents > 0 and s.ended_at <= %s
           and {with_test_payable(PAYABLE_SETTLEMENT)} and {MATURE_PAYMENT}
           and not exists (select 1 from owner_payouts p where p.settlement_id=st.id)
-        for update of st skip locked''', (n - PAYOUT_DELAY, n - payout_deadline.delay(conn))).fetchall()
+        for update of st skip locked''', (n - PAYOUT_DELAY, n)).fetchall()
     for st in rows:
         d = destination(conn, st['owner_user_id'])
         insert(conn, 'owner_payouts', {
@@ -247,7 +248,6 @@ def dispatch(conn, n=None) -> int:
     RESTRIÇÃO: `prov.send()` é chamada de rede em loop dentro da transação do chamador. O chamador deve abrir
     `tx(idle_timeout_ms=0)` (worker.py): um timeout de ociosidade derrubaria a sessão depois de um envio já
     feito, desfazendo o registro e permitindo reenvio (pagamento duplicado)."""
-    payout_deadline.lock(conn)
     n = n or timeutil.now()
     cancel_stale(conn, n)
     # Proprietário cadastrou o destino depois: o repasse volta para a fila de envio.
@@ -258,7 +258,7 @@ def dispatch(conn, n=None) -> int:
         join owner_settlements st on st.id=p.settlement_id
         join game_sessions s on s.id=st.session_id
         where p.status='scheduled' and p.scheduled_for <= %s and s.ended_at <= %s and {with_test_payable(PAYABLE_SETTLEMENT)} and {MATURE_PAYMENT}
-        for update of p skip locked""", (n, n - PAYOUT_DELAY, n - payout_deadline.delay(conn))).fetchall()
+        for update of p skip locked""", (n, n - PAYOUT_DELAY, n)).fetchall()
     prov = provider(conn)
     for p in rows:
         # Uma conciliação iniciada antes do commit do estorno pode ter lido
@@ -310,7 +310,6 @@ def _settle(conn, p: dict, n, by_user) -> None:
 
 
 def mark_paid(conn, payout_id, by_user, proof_url: str | None, notes: str) -> dict:
-    payout_deadline.lock(conn)
     p = conn.execute('select * from owner_payouts where id=%s for update', (payout_id,)).fetchone()
     if not p:
         raise not_found('Repasse não encontrado.')
@@ -321,7 +320,7 @@ def mark_paid(conn, payout_id, by_user, proof_url: str | None, notes: str) -> di
     if p['status'] == 'cancelled':
         raise conflict('payout_cancelled', 'Este repasse foi cancelado porque a apuração mudou.')
     ready = conn.execute(f'''select 1 from owner_settlements st join game_sessions s on s.id=st.session_id
-                            where st.id=%s and s.ended_at <= %s and {with_test_payable(PAYABLE_SETTLEMENT)} and {MATURE_PAYMENT}''', (p['settlement_id'], timeutil.now() - PAYOUT_DELAY, timeutil.now() - payout_deadline.delay(conn))).fetchone()
+                            where st.id=%s and s.ended_at <= %s and {with_test_payable(PAYABLE_SETTLEMENT)} and {MATURE_PAYMENT}''', (p['settlement_id'], timeutil.now() - PAYOUT_DELAY, timeutil.now())).fetchone()
     if not ready:
         raise conflict('payout_unavailable', 'Repasse indisponível: confira a origem e os prazos do pagamento e da sessão.')
     st = conn.execute('select status, owner_cents from owner_settlements where id=%s for update', (p['settlement_id'],)).fetchone()

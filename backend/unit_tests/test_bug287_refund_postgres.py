@@ -18,6 +18,7 @@ def financial(postgres, monkeypatch):
     monitor.execute('''
         alter table refunds add column created_at timestamptz default now(), add column cancellation_request_id uuid;
         alter table payments add column created_at timestamptz default now();
+        alter table reservations add column owner_payout_days smallint, add column streamer_payout_days smallint;
         alter table game_sessions add column id uuid, add column ended_at timestamptz,
             add column end_reason text;
         create table service_incidents (reservation_id uuid, resolved_at timestamptz,
