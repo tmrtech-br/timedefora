@@ -9,6 +9,7 @@ import { maskPix, PIX_TYPES, pixApiType, pixError, pixKeyValue, pixTypeFromApi, 
 import AdminHeader from './AdminHeader';
 import ConsoleCheckModal from './ConsoleCheckModal';
 import StreamerApplications, { type Application } from './StreamerApplications';
+import StreamerSales from './StreamerSales';
 import styles from './Streamers.module.css';
 import { AUDIENCES, labelOf, maskWhatsapp } from '@/lib/streamerApplication';
 import { useNewCoupon } from './Coupons';
@@ -549,6 +550,7 @@ export default function Streamers() {
     </div>
     {tab === 'applications' ? <StreamerApplications rows={applications.data} error={applications.error} reload={() => void applications.reload()} onStreamer={setSeeing}
       onChanged={(message) => { void applications.reload(); done(message); }} /> : <>
+    <StreamerSales />
     <section className="card stack" aria-label="Parceiros"><h2>Parceiros</h2>
       <div><button type="button" className="btn primary" onClick={() => { setMatchNotice(null); setForm({ editing: null }); }}>Cadastrar novo</button></div>
       <div className="grid3">

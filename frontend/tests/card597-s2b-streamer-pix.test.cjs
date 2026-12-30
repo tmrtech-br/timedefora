@@ -465,6 +465,7 @@ test('S2b: tela admin de repasse (M1/B3/B4/B5) envia expected_pix_updated_at, ex
     './ConsoleCheckModal': { default: 'ConsoleCheckModal' },
     './Coupons': { useNewCoupon: () => ({ form: () => null }) },
     './StreamerApplications': { default: 'StreamerApplications' },
+    './StreamerSales': { default: 'StreamerSales' },
     './RejectionReasons': { default: 'RejectionReasons' },
     './Streamers.module.css': { default: {} },
     '@/lib/streamerApplication': { AUDIENCES: [], labelOf: () => '', maskWhatsapp: (v) => v },
