@@ -28,7 +28,7 @@ function collectText(node) {
   return '';
 }
 
-function loadStreamersModule({ react, consolesResponse = { data: [], error: null, loading: false }, detailData = null, onPost, onPatch }) {
+function loadStreamersModule({ react, consolesResponse = { data: [], error: null, loading: false }, detailData = null, onPost, onPatch, search = '' }) {
   const relPath = 'frontend/src/components/admin/Streamers.tsx';
   const src = fs.readFileSync(path.join(root, relPath), 'utf8');
   const compiled = ts.transpileModule(src, {
@@ -69,6 +69,7 @@ function loadStreamersModule({ react, consolesResponse = { data: [], error: null
     './ConsoleCheckModal': { default: 'ConsoleCheckModal' },
     './StreamerApplications': { default: 'StreamerApplications' },
     './StreamerSales': { default: 'StreamerSales' },
+    'next/navigation': { useSearchParams: () => new URLSearchParams(search) },
     './RejectionReasons': { default: 'RejectionReasons' },
     './Streamers.module.css': { default: {} },
     '@/lib/streamerApplication': { AUDIENCES: [], labelOf: () => '', maskWhatsapp: (v) => v },

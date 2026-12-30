@@ -75,7 +75,7 @@ DEFAULTS = {
     'spectator_max_per_console': 1,          # padrão 1; aceita de 1 a 50 (acima de 10 sem capacidade validada)
     'streamer_applications_enabled': False,   # card 601: formulário público de candidatura de streamer
     'streamer_confirmation_daily_limit': 30,  # card 601: e-mails de confirmação de candidatura por 24 h
-    'streamer_digest_hour': 9,                # card 612: hora do resumo diário de candidaturas, America/Sao_Paulo
+    'streamer_digest_hour': 9,                # card 612: hora do resumo diário de candidaturas, America/Fortaleza
     'support_tickets_enabled': True,          # abertura de novos chamados (mensagens em chamados abertos continuam)
     'share_button_enabled': False,            # botão Share do controle (compartilhar/transmitir pela conta do console)
     'card_payments_enabled': False,            # pagamento com cartão (desligado: só Pix, estorno sem custo)
