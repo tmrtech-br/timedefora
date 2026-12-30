@@ -12,7 +12,7 @@ function loadTs(relFile, mocks = {}) {
   const code = ts.transpileModule(fs.readFileSync(full, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
-  const context = { exports: {}, require: (name) => (name in mocks ? mocks[name] : require(name)) };
+  const context = { exports: {}, crypto: globalThis.crypto, Intl, Date, require: (name) => (name in mocks ? mocks[name] : require(name)) };
   vm.runInNewContext(code, context);
   return context.exports;
 }
@@ -85,7 +85,9 @@ test('S2b: payload estrito para PUT /streamer/pix (extra=forbid) e mapeamento se
   assert.equal(classifyStreamerPixError({ code: 'email_not_verified', status: 403 }).kind, 'email');
   assert.equal(classifyStreamerPixError({ code: 'streamer_not_linked', status: 403 }).kind, 'unlinked');
   assert.equal(classifyStreamerPixError({ code: 'invalid_pix_key', status: 422 }).kind, 'validation');
-  assert.equal(classifyStreamerPixError({ code: 'invalid_password', status: 403 }).kind, 'auth');
+  const badPass = classifyStreamerPixError({ code: 'invalid_password', status: 403 });
+  assert.equal(badPass.kind, 'auth');
+  assert.equal(badPass.text, 'Senha atual incorreta.');
   assert.equal(classifyStreamerPixError({ code: 'invalid_confirmation', status: 403 }).kind, 'auth');
   const cooldownErr = classifyStreamerPixError({
     code: 'mfa_cooldown',
@@ -388,12 +390,158 @@ test('S2b: StreamerPixPanel renderiza estados (carregando, erro, sem termos, sem
   assert.match(cardSrc, /password_required/);
 });
 
-test('S2b: tela admin de repasse envia expected_pix_updated_at, exibe chave alterada em DD/MM e trata 409 destination_changed', () => {
+test('S2b: tela admin de repasse (M1/B3/B4/B5) envia expected_pix_updated_at, exibe DD/MM e trata 409 destination_changed com Alert inline fixo', async () => {
   const adminStreamersSrc = fs.readFileSync(path.join(__dirname, '../src/components/admin/Streamers.tsx'), 'utf8');
   assert.match(adminStreamersSrc, /expected_pix_updated_at:\s*streamer\.pix_updated_at/);
   assert.match(adminStreamersSrc, /chave alterada em/);
   assert.match(adminStreamersSrc, /destination_changed/);
   assert.match(adminStreamersSrc, /onDestinationChanged/);
-  // Formatação explícita de DD/MM no aviso de alteração da chave.
-  assert.match(adminStreamersSrc, /formatAdminPixChangedDay|dayMonth|pixChangedLabel/);
+  assert.match(adminStreamersSrc, /A chave Pix mudou\. Confira a chave abaixo\. Se você já fez o Pix para a chave anterior, anote isso nas observações antes de registrar\./);
+
+  // Teste de comportamento do PayoutModal (M1, B3, B4, B5):
+  class FakeApiError extends Error {
+    constructor(status, code, message = code) {
+      super(message);
+      this.status = status;
+      this.code = code;
+    }
+  }
+  const hooks = [];
+  let hookIdx = 0;
+  const resetHooks = () => { hookIdx = 0; };
+  const fakeReact = {
+    useRef: (v) => {
+      const i = hookIdx++;
+      if (!(i in hooks)) hooks[i] = { current: v };
+      return hooks[i];
+    },
+    useState: (init) => {
+      const i = hookIdx++;
+      if (!(i in hooks)) hooks[i] = typeof init === 'function' ? init() : init;
+      const idx = i;
+      return [hooks[idx], (next) => { hooks[idx] = typeof next === 'function' ? next(hooks[idx]) : next; }];
+    },
+  };
+  const jsx = (type, props) => ({ type, props });
+  const nodes = (tree, pred) => {
+    if (!tree || typeof tree !== 'object') return [];
+    if (Array.isArray(tree)) return tree.flatMap((n) => nodes(n, pred));
+    return [...(pred(tree) ? [tree] : []), ...nodes(tree.props?.children, pred)];
+  };
+  const textOf = (tree) => {
+    if (tree == null || typeof tree === 'boolean') return '';
+    if (typeof tree === 'string' || typeof tree === 'number') return String(tree);
+    if (Array.isArray(tree)) return tree.map(textOf).join('');
+    return typeof tree === 'object' ? textOf(tree.props?.children) : '';
+  };
+
+  const postCalls = [];
+  let fail409 = true;
+  let reloadShouldSucceed = true;
+  let reloadCalls = 0;
+  let paidCalls = 0;
+
+  const mod = loadTs('components/admin/Streamers.tsx', {
+    react: fakeReact,
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+    '@/components/DateFilter': { default: 'DateFilter' },
+    '@/components/ui': { Alert: 'Alert', Field: 'Field', Modal: 'Modal', Switch: 'Switch' },
+    '@/lib/api': {
+      ApiError: FakeApiError,
+      del: async () => ({}),
+      patch: async () => ({}),
+      post: async (url, body) => {
+        postCalls.push({ url, body });
+        if (fail409) throw new FakeApiError(409, 'destination_changed', 'A chave Pix mudou.');
+        return { ok: true };
+      },
+    },
+    '@/lib/hooks': { useApi: () => ({}) },
+    '@/lib/format': { dateTime: (v) => `DT(${v})`, moneyWithCents: (v) => `R$ ${(v / 100).toFixed(2)}` },
+    '@/lib/pix': { maskPix: (t, v) => v, PIX_TYPES: {}, pixApiType: (t) => t, pixError: () => null, pixKeyValue: (t, v) => v, pixTypeFromApi: (t) => t },
+    './AdminHeader': { default: 'AdminHeader' },
+    './ConsoleCheckModal': { default: 'ConsoleCheckModal' },
+    './Coupons': { useNewCoupon: () => ({ form: () => null }) },
+    './common': {
+      DataTable: 'DataTable',
+      DropdownActions: 'DropdownActions',
+      MultiSelect: 'MultiSelect',
+      need: (ok, message) => { if (!ok) throw new Error(message); },
+      nowLocalInput: () => '2026-12-30T10:00',
+      useAction: () => ({ busy: false, msg: null, run: async (fn) => { await fn(); } }),
+      useAsk: () => [async () => '', null],
+      useConfirm: () => [async () => true, null],
+    },
+    '@/components/busy/Busy': { BusyButton: 'BusyButton' },
+  });
+
+  assert.equal(typeof mod.PayoutModal, 'function', 'PayoutModal deve ser exportado para teste comportamental');
+
+  let currentStreamer = {
+    id: 'st-1',
+    name: 'Maria',
+    pix_key: 'antiga@example.com',
+    pix_updated_at: '2026-12-20T15:00:00Z',
+    available_cents: 5000,
+    test_payout: false,
+    payout_blocked: false,
+  };
+  const render = () => {
+    resetHooks();
+    return mod.PayoutModal({
+      streamer: currentStreamer,
+      onPaid: () => { paidCalls += 1; },
+      onDestinationChanged: async () => {
+        reloadCalls += 1;
+        if (!reloadShouldSucceed) return false;
+        currentStreamer = { ...currentStreamer, pix_key: 'nova@example.com', pix_updated_at: '2026-12-30T03:00:00Z' };
+        return true;
+      },
+      onClose: () => {},
+    });
+  };
+
+  // 1) Estado inicial: mostra chave alterada em DD/MM e envia expected_pix_updated_at
+  let tree = render();
+  assert.match(textOf(tree), /chave alterada em 20\/12/);
+  let payBtn = nodes(tree, (n) => n.type === 'BusyButton' && textOf(n) === 'Marcar como pago')[0];
+  await payBtn.props.onClick();
+  assert.equal(postCalls.length, 1);
+  assert.equal(postCalls[0].body.expected_pix_updated_at, '2026-12-20T15:00:00Z');
+  assert.equal(reloadCalls, 1);
+
+  // 2) Após 409 com recarga OK: Alert inline warn fixo com texto de M1 e nova chave DD/MM
+  tree = render();
+  const warnAlerts = nodes(tree, (n) => n.type === 'Alert' && n.props?.inline === true && n.props?.kind === 'warn');
+  assert.ok(warnAlerts.some((a) => textOf(a).includes('A chave Pix mudou. Confira a chave abaixo. Se você já fez o Pix para a chave anterior, anote isso nas observações antes de registrar.')));
+  assert.match(textOf(tree), /nova@example\.com/);
+  assert.match(textOf(tree), /chave alterada em 30\/12/);
+
+  // 3) B3: "Recarregar chave atual" NÃO troca idempotency_key
+  const keyAfter409 = hooks[0];
+  assert.notEqual(keyAfter409, postCalls[0].body.idempotency_key);
+  const reloadBtn = nodes(tree, (n) => n.type === 'button' && textOf(n) === 'Recarregar chave atual')[0];
+  assert.ok(reloadBtn);
+  reloadShouldSucceed = false;
+  reloadBtn.props.onClick();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(hooks[0], keyAfter409, 'Recarregar chave atual não deve trocar idempotency_key');
+  // Se a recarga falhar, não afirma que atualizou.
+  tree = render();
+  assert.match(textOf(tree), /não foi possível recarregar/i);
+  assert.doesNotMatch(textOf(tree), /Confira a chave abaixo/);
+
+  // 4) Nova tentativa com sucesso envia o novo expected_pix_updated_at
+  fail409 = false;
+  payBtn = nodes(tree, (n) => n.type === 'BusyButton' && textOf(n) === 'Marcar como pago')[0];
+  await payBtn.props.onClick();
+  assert.equal(postCalls.length, 2);
+  assert.equal(postCalls[1].body.expected_pix_updated_at, '2026-12-30T03:00:00Z');
+  assert.equal(paidCalls, 1);
+
+  // 5) B4: chave removida após 409 desabilita o botão Marcar como pago
+  currentStreamer = { ...currentStreamer, pix_key: null, pix_updated_at: null };
+  tree = render();
+  payBtn = nodes(tree, (n) => n.type === 'BusyButton' && textOf(n) === 'Marcar como pago')[0];
+  assert.equal(payBtn.props.disabled, true);
 });

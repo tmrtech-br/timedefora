@@ -171,6 +171,9 @@ export default function StreamerPixPanel({
         if (classified.kind === 'terms' || classified.kind === 'unlinked') {
           notifyStreamerAccessChanged();
           void onReloadPix();
+        } else if (classified.kind === 'error') {
+          // B2: falha de rede ou 5xx pode ter gravado no servidor; ressincroniza GET /streamer/pix.
+          void onReloadPix();
         }
         setFormError({ kind: classified.kind, text: classified.text });
       }

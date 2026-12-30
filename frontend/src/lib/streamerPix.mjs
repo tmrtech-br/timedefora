@@ -192,7 +192,7 @@ export function classifyStreamerPixError(err) {
   if (code === 'invalid_password') {
     return {
       kind: 'auth',
-      text: 'Confirme sua senha atual para cadastrar ou alterar sua chave Pix.',
+      text: 'Senha atual incorreta.',
     };
   }
   if (code === 'invalid_confirmation') {
