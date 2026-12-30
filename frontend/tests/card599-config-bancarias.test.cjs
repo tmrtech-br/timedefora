@@ -28,13 +28,13 @@ async function loadBankingConfig() {
   return import('../src/lib/bankingConfig.mjs');
 }
 
-test('Card 599: títulos dos cartões Pix, comparação de chaves e resumo no cartão fechado', async () => {
+test('Card 599: títulos dos cartões Pix, comparação pelo servidor (same_as_owner_pix) e resumo no cartão fechado', async () => {
   const {
     OWNER_PIX_CARD_TITLE,
     STREAMER_PIX_CARD_TITLE,
     SAME_PIX_BADGE_LABEL,
     USE_SAME_PIX_BUTTON_LABEL,
-    comparePixMasked,
+    resolvePixComparison,
     formatClosedOwnerPixSummary,
     formatClosedStreamerPixSummary,
   } = await loadBankingConfig();
@@ -44,11 +44,12 @@ test('Card 599: títulos dos cartões Pix, comparação de chaves e resumo no ca
   assert.equal(SAME_PIX_BADGE_LABEL, 'Mesma chave do aluguel');
   assert.equal(USE_SAME_PIX_BUTTON_LABEL, 'Usar a mesma chave Pix para os dois');
 
-  assert.equal(comparePixMasked('••••09', '••••09'), 'same');
-  assert.equal(comparePixMasked(' ••••AB ', '••••ab'), 'same');
-  assert.equal(comparePixMasked('••••09', '••••45'), 'different');
-  assert.equal(comparePixMasked('••••09', null), 'incomplete');
-  assert.equal(comparePixMasked(null, '••••45'), 'incomplete');
+  // Nunca compara máscaras: decide exclusivamente pelo booleano do servidor (same_as_owner_pix).
+  assert.equal(typeof (await loadBankingConfig()).comparePixMasked, 'undefined');
+  assert.equal(resolvePixComparison(true), 'same');
+  assert.equal(resolvePixComparison(false), 'different');
+  assert.equal(resolvePixComparison(null), 'unknown');
+  assert.equal(resolvePixComparison(undefined), 'unknown');
 
   assert.equal(formatClosedOwnerPixSummary({ kind: 'pix', masked: '••••09' }), 'Chave: ••••09');
   assert.equal(formatClosedOwnerPixSummary({ kind: 'bank', masked: 'Banco 001' }), null);
@@ -57,6 +58,10 @@ test('Card 599: títulos dos cartões Pix, comparação de chaves e resumo no ca
   assert.equal(
     formatClosedStreamerPixSummary({ hasPix: true, maskedDisplay: '••••45 (CPF)', sameAsOwner: false }),
     'Chave: ••••45 (CPF)',
+  );
+  assert.equal(
+    formatClosedStreamerPixSummary({ hasPix: true, maskedDisplay: '••••om (E-mail)', sameAsOwner: false }),
+    'Chave: ••••om (E-mail)',
   );
   assert.equal(
     formatClosedStreamerPixSummary({ hasPix: true, maskedDisplay: '••••09 (CPF)', sameAsOwner: true }),
@@ -68,23 +73,53 @@ test('Card 599: títulos dos cartões Pix, comparação de chaves e resumo no ca
   );
 });
 
-test('Card 599: aviso informativo não bloqueante quando destinos de recebimento são diferentes', async () => {
+test('Card 599: aviso informativo não bloqueante segue same_as_owner_pix (true, false, null) sem comparar máscaras', async () => {
   const { computeDifferentDestinationsNotice } = await loadBankingConfig();
 
-  // Dual com chaves Pix diferentes, sem Stripe
-  const dualDiffNoStripe = computeDifferentDestinationsNotice({
+  // Dual com chaves diferentes (inclusive colisão de máscara ••••om vs ••••om com same_as_owner_pix=false!)
+  const dualCollisionFalse = computeDifferentDestinationsNotice({
     showPix: true,
     isDual: true,
-    ownerPixMasked: '••••09',
-    streamerPixMasked: '••••45',
+    ownerPixMasked: '••••om',
+    streamerPixMasked: '••••om',
+    sameAsOwnerPix: false,
     stripeEnabled: false,
     stripeStatus: null,
     stripeBank: null,
   });
-  assert.ok(dualDiffNoStripe);
-  assert.match(dualDiffNoStripe, /••••09/);
-  assert.match(dualDiffNoStripe, /••••45/);
-  assert.match(dualDiffNoStripe, /cada recebimento usa o seu próprio destino/i);
+  assert.ok(dualCollisionFalse);
+  assert.match(dualCollisionFalse, /chaves Pix diferentes/i);
+  assert.match(dualCollisionFalse, /cada recebimento usa o seu próprio destino/i);
+
+  // Dual com same_as_owner_pix=null ("não foi possível comparar"): aviso neutro, nunca afirma igualdade.
+  const dualUnknownNoStripe = computeDifferentDestinationsNotice({
+    showPix: true,
+    isDual: true,
+    ownerPixMasked: '••••om',
+    streamerPixMasked: '••••om',
+    sameAsOwnerPix: null,
+    stripeEnabled: false,
+    stripeStatus: null,
+    stripeBank: null,
+  });
+  assert.ok(dualUnknownNoStripe);
+  assert.match(dualUnknownNoStripe, /Cada recebimento usa o seu próprio destino/);
+  assert.doesNotMatch(dualUnknownNoStripe, /Mesma chave|usada para aluguel e cupons|chaves Pix diferentes/i);
+
+  const dualUnknownWithStripe = computeDifferentDestinationsNotice({
+    showPix: true,
+    isDual: true,
+    ownerPixMasked: '••••09',
+    streamerPixMasked: '••••09',
+    sameAsOwnerPix: null,
+    stripeEnabled: true,
+    stripeStatus: 'active',
+    stripeBank: { name: 'Banco de Teste', last4: '6789' },
+  });
+  assert.ok(dualUnknownWithStripe);
+  assert.match(dualUnknownWithStripe, /Cada recebimento usa o seu próprio destino/);
+  assert.match(dualUnknownWithStripe, /Banco de Teste, final \*\*\*\*6789/);
+  assert.doesNotMatch(dualUnknownWithStripe, /usada para aluguel e cupons/i);
 
   // Dual com chaves Pix diferentes + banco Stripe carregado
   const dualAllThree = computeDifferentDestinationsNotice({
@@ -92,6 +127,7 @@ test('Card 599: aviso informativo não bloqueante quando destinos de recebimento
     isDual: true,
     ownerPixMasked: '••••09',
     streamerPixMasked: '••••45',
+    sameAsOwnerPix: false,
     stripeEnabled: true,
     stripeStatus: 'active',
     stripeBank: { name: 'Banco de Teste', last4: '6789' },
@@ -102,24 +138,26 @@ test('Card 599: aviso informativo não bloqueante quando destinos de recebimento
   assert.match(dualAllThree, /Banco de Teste, final \*\*\*\*6789/);
   assert.match(dualAllThree, /cada recebimento usa o seu próprio destino/i);
 
-  // Dual com mesma chave Pix e sem Stripe -> sem aviso de destinos diferentes
+  // Dual com mesma chave confirmada pelo servidor (true) e sem Stripe -> sem aviso de destinos diferentes
   const dualSameNoStripe = computeDifferentDestinationsNotice({
     showPix: true,
     isDual: true,
     ownerPixMasked: '••••09',
     streamerPixMasked: '••••09',
+    sameAsOwnerPix: true,
     stripeEnabled: false,
     stripeStatus: null,
     stripeBank: null,
   });
   assert.equal(dualSameNoStripe, null);
 
-  // Dual com mesma chave Pix + Stripe ativo -> informa que Pix e banco do Stripe são independentes
+  // Dual com mesma chave confirmada pelo servidor (true) + Stripe ativo -> informa que Pix e banco do Stripe são independentes
   const dualSameWithStripe = computeDifferentDestinationsNotice({
     showPix: true,
     isDual: true,
     ownerPixMasked: '••••09',
     streamerPixMasked: '••••09',
+    sameAsOwnerPix: true,
     stripeEnabled: true,
     stripeStatus: 'active',
     stripeBank: null,
@@ -136,6 +174,7 @@ test('Card 599: aviso informativo não bloqueante quando destinos de recebimento
       isDual: false,
       ownerPixMasked: '••••09',
       streamerPixMasked: null,
+      sameAsOwnerPix: null,
       stripeEnabled: true,
       stripeStatus: 'pending',
       stripeBank: null,
@@ -149,6 +188,7 @@ test('Card 599: aviso informativo não bloqueante quando destinos de recebimento
     isDual: false,
     ownerPixMasked: '••••09',
     streamerPixMasked: null,
+    sameAsOwnerPix: null,
     stripeEnabled: true,
     stripeStatus: 'active',
     stripeBank: { name: 'Banco de Teste', last4: '6789' },
@@ -163,6 +203,7 @@ test('Card 599: aviso informativo não bloqueante quando destinos de recebimento
     isDual: false,
     ownerPixMasked: null,
     streamerPixMasked: '••••45',
+    sameAsOwnerPix: null,
     stripeEnabled: true,
     stripeStatus: 'active',
     stripeBank: null,
@@ -367,12 +408,12 @@ test('Card 599: renderização de PayoutSetup para proprietário puro, duplo (di
   assert.doesNotMatch(ownerOnlyHtml, /Pix para receber comissões de cupons \(streamer\)/);
   assert.doesNotMatch(ownerOnlyHtml, /Usar a mesma chave Pix para os dois/);
 
-  // 2) Dual com chaves diferentes: vê os dois títulos, ambas mascaradas fechadas, aviso informativo e botão usar a mesma chave.
+  // 2) Dual com chaves diferentes (same_as_owner_pix=false): vê os dois títulos, ambas mascaradas fechadas, aviso informativo e botão acima do 1º cartão Pix.
   const dualDiffHtml = renderPayoutSetup({
     props: { showPix: true, profile: 'dual' },
     me: baseMe,
     ownerDest: { kind: 'pix', masked: '••••09', updated_at: '2026-12-20T12:00:00Z' },
-    streamerPix: { has_pix: true, pix_masked: '••••45', pix_key_type: 'cpf', updated_at: '2026-12-29T18:31:00Z' },
+    streamerPix: { has_pix: true, pix_masked: '••••45', pix_key_type: 'cpf', updated_at: '2026-12-29T18:31:00Z', same_as_owner_pix: false },
     stripe: { enabled: true, status: 'active' },
   });
   assert.match(dualDiffHtml, /Pix para receber aluguel \(proprietário\)/);
@@ -387,12 +428,35 @@ test('Card 599: renderização de PayoutSetup para proprietário puro, duplo (di
   );
   assert.match(dualDiffHtml, /cada recebimento usa o seu próprio destino/i);
 
-  // 3) Dual com chaves iguais: cartão streamer fechado mostra "Mesma chave do aluguel" + mascarada; sem Stripe não mostra aviso de destinos diferentes.
+  // 2b) Colisão de máscara (••••om vs ••••om) com same_as_owner_pix=false NÃO mostra "Mesma chave do aluguel" e exibe aviso de chaves diferentes.
+  const dualCollisionHtml = renderPayoutSetup({
+    props: { showPix: true, profile: 'dual' },
+    me: baseMe,
+    ownerDest: { kind: 'pix', masked: '••••om', updated_at: '2026-12-20T12:00:00Z' },
+    streamerPix: { has_pix: true, pix_masked: '••••om', pix_key_type: 'email', updated_at: '2026-12-29T18:31:00Z', same_as_owner_pix: false },
+    stripe: { enabled: false, status: null },
+  });
+  assert.doesNotMatch(dualCollisionHtml, /Mesma chave do aluguel/);
+  assert.match(dualCollisionHtml, /chaves Pix diferentes/i);
+
+  // 2c) same_as_owner_pix=null ("não foi possível comparar") mesmo com máscaras iguais -> sem indicador e com aviso neutro.
+  const dualNullHtml = renderPayoutSetup({
+    props: { showPix: true, profile: 'dual' },
+    me: baseMe,
+    ownerDest: { kind: 'pix', masked: '••••om', updated_at: '2026-12-20T12:00:00Z' },
+    streamerPix: { has_pix: true, pix_masked: '••••om', pix_key_type: 'email', updated_at: '2026-12-29T18:31:00Z', same_as_owner_pix: null },
+    stripe: { enabled: false, status: null },
+  });
+  assert.doesNotMatch(dualNullHtml, /Mesma chave do aluguel/);
+  assert.match(dualNullHtml, /Cada recebimento usa o seu próprio destino/);
+  assert.doesNotMatch(dualNullHtml, /chaves Pix diferentes/i);
+
+  // 3) Dual com chaves iguais confirmadas pelo servidor (same_as_owner_pix=true): cartão streamer fechado mostra "Mesma chave do aluguel"; sem Stripe não mostra aviso de destinos diferentes.
   const dualSameHtml = renderPayoutSetup({
     props: { showPix: true, profile: 'dual' },
     me: baseMe,
     ownerDest: { kind: 'pix', masked: '••••09', updated_at: '2026-12-20T12:00:00Z' },
-    streamerPix: { has_pix: true, pix_masked: '••••09', pix_key_type: 'cpf', updated_at: '2026-12-29T18:31:00Z' },
+    streamerPix: { has_pix: true, pix_masked: '••••09', pix_key_type: 'cpf', updated_at: '2026-12-29T18:31:00Z', same_as_owner_pix: true },
     stripe: { enabled: false, status: null },
   });
   assert.match(dualSameHtml, /••••09 \(CPF\) · Mesma chave do aluguel/);

@@ -20,10 +20,9 @@ export declare const SAME_PIX_BADGE_LABEL: string;
 export declare const USE_SAME_PIX_BUTTON_LABEL: string;
 export declare const STRIPE_STATUS_LABEL: Record<'pending' | 'restricted' | 'active', string>;
 
-export declare function comparePixMasked(
-  ownerMasked: string | null | undefined,
-  streamerMasked: string | null | undefined,
-): 'same' | 'different' | 'incomplete';
+export declare function resolvePixComparison(
+  sameAsOwnerPix: boolean | null | undefined,
+): 'same' | 'different' | 'unknown';
 
 export declare function formatClosedOwnerPixSummary(
   destination: { kind?: string | null; masked?: string | null } | null | undefined,
@@ -40,6 +39,7 @@ export declare function computeDifferentDestinationsNotice(input: {
   isDual: boolean;
   ownerPixMasked?: string | null;
   streamerPixMasked?: string | null;
+  sameAsOwnerPix?: boolean | null;
   stripeEnabled: boolean;
   stripeStatus?: 'pending' | 'restricted' | 'active' | null;
   stripeBank?: StripeBankSummary | null;

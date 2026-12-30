@@ -105,6 +105,7 @@ export default function OwnerInventory({
         hasPix: streamerAccess.has_pix ?? null,
         masked: streamerAccess.pix_masked ?? streamerAccess.destination_masked ?? null,
         keyType: streamerAccess.pix_key_type ?? null,
+        sameAsOwnerPix: streamerAccess.same_as_owner_pix ?? null,
       }
     : null;
   const streamerTermsPending = Boolean(streamerAccess && !streamerAccess.terms?.accepted_at);
@@ -217,7 +218,7 @@ function Payments({
   readOnly?: boolean;
   profile?: 'owner' | 'dual';
   ownerTermsPending?: boolean;
-  streamerPix?: { hasPix?: boolean | null; masked?: string | null; keyType?: string | null } | null;
+  streamerPix?: { hasPix?: boolean | null; masked?: string | null; keyType?: string | null; sameAsOwnerPix?: boolean | null } | null;
   streamerTermsPending?: boolean;
   streamerArchived?: boolean;
   onGoSupport?: () => void;

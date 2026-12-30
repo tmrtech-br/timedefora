@@ -233,6 +233,7 @@ export default function SamePixDialog({
           }),
         );
         await Promise.all([Promise.resolve(onOwnerSaved()), Promise.resolve(onReloadStreamer?.())]);
+        notifyStreamerAccessChanged();
         clearSensitiveInputs();
         setFormError(null);
         setStreamerSaved(false);

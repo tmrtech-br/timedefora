@@ -15,16 +15,15 @@ export const STRIPE_STATUS_LABEL = {
 };
 
 /**
- * Compares masked owner Pix and streamer Pix strings (both formatted as ••••XX by the backend).
- * @param {string | null | undefined} ownerMasked
- * @param {string | null | undefined} streamerMasked
- * @returns {'same' | 'different' | 'incomplete'}
+ * Resolves Pix key equality strictly from the server-computed `same_as_owner_pix` boolean.
+ * Never compares masked strings (different emails like *.com share the same ••••om suffix).
+ * @param {boolean | null | undefined} sameAsOwnerPix
+ * @returns {'same' | 'different' | 'unknown'}
  */
-export function comparePixMasked(ownerMasked, streamerMasked) {
-  const ownerNorm = typeof ownerMasked === 'string' ? ownerMasked.trim().toLowerCase() : '';
-  const streamerNorm = typeof streamerMasked === 'string' ? streamerMasked.trim().toLowerCase() : '';
-  if (!ownerNorm || !streamerNorm) return 'incomplete';
-  return ownerNorm === streamerNorm ? 'same' : 'different';
+export function resolvePixComparison(sameAsOwnerPix) {
+  if (sameAsOwnerPix === true) return 'same';
+  if (sameAsOwnerPix === false) return 'different';
+  return 'unknown';
 }
 
 /**
@@ -52,13 +51,16 @@ export function formatClosedStreamerPixSummary({ hasPix, maskedDisplay, sameAsOw
 }
 
 /**
- * Builds a non-blocking informative notice when owner Pix, streamer Pix and/or Stripe bank differ.
- * Never exposes raw keys or blocks any action.
+ * Builds a non-blocking informative notice using server-side `same_as_owner_pix` (never mask comparison).
+ * - `sameAsOwnerPix === true`: keys are verified equal; shows notice only if Stripe bank is also configured.
+ * - `sameAsOwnerPix === false`: keys are verified different; shows informative notice.
+ * - `sameAsOwnerPix == null` (when both Pix exist): cannot compare; shows neutral notice without affirming equality.
  * @param {{
  *   showPix: boolean,
  *   isDual: boolean,
  *   ownerPixMasked?: string | null,
  *   streamerPixMasked?: string | null,
+ *   sameAsOwnerPix?: boolean | null,
  *   stripeEnabled: boolean,
  *   stripeStatus?: 'pending' | 'restricted' | 'active' | null,
  *   stripeBank?: { name?: string | null, last4: string } | null,
@@ -70,6 +72,7 @@ export function computeDifferentDestinationsNotice({
   isDual,
   ownerPixMasked = null,
   streamerPixMasked = null,
+  sameAsOwnerPix = null,
   stripeEnabled,
   stripeStatus = null,
   stripeBank = null,
@@ -87,17 +90,26 @@ export function computeDifferentDestinationsNotice({
     ? `conta bancária no Stripe (${bankText})`
     : 'conta bancária cadastrada no Stripe';
 
-  const pixComparison = isDual ? comparePixMasked(ownerClean, streamerClean) : 'incomplete';
+  const pixComparison = isDual && hasOwnerPix && hasStreamerPix
+    ? resolvePixComparison(sameAsOwnerPix)
+    : 'incomplete';
 
-  if (isDual && pixComparison === 'different') {
+  if (pixComparison === 'different') {
     if (hasStripeDestination) {
       return `Você usa destinos diferentes: Pix do aluguel (${ownerClean}), Pix de cupons (${streamerClean}) e ${stripeLabel}. Isso é permitido — cada recebimento usa o seu próprio destino.`;
     }
     return `Você usa chaves Pix diferentes para o aluguel (${ownerClean}) e para as comissões de cupons (${streamerClean}). Isso é permitido — cada recebimento usa o seu próprio destino.`;
   }
 
+  if (pixComparison === 'unknown') {
+    if (hasStripeDestination) {
+      return `Cada recebimento usa o seu próprio destino: aluguel pelo Pix do proprietário (${ownerClean}), comissões de cupons pelo Pix de streamer (${streamerClean}) e repasses Stripe pela ${stripeLabel}.`;
+    }
+    return `Cada recebimento usa o seu próprio destino: aluguel pelo Pix do proprietário (${ownerClean}) e comissões de cupons pelo Pix de streamer (${streamerClean}).`;
+  }
+
   if (hasStripeDestination && (hasOwnerPix || hasStreamerPix)) {
-    if (isDual && pixComparison === 'same') {
+    if (pixComparison === 'same') {
       return `Sua chave Pix (${ownerClean}, usada para aluguel e cupons) e a ${stripeLabel} são destinos independentes. Isso é permitido — cada recebimento usa o seu próprio destino.`;
     }
     if (hasOwnerPix && !hasStreamerPix) {

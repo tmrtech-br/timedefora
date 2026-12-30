@@ -78,8 +78,16 @@ test('Card 599: proprietário puro vê só cartão de aluguel com chave mascarad
 });
 
 test('Card 599: dual (chaves diferentes, aviso informativo, mesma chave respeitando MFA e 7 linhas com ícone no Stripe)', async ({ page }) => {
+  let ownerRawKey = '12345678909';
+  let streamerRawKey = '98765432145';
   let ownerPix = { kind: 'pix', masked: '••••09', updated_at: '2026-12-20T12:00:00Z' };
-  let streamerPix = { has_pix: true, pix_masked: '••••45', pix_key_type: 'cpf', updated_at: '2026-12-25T12:00:00Z' };
+  let streamerPix = {
+    has_pix: true,
+    pix_masked: '••••45',
+    pix_key_type: 'cpf',
+    updated_at: '2026-12-25T12:00:00Z',
+    same_as_owner_pix: false as boolean | null,
+  };
   const putOrder: string[] = [];
 
   await installMockApi(
@@ -105,6 +113,7 @@ test('Card 599: dual (chaves diferentes, aviso informativo, mesma chave respeita
             has_pix: streamerPix.has_pix,
             pix_masked: streamerPix.pix_masked,
             pix_key_type: streamerPix.pix_key_type,
+            same_as_owner_pix: streamerPix.same_as_owner_pix,
             terms: TERMS_ACCEPTED,
           },
         });
@@ -114,7 +123,9 @@ test('Card 599: dual (chaves diferentes, aviso informativo, mesma chave respeita
         if (method === 'PUT') {
           putOrder.push('owner');
           const body = route.request().postDataJSON() as { pix_key: string };
+          ownerRawKey = body.pix_key;
           ownerPix = { kind: 'pix', masked: `••••${body.pix_key.slice(-2)}`, updated_at: '2026-12-30T05:00:00Z' };
+          streamerPix = { ...streamerPix, same_as_owner_pix: streamerRawKey === ownerRawKey };
           await route.fulfill({ json: ownerPix });
           return true;
         }
@@ -125,11 +136,13 @@ test('Card 599: dual (chaves diferentes, aviso informativo, mesma chave respeita
         if (method === 'PUT') {
           putOrder.push('streamer');
           const body = route.request().postDataJSON() as { pix_key: string; pix_key_type: string };
+          streamerRawKey = body.pix_key;
           streamerPix = {
             has_pix: true,
             pix_masked: `••••${body.pix_key.slice(-2)}`,
             pix_key_type: body.pix_key_type,
             updated_at: '2026-12-30T05:00:00Z',
+            same_as_owner_pix: streamerRawKey === ownerRawKey,
           };
           await route.fulfill({ json: streamerPix });
           return true;
@@ -241,7 +254,7 @@ test('Card 599: dual (chaves diferentes, aviso informativo, mesma chave respeita
   await expect(ownerBtn).toContainText('Chave: ••••om');
   await expect(streamerBtn).toContainText('••••om (E-mail) · Mesma chave do aluguel');
 
-  for (const [width, height] of [[1280, 900], [390, 844]] as const) {
+  for (const [width, height] of [[1440, 900], [1280, 900], [390, 844]] as const) {
     await page.setViewportSize({ width, height });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await maybeShot(page, `dual-fechado-mesma-chave-${width}.png`);

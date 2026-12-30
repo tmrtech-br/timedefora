@@ -33,6 +33,7 @@ function Recebimentos() {
         hasPix: streamer.linked.has_pix ?? null,
         masked: streamer.linked.pix_masked ?? streamer.linked.destination_masked ?? null,
         keyType: streamer.linked.pix_key_type ?? null,
+        sameAsOwnerPix: streamer.linked.same_as_owner_pix ?? null,
       }
     : null;
   const streamerTermsPending = Boolean(streamer.linked && !streamer.linked.terms?.accepted_at);

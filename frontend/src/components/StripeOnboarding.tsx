@@ -27,11 +27,11 @@ import { api as request, ApiError, post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import {
   buildStripeAccountDetailRows,
-  comparePixMasked,
   computeDifferentDestinationsNotice,
   formatClosedOwnerPixSummary,
   formatClosedStreamerPixSummary,
   OWNER_PIX_CARD_TITLE,
+  resolvePixComparison,
   STREAMER_PIX_CARD_TITLE,
   STRIPE_STATUS_LABEL,
   type StripeBankSummary,
@@ -56,6 +56,7 @@ import {
   stripeToastForError,
   stripeToastForSync,
 } from '@/lib/stripeOnboarding.mjs';
+import { notifyStreamerAccessChanged } from '@/lib/useStreamerAccess';
 import styles from './PayoutSetup.module.css';
 
 export type StripeView = { enabled: boolean; status: 'pending' | 'restricted' | 'active' | null; streamer_terms_required?: boolean; streamer_pix_required?: boolean };
@@ -494,7 +495,7 @@ type PayoutSetupProps = {
   renew?: boolean;
   profile?: 'owner' | 'streamer' | 'dual';
   ownerTermsPending?: boolean;
-  streamerPix?: { hasPix?: boolean | null; masked?: string | null; keyType?: string | null } | null;
+  streamerPix?: { hasPix?: boolean | null; masked?: string | null; keyType?: string | null; sameAsOwnerPix?: boolean | null } | null;
   streamerTermsPending?: boolean;
   streamerArchived?: boolean;
   onGoSupport?: () => void;
@@ -552,6 +553,7 @@ export function PayoutSetup({
         pix_masked: streamerPix.masked ?? null,
         pix_key_type: streamerPix.keyType ?? null,
         updated_at: null,
+        same_as_owner_pix: streamerPix.sameAsOwnerPix ?? null,
       }
     : null;
   const hasPix = destination?.kind === 'pix';
@@ -728,7 +730,10 @@ export function PayoutSetup({
   const activeStreamerData = fetchedStreamerPix ?? (shouldFetchStreamerPix ? null : fallbackStreamerPix);
   const ownerPixMasked = hasPix ? (destination?.masked ?? null) : null;
   const streamerRawMasked = streamerPixState?.hasPix ? (activeStreamerData?.pix_masked ?? null) : null;
-  const samePixKeys = isDual && comparePixMasked(ownerPixMasked, streamerRawMasked) === 'same';
+  const sameAsOwnerPix = isDual && hasPix && streamerPixState?.hasPix
+    ? (activeStreamerData?.same_as_owner_pix ?? null)
+    : null;
+  const samePixKeys = isDual && hasPix && streamerPixState?.hasPix && resolvePixComparison(sameAsOwnerPix) === 'same';
   const ownerClosedSummary = !pixError ? formatClosedOwnerPixSummary(destination) : null;
   const streamerClosedSummary = streamerPixState
     ? formatClosedStreamerPixSummary({
@@ -742,6 +747,7 @@ export function PayoutSetup({
     isDual,
     ownerPixMasked,
     streamerPixMasked: streamerRawMasked,
+    sameAsOwnerPix,
     stripeEnabled,
     stripeStatus,
     stripeBank,
@@ -881,6 +887,8 @@ export function PayoutSetup({
                       setEditingPix(false);
                       if (willCollapsePixForm) toast('ok', 'Chave Pix salva.', 'pix-saved');
                       void destinationApi.reload();
+                      if (shouldFetchStreamerPix) void streamerPixApi.reload();
+                      if (isDual) notifyStreamerAccessChanged();
                     }}
                   />
                 </fieldset>

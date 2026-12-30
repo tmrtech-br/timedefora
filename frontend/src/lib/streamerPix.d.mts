@@ -5,6 +5,7 @@ export type StreamerPixResponse = {
   pix_masked: string | null;
   pix_key_type: string | null;
   updated_at: string | null;
+  same_as_owner_pix?: boolean | null;
 };
 
 export type StreamerPixErrorKind =
