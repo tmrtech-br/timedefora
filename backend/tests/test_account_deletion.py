@@ -12,7 +12,7 @@ from app.config import settings
 from app.core import security, timeutil
 from app.core.db import all_, insert, one, tx
 from app.core.errors import AppError
-from app.services import account_deletion as deletion, auth, deletion_email, google_oauth
+from app.services import account_deletion as deletion, auth, deletion_email, google_oauth, recovery
 from conftest import Api, at, login, make_user
 
 
@@ -509,3 +509,56 @@ def test_staff_transfers_open_tickets_before_leaving():
         insert(conn, 'support_tickets', {'user_id': client['id'], 'subject': 'Open ticket', 'assigned_to': user['id']})
     with pytest.raises(AppError) as exc: request(user)
     assert 'staff_responsibilities' in [b['code'] for b in exc.value.extra['impediments']]
+
+
+def _cancelled_preparation(conn, world, user, *, legacy):
+    r = reservation(conn, world, user, 'cancelled')
+    prep = insert(conn, 'console_preparations', {'reservation_id': r['id'], 'console_id': r['console_id'],
+        'status': 'pending', 'attempts': 1})
+    if legacy:
+        conn.execute('insert into preparation_cleanup_cutovers values (%s,2)', (prep['id'],))
+    else:
+        conn.execute('''insert into preparation_cleanup_receipts
+            (preparation_id,reservation_id,console_id,attempt,dispatch_agent_id) values (%s,%s,%s,1,%s)''',
+            (prep['id'], r['id'], r['console_id'], world['agent']['id']))
+    return r, prep
+
+
+def _codes(user):
+    return [b['code'] for b in deletion.eligibility(str(user['id']))['impediments']]
+
+
+@pytest.mark.parametrize('legacy', [True, False])
+def test_resolved_preparation_stops_blocking_deletion(world, legacy):
+    user = make_user('prep_resolved')
+    with tx() as conn:
+        r, prep = _cancelled_preparation(conn, world, user, legacy=legacy)
+    assert _codes(user) == ['preparations']  # pendente sem resolução continua bloqueando
+    resolve = recovery.resolve_legacy_preparation if legacy else recovery.resolve_unleased_preparation
+    with tx() as conn:
+        resolve(conn, r, 'Verificação operacional registrada', str(user['id']))
+    assert _codes(user) == []
+    # Consulta em andamento segue bloqueando, mesmo com resolução.
+    with tx() as conn:
+        conn.execute("update console_preparations set attempt_until=clock_timestamp()+interval '1 minute' where id=%s",
+                     (prep['id'],))
+    assert _codes(user) == ['preparations']
+    # Tentativa posterior à decisão não é coberta por ela.
+    with tx() as conn:
+        conn.execute('update console_preparations set attempts=2,attempt_until=null where id=%s', (prep['id'],))
+    assert _codes(user) == ['preparations']
+    with tx() as conn:
+        conn.execute('update console_preparations set attempts=1 where id=%s', (prep['id'],))
+    assert request(user)['status'] == 'in_progress'
+
+
+def test_resolution_of_one_preparation_does_not_release_another(world):
+    user = make_user('prep_two')
+    with tx() as conn:
+        resolved, _ = _cancelled_preparation(conn, world, user, legacy=True)
+        _cancelled_preparation(conn, world, user, legacy=True)
+        recovery.resolve_legacy_preparation(conn, resolved, 'Verificação operacional registrada', str(user['id']))
+    assert _codes(user) == ['preparations']
+    with pytest.raises(AppError) as error:
+        request(user)
+    assert error.value.code == 'deletion_blocked'
