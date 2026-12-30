@@ -126,7 +126,7 @@ def prepare_publication(conn, version):
         from ..core.db import audit_event
         conn.execute("insert into global_settings(key,value) values ('owner_terms_v21_enabled',%s) "
                      "on conflict (key) do update set value=excluded.value", (Jsonb(False),))
-        audit_event(conn, 'owner.terms_rollout_superseded', 'global_settings', 'owner_terms_v21_enabled',
+        audit_event(conn, 'settings.changed', 'global_settings', 'owner_terms_v21_enabled',
                     details={'previous_value': True, 'new_value': False, 'version': version})
 
 

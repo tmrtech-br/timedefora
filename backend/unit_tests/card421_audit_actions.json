@@ -134,7 +134,6 @@
     "owner.settlement_released": 90,
     "owner.terms_accepted": 7,
     "owner.terms_reaccepted": 7,
-    "owner.terms_rollout_superseded": 7,
     "package.deleted": 7,
     "payment.stripe_account_created": 90,
     "payment.stripe_batch_finished": 90,

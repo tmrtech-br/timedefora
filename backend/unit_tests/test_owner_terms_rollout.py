@@ -125,3 +125,16 @@ def test_consulta_reusa_snapshot_mas_reserva_revalida_parametro_atual(monkeypatc
         with unittest.TestCase().assertRaises(AppError):
             owner_terms.require_sale_acceptance(conn, 'owner')
     assert len(reads) == 2
+
+
+def test_publicacao_audita_substituicao_do_rollout(monkeypatch):
+    from app.core import db
+    from types import SimpleNamespace
+    events = []
+    monkeypatch.setattr(owner_terms, 'get_settings', lambda conn: {'owner_terms_v21_enabled': True})
+    monkeypatch.setattr(db, 'audit_event', lambda *args, **kwargs: events.append((args, kwargs)))
+    conn = SimpleNamespace(execute=lambda *args: None)
+    owner_terms.prepare_publication(conn, '2.4')
+    assert len(events) == 1
+    assert events[0][0][1:] == ('settings.changed', 'global_settings', 'owner_terms_v21_enabled')
+    assert events[0][1]['details'] == {'previous_value': True, 'new_value': False, 'version': '2.4'}
