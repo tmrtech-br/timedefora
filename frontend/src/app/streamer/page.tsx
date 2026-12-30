@@ -12,8 +12,7 @@ import StreamerPortal from '@/components/streamer/StreamerPortal';
 import { Alert, ErrorBox, Field, PageHeader, Skeleton, Switch } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
 import { isStaff, useAuth } from '@/lib/auth';
-import { dateTime } from '@/lib/format';
-import { notifyStreamerAccessChanged, useStreamerAccess, type LinkedStreamerAccess, type StreamerTerms } from '@/lib/useStreamerAccess';
+import { notifyStreamerAccessChanged, useStreamerAccess, type StreamerTerms } from '@/lib/useStreamerAccess';
 
 type Terms = StreamerTerms;
 
@@ -92,8 +91,8 @@ function TermsForm({ terms, onDone, askRent = false }: { terms: Terms; onDone: (
     } finally { setPassword(''); setBusy(false); }
   }
   return <form className="enroll" onSubmit={submit}>
-    <header><h2>{terms.title}</h2><p className="small muted">Versão {terms.version}. Leia cada cláusula, marque o aceite e confirme com a senha da sua conta.</p></header>
-    {intro.map((p, i) => <p key={i}>{p}</p>)}
+    <header className="enroll-plain-head"><h2>{terms.title}</h2><p className="small muted">Versão {terms.version}. Leia cada cláusula, marque o aceite e confirme com a senha da sua conta.</p></header>
+    {intro.length > 0 && <div className="enroll-intro">{intro.map((p, i) => <p key={i}>{p}</p>)}</div>}
     <ol className="enroll-list">
       {sections.map((s, i) => <li key={s.title} className={`enroll-item${accepted[i] ? ' ok' : ''}`}>
         <div className="enroll-item-head"><span className="enroll-num">{i + 1}</span><h3>{s.title.replace(/^\d+\.\s*/, '')}</h3></div>
@@ -113,22 +112,6 @@ function TermsForm({ terms, onDone, askRent = false }: { terms: Terms; onDone: (
     {error && <Alert inline kind="error">{error}</Alert>}
     <div className="row"><BusyButton type="submit" className="btn primary" busy={busy} busyLabel="Confirmando…" disabled={busy || !all || !password}>Aceitar os termos</BusyButton></div>
   </form>;
-}
-
-// Card 604: versão agendada, só para leitura; o aceite é pedido a partir da data.
-function UpcomingTerms({ terms }: { terms: LinkedStreamerAccess['upcoming_terms'] }) {
-  if (!terms) return null;
-  const { intro, sections } = policySections(terms.body);
-  return (
-    <div className="stack" style={{ gap: 8 }}>
-      <Alert inline kind="warn"><span>Os Termos do Streamer mudam em {dateTime(terms.effective_at)} (versão {terms.version}). Até lá vale a versão atual; a partir dessa data você precisará aceitar a nova.</span></Alert>
-      <details className="card">
-        <summary>Ler a nova versão</summary>
-        {intro.map((p, i) => <p key={i}>{p}</p>)}
-        {sections.map((s) => <section key={s.title}><h3>{s.title}</h3>{s.paragraphs.map((p, j) => <p key={j}>{p}</p>)}</section>)}
-      </details>
-    </div>
-  );
 }
 
 function StreamerAccess() {
@@ -182,10 +165,10 @@ function StreamerAccess() {
         </div>
         {!data.terms.accepted_at
           ? <div className="stack streamer-terms">
-              <UpcomingTerms terms={data.upcoming_terms} />
+
               <TermsForm key={data.terms.text_hash} terms={data.terms} onDone={reload} askRent={!data.is_owner && !data.owner_authorized} />
             </div>
-          : <><UpcomingTerms terms={data.upcoming_terms} /><StreamerPortal access={data} onReloadAccess={reload} /></>}
+          : <StreamerPortal access={data} onReloadAccess={reload} />}
       </div>
     );
   }
@@ -193,7 +176,7 @@ function StreamerAccess() {
     return (
       <div className="stack streamer-terms">
         <PageHeader title="Parceria de streamer" subtitle="Vínculo da sua conta e termos da parceria." />
-        <UpcomingTerms terms={data.upcoming_terms} />
+
         <TermsForm key={data.terms.text_hash} terms={data.terms} onDone={reload} askRent={!data.is_owner && !data.owner_authorized} />
       </div>
     );
@@ -201,7 +184,7 @@ function StreamerAccess() {
   return (
     <section aria-labelledby="streamer-portal-title">
       <h1 id="streamer-portal-title">Portal do streamer</h1>
-      <UpcomingTerms terms={data.upcoming_terms} />
+
       <StreamerPortal access={data} onReloadAccess={reload} />
     </section>
   );

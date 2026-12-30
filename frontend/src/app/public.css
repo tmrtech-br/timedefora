@@ -446,3 +446,25 @@ section.rent-cta .rent-cta-glow { width: 220px; height: 220px; }
 .enroll-bar b { font-size: 18px; font-variant-numeric: tabular-nums; }
 .enroll-bar span { color: var(--muted); }
 .enroll-bar meter { flex: 1; min-width: 60px; height: 8px; margin-inline-start: 6px; }
+
+/* Card 616: leitura compacta dos termos de streamer e proprietário. */
+.enroll { gap: 8px; max-width: 68ch; }
+.streamer-terms { max-width: 68ch; gap: 10px; }
+.enroll-plain-head { display: flex; flex-direction: column; gap: 2px; }
+.enroll-plain-head h2 { margin: 0; font-size: 20px; line-height: 1.25; }
+.enroll-plain-head p { margin: 0; font-size: 13px; line-height: 1.4; }
+.enroll-intro { display: flex; flex-direction: column; gap: 5px; padding: 8px 13px; border-radius: 10px; border-left: 3px solid var(--purple2); font-size: 13.5px; line-height: 1.45; }
+.enroll-hero { grid-template-columns: auto 1fr; gap: 12px; padding: 13px 16px; border-radius: 14px; }
+.enroll-hero > span { width: 46px; height: 46px; border-radius: 12px; }
+.enroll-hero h2 { margin: 2px 0; font-size: 19px; line-height: 1.25; }
+.enroll-hero p { font-size: 13px; line-height: 1.4; }
+.enroll-bar { padding: 7px 12px; border-radius: 10px; font-size: 13px; }
+.enroll-list { gap: 8px; }
+.enroll-item { padding: 11px 14px; border-radius: 12px; }
+.enroll-item-head { gap: 8px; margin-bottom: 5px; flex-wrap: wrap; }
+.enroll-item-head h3 { font-size: 14.5px; line-height: 1.3; }
+.enroll-num { width: 24px; height: 24px; font-size: 12px; }
+.enroll-text { display: flex; flex-direction: column; gap: 5px; }
+.enroll-text p { margin: 0; line-height: 1.45; font-size: 13.5px; }
+.enroll-accept { margin-top: 8px; padding: 7px 10px; border-radius: 10px; }
+.enroll-item.ok .enroll-accept { background: rgba(47, 224, 124, .06); }
