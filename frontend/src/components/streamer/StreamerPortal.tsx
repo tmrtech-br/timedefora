@@ -126,6 +126,8 @@ export default function StreamerPortal({
               showPix={false}
               profile="streamer"
               streamerPix={streamerPix}
+              streamerTermsPending={!access.terms?.accepted_at}
+              streamerArchived={access.status === 'archived'}
               onGoSupport={() => go('suporte')}
               onGoSummary={() => go('dashboard')}
             />

@@ -106,6 +106,7 @@ export default function OwnerInventory({
       }
     : null;
   const streamerTermsPending = Boolean(streamerAccess && !streamerAccess.terms?.accepted_at);
+  const streamerArchived = Boolean(streamerAccess && streamerAccess.status === 'archived');
   const showStreamerCheckError = Boolean(!readOnly && streamerError && streamerError.code !== 'email_not_verified');
   const supportSubject = isDual ? (summaryView === 'cupons' ? 'Portal do streamer' : 'Meu portal') : 'Portal do proprietário';
   const supportLabel = isDual ? (summaryView === 'cupons' ? 'Suporte do streamer' : 'Suporte do portal') : 'Suporte do proprietário';
@@ -179,6 +180,8 @@ export default function OwnerInventory({
           readOnly={readOnly}
           profile={isDual ? 'dual' : 'owner'}
           streamerPix={streamerPix}
+          streamerTermsPending={streamerTermsPending}
+          streamerArchived={streamerArchived}
           onGoSupport={() => go('suporte')}
           onGoSummary={() => go('dashboard')}
         />
@@ -202,18 +205,22 @@ function Payments({
   readOnly = false,
   profile = 'owner',
   streamerPix = null,
+  streamerTermsPending = false,
+  streamerArchived = false,
   onGoSupport,
   onGoSummary,
 }: {
   readOnly?: boolean;
   profile?: 'owner' | 'dual';
   streamerPix?: { hasPix?: boolean | null; masked?: string | null; keyType?: string | null } | null;
+  streamerTermsPending?: boolean;
+  streamerArchived?: boolean;
   onGoSupport?: () => void;
   onGoSummary?: () => void;
 } = {}) {
   return (
     <section id="recebimento">
-      <PayoutSetup showPix readOnly={readOnly} profile={profile} streamerPix={streamerPix} onGoSupport={onGoSupport} onGoSummary={onGoSummary} />
+      <PayoutSetup showPix readOnly={readOnly} profile={profile} streamerPix={streamerPix} streamerTermsPending={streamerTermsPending} streamerArchived={streamerArchived} onGoSupport={onGoSupport} onGoSummary={onGoSummary} />
     </section>
   );
 }

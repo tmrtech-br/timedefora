@@ -213,7 +213,21 @@ test('Streamer puro: menu, isolamento de /owner/*, dashboard S4, filtros, pagina
             status: 'active',
             owner_authorized: false,
             is_owner: false,
+            has_pix: false,
+            pix_masked: null,
+            pix_key_type: null,
             terms: TERMS_ACCEPTED,
+          },
+        });
+        return true;
+      }
+      if (api === '/api/streamer/pix') {
+        await route.fulfill({
+          json: {
+            has_pix: false,
+            pix_masked: null,
+            pix_key_type: null,
+            updated_at: null,
           },
         });
         return true;
@@ -320,19 +334,18 @@ test('Streamer puro: menu, isolamento de /owner/*, dashboard S4, filtros, pagina
   }
   await page.setViewportSize({ width: 1280, height: 900 });
 
-  // Configurações bancárias via link do aviso amarelo: Pix neutro quando backend não envia has_pix/pix_masked (M4).
+  // Configurações bancárias via link do aviso amarelo: cadastro de Pix pelo streamer (S2b).
   await page.getByRole('button', { name: 'Configurações bancárias' }).click();
   await expect(page.getByRole('heading', { name: 'Configurações bancárias' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Meus repasses dos cupons' })).toHaveCount(0);
   await expect(page.getByText(/Seus repasses ficam no fim do Resumo, na grade Meus repasses dos cupons/)).toBeVisible();
   const pixTrigger = page.getByRole('button', { name: /^Chave Pix/ });
-  await expect(pixTrigger).toContainText('Via Suporte');
-  await expect(pixTrigger).not.toContainText('Cadastrada');
+  await expect(pixTrigger).toContainText('Não cadastrada');
   await pixTrigger.focus();
   await page.keyboard.press('Enter');
   await expect(pixTrigger).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByText('A chave não é exibida aqui. Confirme com o Suporte.')).toBeVisible();
-  await expect(page.getByText(/Para conferir ou trocar sua chave Pix, fale com o Suporte/)).toBeVisible();
+  await expect(page.getByText('Ainda não cadastrada')).toBeVisible();
+  await expect(page.getByText(/aviso de troca vai por e-mail/i)).toBeVisible();
   for (const [width, height] of [[1280, 900], [1024, 768], [390, 844]]) {
     await page.setViewportSize({ width, height });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -418,9 +431,21 @@ test('Proprietário + streamer: Meu portal, UM Resumo com alternador Console/Cup
           status: 'active',
           owner_authorized: true,
           is_owner: true,
+          has_pix: true,
           pix_masked: '••••45',
           pix_key_type: 'cpf',
           terms: TERMS_ACCEPTED,
+        },
+      });
+      return true;
+    }
+    if (api === '/api/streamer/pix') {
+      await route.fulfill({
+        json: {
+          has_pix: true,
+          pix_masked: '••••45',
+          pix_key_type: 'cpf',
+          updated_at: null,
         },
       });
       return true;

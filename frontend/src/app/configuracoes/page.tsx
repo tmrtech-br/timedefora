@@ -46,12 +46,27 @@ function NotificationSwitch({ label, checked, disabled, busy, onChange }: { labe
 function Config() {
   const { me, refresh } = useAuth();
   const [returnToOwner, setReturnToOwner] = useState(false);
+  const [returnToBanking, setReturnToBanking] = useState<string | null>(null);
   useEffect(() => {
-    setReturnToOwner(new URLSearchParams(window.location.search).get('proximo') === '/proprietario');
+    const proximo = new URLSearchParams(window.location.search).get('proximo');
+    setReturnToOwner(proximo === '/proprietario');
+    setReturnToBanking(
+      proximo === '/streamer#recebimento' || proximo === '/proprietario#recebimento' || proximo === '/recebimentos'
+        ? proximo
+        : null,
+    );
   }, []);
   const prefs = useApi<Prefs>('/me/notification-preferences');
   const sessions = useApi<Sess[]>('/me/sessions');
   const drs = useApi<DR[]>('/me/data-requests');
+  const isOwnerOrStaff = Boolean(me && (me.roles.includes('owner') || me.roles.some((r) => ['operator', 'admin', 'superadmin'].includes(r))));
+  const shouldProbeStreamer = Boolean(me && !isOwnerOrStaff && me.email_verified && me.is_streamer !== false);
+  const streamerAccess = useApi<{ linked?: boolean; status?: string }>(shouldProbeStreamer ? '/streamer/access' : null);
+  const linkedStreamer = Boolean(
+    me?.is_streamer === true || (streamerAccess.data?.linked === true && streamerAccess.data?.status !== 'archived'),
+  );
+  const mfaAllowed = canManageMfa(me, linkedStreamer);
+  const isStreamerOnlyMfa = Boolean(linkedStreamer && !isOwnerOrStaff);
   const { isActing, act } = useActing();
   // Qual chave gira (card 506); enquanto salva, todas ficam travadas.
   const [savingPref, setSavingPref] = useState('');
@@ -118,13 +133,21 @@ function Config() {
             <p className="small muted" style={{ margin: 0 }}>O aviso de 5 minutos e o de “sua vez chegou” são sempre enviados.</p>
           </> : !prefs.error && <div role="status" aria-label="Carregando notificações"><Skeleton h={140} /></div>}
         </section>
-        {canManageMfa(me) && <section id="mfa" className={`card stack ${styles.totp}`}>
+        {mfaAllowed && <section id="mfa" className={`card stack ${styles.totp}`}>
           <h2>Autenticação em dois fatores</h2>
-          <p className="muted small">Protege sua conta Time de Fora e autoriza o vínculo do PlayStation App. Este código não é o da Sony.</p>
+          <p className="muted small">
+            {isStreamerOnlyMfa
+              ? 'Protege sua conta Time de Fora e autoriza o cadastro e a alteração da sua chave Pix de streamer.'
+              : 'Protege sua conta Time de Fora e autoriza o vínculo do PlayStation App. Este código não é o da Sony.'}
+          </p>
           {returnToOwner && me.roles.includes('owner') && <SettingsMfaRecovery enabled={me.mfa_enabled} verified={me.mfa_verified} />}
+          {returnToBanking && me.mfa_enabled && me.mfa_verified && (
+            <div><Link className="btn primary" href={returnToBanking}>Voltar para Configurações bancárias</Link></div>
+          )}
           {me.mfa_enabled ? <>
             <div><span className="pill green">Ativa</span></div>
             {me.roles.includes('owner') && <Alert kind="warn" dismissible={false}>Ao desativar, você não poderá criar novos vínculos nem revogar vínculos do PlayStation App. Essas ações exigem autenticação em dois fatores ativa. Ative-a novamente para voltar a realizá-las.</Alert>}
+            {isStreamerOnlyMfa && <Alert kind="warn" dismissible={false}>Ao desativar, você não poderá cadastrar nem alterar sua chave Pix de streamer até ativar a autenticação em dois fatores novamente.</Alert>}
             <DigitCodeField
               label="Código atual para desativar (6 dígitos)"
               length={6}

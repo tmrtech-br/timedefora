@@ -2,7 +2,7 @@
 import { useRef, useState } from 'react';
 import DateFilter from '@/components/DateFilter';
 import { Alert, Field, Modal, Switch } from '@/components/ui';
-import { del, patch, post } from '@/lib/api';
+import { ApiError, del, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateTime, moneyWithCents as money } from '@/lib/format';
 import { maskPix, PIX_TYPES, pixApiType, pixError, pixKeyValue, pixTypeFromApi, type PixType } from '@/lib/pix';
@@ -168,10 +168,24 @@ function CouponModal({ streamer, onDone, onClose }: { streamer: { id: string; na
   return <Modal compact title={`Novo cupom de ${streamer.name}`} onClose={onClose}><div className="stack">{coupon.form(onClose)}</div></Modal>;
 }
 
-function PayoutModal({ streamer, onPaid, onClose }: { streamer: Detail; onPaid: () => void; onClose: () => void }) {
+const pixChangedLabel = (iso: string | null | undefined) => {
+  if (!iso) return 'data de alteração desconhecida';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return 'data de alteração desconhecida';
+  const ddmm = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Fortaleza', day: '2-digit', month: '2-digit' }).format(date);
+  return `chave alterada em ${ddmm}`;
+};
+
+export function PayoutModal({ streamer, onPaid, onDestinationChanged, onClose }: {
+  streamer: Detail;
+  onPaid: () => void;
+  onDestinationChanged: () => Promise<boolean>;
+  onClose: () => void;
+}) {
   const { run, msg, busy } = useAction();
   // A mesma chave em um novo clique: o servidor não registra o pagamento duas vezes.
-  const [key] = useState(newKey);
+  const [key, setKey] = useState(newKey);
+  const [destinationState, setDestinationState] = useState<'idle' | 'reloading' | 'updated' | 'reload_failed'>('idle');
   const today = nowLocalInput().slice(0, 10);      // data de Fortaleza, a mesma que o servidor aceita
   const [paidOn, setPaidOn] = useState(today);
   const [dateProblem, setDateProblem] = useState('');   // texto recusado no campo: paidOn ainda é o valor anterior
@@ -179,22 +193,67 @@ function PayoutModal({ streamer, onPaid, onClose }: { streamer: Detail; onPaid: 
   const [notes, setNotes] = useState('');
   // Só de teste: o valor a registrar é o de teste; o real (se houver) nunca aparece como "não envie Pix".
   const amount = streamer.test_payout ? streamer.test_available_cents ?? 0 : streamer.available_cents;
+  const reloadDestination = async () => {
+    setDestinationState('reloading');
+    const ok = await onDestinationChanged();
+    setDestinationState(ok ? 'updated' : 'reload_failed');
+  };
   const pay = () => run(async () => {
     need(!dateProblem && paidOn && paidOn <= today, 'Informe a data do Pix, que não pode ser futura.');
     need(!proof.trim() || proof.trim().toLowerCase().startsWith('https://'), 'Informe o link do comprovante com https://.');
-    await post(`/admin/streamers/${streamer.id}/payouts`, { expected_amount_cents: amount, expected_pix_updated_at: streamer.pix_updated_at, paid_on: paidOn, proof_url: proof.trim() || null, notes: notes.trim(), idempotency_key: key });
+    try {
+      await post(`/admin/streamers/${streamer.id}/payouts`, { expected_amount_cents: amount, expected_pix_updated_at: streamer.pix_updated_at, paid_on: paidOn, proof_url: proof.trim() || null, notes: notes.trim(), idempotency_key: key });
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'destination_changed') {
+        setKey(newKey());
+        await reloadDestination();
+        return;
+      }
+      throw err;
+    }
+    setDestinationState('idle');
     onPaid();
   });
+  const canPay = Boolean(streamer.pix_key) && !streamer.payout_blocked && destinationState !== 'reloading';
   return <Modal compact title={`Repasse Pix para ${streamer.name}`} onClose={onClose}><div className="stack">
     {msg}
+    {destinationState !== 'idle' && (
+      <Alert inline kind="warn">
+        <div className="stack">
+          <span>
+            {destinationState === 'reloading'
+              ? 'A chave Pix mudou. Recarregando a chave atual… Se você já fez o Pix para a chave anterior, anote isso nas observações antes de registrar.'
+              : destinationState === 'updated'
+                ? 'A chave Pix mudou. Confira a chave abaixo. Se você já fez o Pix para a chave anterior, anote isso nas observações antes de registrar.'
+                : 'A chave Pix mudou, mas não foi possível recarregar o destino agora. Tente recarregar novamente antes de registrar. Se você já fez o Pix para a chave anterior, anote isso nas observações.'}
+          </span>
+          <div>
+            <button type="button" className="btn sm" disabled={destinationState === 'reloading' || busy} onClick={() => { void reloadDestination(); }}>
+              Recarregar chave atual
+            </button>
+          </div>
+        </div>
+      </Alert>
+    )}
+    {!streamer.pix_key && (
+      <Alert inline kind="warn">A chave Pix foi removida. Não é possível registrar o repasse.</Alert>
+    )}
+    {streamer.pix_key && streamer.payout_blocked && (
+      <Alert inline kind="warn">O repasse por Pix está bloqueado para este streamer.</Alert>
+    )}
     {streamer.test_payout
       ? <Alert inline kind="warn"><b>Repasse de TESTE: não envie Pix.</b> Registre {money(amount)} para ensaiar o fluxo; nenhum dinheiro é movido.</Alert>
       : <p>Faça o Pix de <strong>{money(amount)}</strong> no banco e depois registre aqui.</p>}
-    <p className="small">Chave Pix: <b>{streamer.pix_key}</b>{streamer.pix_updated_at ? ` · chave alterada em ${dateTime(streamer.pix_updated_at)}` : ' · data de alteração desconhecida'}</p>
+    <p className="small">
+      Chave Pix: <b>{streamer.pix_key ?? 'não cadastrada'}</b>
+      {streamer.pix_key && (
+        <> · <span title={streamer.pix_updated_at ? dateTime(streamer.pix_updated_at) : undefined}>{pixChangedLabel(streamer.pix_updated_at)}</span></>
+      )}
+    </p>
     <DateFilter label="Data do Pix" max={today} value={paidOn} onChange={setPaidOn} onProblem={setDateProblem} />
     <Field label="Link do comprovante (opcional)"><input type="url" maxLength={500} value={proof} onChange={(e) => setProof(e.target.value)} /></Field>
     <Field label="Observações (opcional)"><textarea rows={2} maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
-    <BusyButton className="btn primary" busy={busy} busyLabel="Registrando…" disabled={busy} onClick={pay}>Marcar como pago</BusyButton>
+    <BusyButton className="btn primary" busy={busy} busyLabel="Registrando…" disabled={busy || !canPay} onClick={pay}>Marcar como pago</BusyButton>
   </div></Modal>;
 }
 
@@ -216,7 +275,12 @@ function DetailModal({ id, version, onChanged, onCoupon, onClose }: { id: string
         {s.blocked_cents > 0 && <> · bloqueado {money(s.blocked_cents)}</>} · pago {money(s.paid_cents)}</p>
       {!!(s.test_available_cents || s.test_pending_cents || s.test_held_cents || s.test_paid_cents) && <p className="small"><span className="pill amber">TESTE</span> sem dinheiro real, fora dos valores acima: liberado {money(s.test_available_cents ?? 0)} · aguardando o prazo {money(s.test_pending_cents ?? 0)} · retido {money(s.test_held_cents ?? 0)} · registrado {money(s.test_paid_cents ?? 0)}</p>}
       {s.test_mixed && <Alert inline kind="warn">Há comissão real e de teste liberadas juntas, e o registro é recusado. Para pagar a real, tire o ID do streamer de TEST_PAYOUT_IDS no servidor.</Alert>}
-      <p className="small">Chave Pix: <b>{s.pix_key ?? 'não cadastrada'}</b></p>
+      <p className="small">
+        Chave Pix: <b>{s.pix_key ?? 'não cadastrada'}</b>
+        {s.pix_key && (
+          <> · <span title={s.pix_updated_at ? dateTime(s.pix_updated_at) : undefined}>{pixChangedLabel(s.pix_updated_at)}</span></>
+        )}
+      </p>
       {s.access && <p className="small">Acesso: <b>{accessLabel(s)[0]}</b>{s.invite_expires_at ? ` · código vale até ${dateTime(s.invite_expires_at)}` : ''}{s.owner_authorized ? ' · é proprietário' : ''}</p>}
       {s.payout_blocked && <Alert inline kind="warn">Vínculo desfeito: o repasse por Pix está bloqueado até um novo vínculo ou até a chave ser cadastrada de novo.</Alert>}
       <p className="small">E-mail: {s.email ?? 'não cadastrado'} · {s.email_sent_at ? `enviado em ${dateTime(s.email_sent_at)}${s.email_sent_by_username ? ` por ${s.email_sent_by_username}` : ''}` : 'boas-vindas ainda não enviadas'}</p>
@@ -261,7 +325,21 @@ function DetailModal({ id, version, onChanged, onCoupon, onClose }: { id: string
         ['Registrado por', (p) => p.paid_by_username],
         ['Comprovante', (p) => p.is_test ? 'sem comprovante (teste)' : p.proof_url ? <a className="link-purple" href={p.proof_url} target="_blank" rel="noopener noreferrer">abrir</a> : (p.notes || '—')],
       ]} />
-      {paying && <PayoutModal streamer={s} onClose={() => setPaying(false)} onPaid={() => { setPaying(false); detail.reload(); onChanged(); }} />}
+      {paying && (
+        <PayoutModal
+          streamer={s}
+          onClose={() => setPaying(false)}
+          onDestinationChanged={async () => {
+            const result = await detail.refresh();
+            if (result?.ok) {
+              onChanged();
+              return true;
+            }
+            return false;
+          }}
+          onPaid={() => { setPaying(false); detail.reload(); onChanged(); }}
+        />
+      )}
       {checkingConsole && <ConsoleCheckModal
         title={`Testar ${s.name} em console`}
         path={`/admin/streamers/${s.id}/console-check`}

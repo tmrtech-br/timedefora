@@ -7,7 +7,7 @@ import GoogleButton from '@/components/GoogleButton';
 import { PasswordField, passwordExceedsLimit } from '@/components/PasswordFields';
 import { Alert, Field } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
-import { safeNextPath, useAuth } from '@/lib/auth';
+import { safeNextPath, shouldPromptMfaAfterLogin, useAuth } from '@/lib/auth';
 import { BusyButton } from '@/components/busy/Busy';
 
 const GOOGLE_ERR: Record<string, string> = {
@@ -21,7 +21,7 @@ function LoginForm() {
   const router = useRouter();
   const params = useSearchParams();
   const destination = safeNextPath(params.get('proximo'));
-  const { refresh } = useAuth();
+  const { refreshUser } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState(params.get('erro') ? GOOGLE_ERR[params.get('erro')!] || 'Não foi possível entrar com Google.' : '');
@@ -32,8 +32,8 @@ function LoginForm() {
     setBusy(true); setError('');
     try {
       const r = await post<{ mfa_required: boolean; email_verified: boolean }>('/auth/login', { email, password });
-      await refresh();
-      if (r.mfa_required) router.push(`/mfa?proximo=${encodeURIComponent(destination)}`);
+      const sessionUser = await refreshUser();
+      if (shouldPromptMfaAfterLogin(r.mfa_required, sessionUser)) router.push(`/mfa?proximo=${encodeURIComponent(destination)}`);
       else if (!r.email_verified) router.push(destination === '/' ? '/verificar-email' : `/verificar-email?proximo=${encodeURIComponent(destination)}`);
       else router.push(destination);
     } catch (err) {
