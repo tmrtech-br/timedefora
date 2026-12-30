@@ -56,6 +56,32 @@ def validate_guest(conn, console_id, guest_id, *, agent_id=None, primary_id=None
     return console
 
 
+def prepare_guest_context(conn, reservation, ref):
+    """Contexto privado por reserva; recusa qualquer capacidade não comprovada."""
+    if reservation.get('player_count', 1) != 2:
+        return None
+    require_access(conn, reservation['user_id'])
+    if (ref.platform_code != 'PS5' or ref.method != 'remote_play_native'
+            or ref.settings.get('network_route') != 'internet_psn'
+            or ref.settings.get('central_exclusion_enabled') is not True):
+        raise conflict('multiplayer_unavailable', 'Segundo assento indisponível para este console.')
+    row = one(conn, '''select c.multiplayer_sale_enabled,c.multiplayer_primary_suspended,
+                        c.multiplayer_primary_needs_review,c.guest_psn_account_id,
+                        g.decision, a.account_id, cfg.agent_id
+                       from consoles c join console_connection_configs cfg on cfg.console_id=c.id
+                       left join console_game_multiplayer g on g.console_id=c.id and g.game_id=%s
+                       left join psn_accounts a on a.id=c.guest_psn_account_id
+                       where c.id=%s and c.deleted_at is null for update of c''',
+              (reservation['game_id'], reservation['console_id']))
+    if (not row or row['multiplayer_sale_enabled'] is not True
+            or row['multiplayer_primary_suspended'] or row['multiplayer_primary_needs_review']
+            or row['decision'] != 'approved' or not row['guest_psn_account_id'] or not row['agent_id']):
+        raise conflict('multiplayer_unavailable', 'Segundo assento indisponível para esta reserva.')
+    validate_guest(conn, reservation['console_id'], row['guest_psn_account_id'], agent_id=row['agent_id'])
+    # Só o identificador normalizado atravessa o canal privado autenticado.
+    return {'player_count': 2, 'guest_account_id': profile_policy.normalize_account(row['account_id'])}
+
+
 def translate_conflicts(fn):
     """Conflitos concorrentes não devem expor SQL nem se apresentar como erro interno."""
     @wraps(fn)

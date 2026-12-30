@@ -133,6 +133,8 @@ class AgentConfig:
     ps4_direct_launch_enabled: bool = False
     ps5_cloud_launch_enabled: bool = False
     ps5_psn_native_enabled: bool = False      # protótipo local MEL-0068; opt-in explícito
+    mel0049_gate_enabled: bool = False        # P2: permanece desligado até autorização explícita
+    mel0049_guest_enabled: bool = False       # segundo assento também exige autorização local
     ps5_psn_1080p_enabled: bool = False       # MEL-0079: PS5 PSN em 1080p30, opt-in local
     ps5_psn_720p_high_enabled: bool = False   # MEL-0083: pede 720p em qualidade alta (10 Mbps)
     ps5_psn_fps60_enabled: bool = False       # MEL-0132: pede 720p a 60 FPS ao PS5 (experimento de bancada; recusa volta a 30)
@@ -231,6 +233,10 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
             raise ConfigError(f'{name} deve ser finito e estar em (0, {maximum}].')
     if type(cfg.ps5_psn_native_enabled) is not bool:
         raise ConfigError('ps5_psn_native_enabled deve ser booleano.')
+    if type(cfg.mel0049_gate_enabled) is not bool:
+        raise ConfigError('mel0049_gate_enabled deve ser booleano.')
+    if type(cfg.mel0049_guest_enabled) is not bool:
+        raise ConfigError('mel0049_guest_enabled deve ser booleano.')
     if type(cfg.ps5_psn_720p_high_enabled) is not bool:
         raise ConfigError('ps5_psn_720p_high_enabled deve ser booleano.')
     if type(cfg.ps5_psn_fps60_enabled) is not bool:

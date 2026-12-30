@@ -308,3 +308,54 @@ def test_ps5_operational_action_still_requires_lease(monkeypatch, action):
         NativePsnOrLanRemotePlayAdapter()._call(target, action)
     assert error.value.code == 'operation_lease_required'
     post.assert_not_called()
+
+
+@pytest.mark.parametrize('supported', [False, True])
+def test_ps5_gate_requires_capability_and_carries_generation(monkeypatch, supported):
+    from app.services import ps5_psn
+    target = ref(True)
+    target.settings['network_route'] = 'internet_psn'
+    grant = {'generation': 9, 'binding': 'opaque', 'multiplayer_gate_generation': 4}
+    monkeypatch.setattr(leases, 'for_dispatch', lambda *a: grant)
+    monkeypatch.setattr(ps5_psn, 'association_for_dispatch', lambda *a: {'contract': 'ps5_psn_v1'})
+    capabilities = [leases.CAPABILITY, 'ps5_psn_v1'] + (['mel0049_gate_v1'] if supported else [])
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **kw: SimpleNamespace(status_code=200,
+                        json=lambda: {'capabilities': capabilities}))
+    post = Mock(return_value=SimpleNamespace(status_code=200, json=lambda: {'ok': True}))
+    monkeypatch.setattr(endpoint_http, 'post', post)
+    if not supported:
+        with pytest.raises(AdapterError):
+            NativePsnOrLanRemotePlayAdapter()._call(target, 'connect')
+        post.assert_not_called()
+    else:
+        NativePsnOrLanRemotePlayAdapter()._call(target, 'connect')
+        assert post.call_args.kwargs['json']['multiplayer_gate_generation'] == 4
+
+
+@pytest.mark.parametrize('guest_capability', [False, True])
+def test_guest_identity_only_in_private_authorized_target(monkeypatch, guest_capability):
+    from app.services import ps5_psn
+    target = ref(True)
+    target.settings['network_route'] = 'internet_psn'
+    grant = {'generation': 9, 'binding': 'opaque', 'multiplayer_gate_generation': 4}
+    monkeypatch.setattr(leases, 'for_dispatch', lambda *a: grant)
+    monkeypatch.setattr(ps5_psn, 'association_for_dispatch', lambda *a: {'contract': 'ps5_psn_v1'})
+    caps = [leases.CAPABILITY, 'ps5_psn_v1', 'mel0049_gate_v1']
+    if guest_capability:
+        caps.append('mel0049_guest_v1')
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **kw: SimpleNamespace(status_code=200,
+                        json=lambda: {'capabilities': caps}))
+    post = Mock(return_value=SimpleNamespace(status_code=200, json=lambda: {'ok': True}))
+    monkeypatch.setattr(endpoint_http, 'post', post)
+    payload = {'game': {'reservation_id': 'synthetic'}, 'settings': target.settings,
+               '_multiplayer': {'player_count': 2, 'guest_account_id': '123'}}
+    if not guest_capability:
+        with pytest.raises(AdapterError):
+            NativePsnOrLanRemotePlayAdapter()._call(target, 'console/prepare', payload)
+        post.assert_not_called()
+        return
+    NativePsnOrLanRemotePlayAdapter()._call(target, 'console/prepare', payload)
+    body = post.call_args.kwargs['json']
+    assert body['target']['multiplayer'] == payload['_multiplayer']
+    assert '_multiplayer' not in body and 'guest_account_id' not in str(body['game'])
+    assert 'guest_account_id' not in str(body['settings'])

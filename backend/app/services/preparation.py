@@ -388,7 +388,16 @@ def _claim(conn, reservation_id, n):
     try:
         payload = {**launch_scripts.game_payload(conn, r['console_id'], game), 'reservation_id': str(r['id']),
                    '_preparation_deadline': limit}
+        if r.get('player_count', 1) == 2:
+            from . import multiplayer
+            payload['_multiplayer'] = multiplayer.prepare_guest_context(conn, r, ref)
     except AppError as exc:
+        if r.get('player_count', 1) == 2 and exc.code in ('multiplayer_unavailable', 'multiplayer_invalid_guest',
+                'multiplayer_guest_login', 'multiplayer_guest_owner', 'multiplayer_same_account',
+                'multiplayer_guest_app', 'multiplayer_guest_primary', 'multiplayer_guest_in_use',
+                'multiplayer_primary_required', 'not_found'):
+            _fail(conn, r, p, 'Segundo assento indisponível; o tempo não começou.')
+            return 'failed'
         if exc.code not in ('profile_not_approved', 'stale_profile_material'):
             raise
         conn.execute('update console_preparations set last_message=%s,attempt_until=null where id=%s',
@@ -428,6 +437,10 @@ def _finish(conn, r, p, adapter, res, error, n):
     limit = deadline(conn, r)
     ref = console_ref(conn, r['console_id'])
     data = res.data if error is None and isinstance(res.data, dict) else {}
+    if (r.get('player_count', 1) == 2 and error is None and res.ok
+            and (adapter.simulated or res.simulated or data.get('guest_seat_state') != 'active')):
+        error = AdapterError('guest_seat_unconfirmed',
+                             'O segundo controle não foi confirmado; o tempo não pode começar.')
     if data.get('cloud_binding_missing') is True:
         log.warning('preparo_ps5_sem_vinculo_cloud console_id=%s reserva=%s', r['console_id'], r['code'])
     if data.get('review_required') is True:
@@ -601,7 +614,8 @@ def _execute_attempt(reservation_id, original, adapter, ref, payload, attempt):
     retry_until = time.monotonic() + 5
     while time.monotonic() < retry_until:
         try:
-            result = _persist_attempt(reservation_id, original, adapter, ref, attempt, res, error)
+            result = _persist_attempt(reservation_id, original, adapter, ref, attempt, res, error,
+                                      payload.get('_multiplayer'))
             if result == 'discarded':
                 if not profile_guard.enabled(ref):
                     console_power.standby_after_cancel(original['console_id'], reservation_id)
@@ -614,7 +628,7 @@ def _execute_attempt(reservation_id, original, adapter, ref, payload, attempt):
     return 'pending'
 
 
-def _persist_attempt(reservation_id, original, adapter, ref, attempt, res, error):
+def _persist_attempt(reservation_id, original, adapter, ref, attempt, res, error, private_multiplayer=None):
     with tx() as conn:
         conn.execute("set local lock_timeout='500ms'")
         maintenance.lock(conn, shared=True)
@@ -626,7 +640,17 @@ def _persist_attempt(reservation_id, original, adapter, ref, attempt, res, error
                          (reservation_id,)).fetchone()
         if not p or (p['id'], p['attempts']) != attempt:
             return 'pending'
-        if (r['status'] != 'confirmed' or p['status'] != 'pending'
+        guest_context_valid = True
+        if r.get('player_count', 1) == 2:
+            from . import multiplayer
+            try:
+                guest_context_valid = (private_multiplayer is not None
+                    and multiplayer.prepare_guest_context(conn, r, ref) == private_multiplayer)
+            except AppError:
+                guest_context_valid = False
+        elif private_multiplayer is not None:
+            guest_context_valid = False
+        if (not guest_context_valid or r['status'] != 'confirmed' or p['status'] != 'pending'
                 or any(r[key] != original[key] for key in ('console_id', 'game_id', 'starts_at'))
                 or console_ref(conn, r['console_id']) != ref):
             conn.execute('update console_preparations set attempt_until=null where id=%s', (p['id'],))

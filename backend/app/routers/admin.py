@@ -1267,6 +1267,64 @@ class ReleaseConsoleIn(BaseModel):
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=500)]
 
 
+@router.post('/consoles/{cid}/multiplayer-gate/enroll')
+def enroll_multiplayer_gate(cid: uuid.UUID, body: ReleaseConsoleIn, p: Principal = Depends(ADMIN)):
+    from ..services import mel0049_gate
+    with tx(p.user_id) as conn:
+        _deny_owner_console(cid, conn)
+        ref = console_ref(conn, cid)
+        if (ref.platform_code != 'PS5' or ref.method != 'remote_play_native'
+                or ref.settings.get('network_route') != 'internet_psn'
+                or ref.settings.get('central_exclusion_enabled') is not True):
+            raise conflict('gate_enrollment_unavailable', 'A trava exige PS5 PSN com concessão operacional.')
+        mel0049_gate.enroll_locked(conn, cid, body.reason)
+        catalog_service.invalidate_after_commit(conn)
+    return {'ok': True, 'message': 'Trava cadastrada em estado bloqueado.'}
+
+
+@router.post('/consoles/{cid}/multiplayer-gate/release')
+def release_multiplayer_gate(cid: uuid.UUID, body: ReleaseConsoleIn, p: Principal = Depends(ADMIN)):
+    from ..services import mel0049_gate
+    with tx(p.user_id) as conn:
+        _deny_owner_console(cid, conn)
+        mel0049_gate.manual_release_locked(conn, cid, body.reason)
+        catalog_service.invalidate_after_commit(conn)
+    return {'ok': True}
+
+
+@router.post('/consoles/{cid}/multiplayer-gate/recover')
+def recover_multiplayer_gate(cid: uuid.UUID, body: ReleaseConsoleIn, p: Principal = Depends(ADMIN)):
+    """Solicita abertura explícita; somente o aceite do agente muda a trava."""
+    with tx(p.user_id) as conn:
+        _deny_owner_console(cid, conn)
+        if not one(conn, 'select id from consoles where id=%s and deleted_at is null', (cid,)):
+            raise not_found('Console não encontrado.')
+        if one(conn, """select 1 from game_sessions where console_id in
+                        (select public.physical_console_ids(%s)) and status in ('ready','active') limit 1""", (cid,)):
+            raise conflict('active_session', 'Há sessão ativa no aparelho físico.')
+        ref = console_ref(conn, cid)
+        if (ref.platform_code != 'PS5' or ref.method != 'remote_play_native'
+                or ref.settings.get('network_route') != 'internet_psn'
+                or ref.settings.get('central_exclusion_enabled') is not True):
+            raise conflict('gate_recovery_unavailable', 'A recuperação exige PS5 PSN com concessão operacional.')
+        ref.settings['_mel0049_gate_recovery'] = True
+        audit_event(conn, 'console.multiplayer_gate_recovery_requested', 'consoles', cid, reason=body.reason)
+    try:
+        result = get_adapter(ref.method).connect(ref)
+    except AdapterError as error:
+        with tx(p.user_id) as conn:
+            audit_event(conn, 'console.multiplayer_gate_recovery_result', 'consoles', cid,
+                        reason=body.reason, details={'result': 'dispatch_failed', 'code': error.code})
+        raise AppError(409, error.code or 'gate_recovery_failed', 'Recuperação não iniciada; trava preservada.') from None
+    running = isinstance(result.data, dict) and result.data.get('running') is True
+    with tx(p.user_id) as conn:
+        audit_event(conn, 'console.multiplayer_gate_recovery_result', 'consoles', cid,
+                    reason=body.reason, details={'result': 'started' if result.ok or running else 'rejected'})
+    if not result.ok and not running:
+        raise conflict('gate_recovery_failed', 'Recuperação não iniciada; trava preservada.')
+    return {'ok': True, 'message': 'Recuperação iniciada; aguarde a abertura aceita.'}
+
+
 @router.get('/consoles/{cid}/cloud-suspension')
 def cloud_suspension_status(cid: uuid.UUID, p: Principal = Depends(SUPER)):
     from ..services import cloud_suspension

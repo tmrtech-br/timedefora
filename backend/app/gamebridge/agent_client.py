@@ -296,7 +296,9 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                         capabilities = []
                 if not isinstance(capabilities, list) or operational_leases.CAPABILITY not in capabilities:
                     raise AdapterError('not_implemented', 'ConsoleAgent sem suporte à concessão operacional exigida.')
-            body = jsonable_encoder({'method': self.method, 'target': self._target(ref), **(payload or {})})
+            payload = dict(payload or {})
+            private_multiplayer = payload.pop('_multiplayer', None)
+            body = jsonable_encoder({'method': self.method, 'target': self._target(ref), **payload})
             if association is not None:
                 # Payload de chamada não pode substituir a associação validada.
                 body['target'] = self._target(ref) | {'ps5_association': association}
@@ -315,6 +317,23 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                     'attempt': snapshot['attempts']}
                 if ref.settings.get('_preparation_unleased_manual') is True:
                     body['preparation_manual_resolution'] = True
+            if ps5_admission and grant:
+                gate_generation = grant.get('multiplayer_gate_generation')
+                if gate_generation is not None:
+                    if not isinstance(capabilities, list) or 'mel0049_gate_v1' not in capabilities:
+                        raise AdapterError('not_implemented', 'ConsoleAgent sem suporte à trava multiplayer.')
+                    body['multiplayer_gate_generation'] = gate_generation
+            if private_multiplayer is not None:
+                if (action != 'console/prepare' or not ps5_admission or not grant
+                        or type(grant.get('multiplayer_gate_generation')) is not int
+                        or not isinstance(capabilities, list) or 'mel0049_guest_v1' not in capabilities
+                        or not isinstance(private_multiplayer, dict)
+                        or set(private_multiplayer) != {'player_count', 'guest_account_id'}
+                        or type(private_multiplayer['player_count']) is not int
+                        or private_multiplayer['player_count'] != 2
+                        or not isinstance(private_multiplayer['guest_account_id'], str)):
+                    raise AdapterError('not_implemented', 'ConsoleAgent sem capacidade multiplayer autorizada.')
+                body['target']['multiplayer'] = private_multiplayer
             if action == 'console/prepare':
                 ref._preparation_unsubmitted = False
                 sent_scope = body.get('preparation_receipt_scope')
@@ -503,8 +522,10 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         if game.get('_preparation_attempt') is not None:
             ref.settings[attempt_key] = game['_preparation_attempt']
         try:
-            res = self._res(self._call(ref, 'console/prepare', {'game': {k: game.get(k) for k in keys if k in game},
-                                                               'settings': ref.settings}))
+            dispatch = {'game': {k: game.get(k) for k in keys if k in game}, 'settings': ref.settings}
+            if game.get('_multiplayer') is not None:
+                dispatch['_multiplayer'] = game['_multiplayer']
+            res = self._res(self._call(ref, 'console/prepare', dispatch))
             # Agentes antigos não publicam a prova: preserva o protocolo anterior.
             if res.ok and isinstance(res.data, dict) and 'media_readiness_v1' in res.data:
                 current = self.get_stream_status(ref, '')

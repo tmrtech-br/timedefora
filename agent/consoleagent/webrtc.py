@@ -1375,6 +1375,8 @@ class WebRtcHub:
             from remoteplay.media.webrtc_control import ControlChannel
             trace = _control_trace_for_link(link)
             control_options = {'performance': performance} if performance is not None else {}
+            if getattr(getattr(link, '_guest', None), 'state', None) == 'active':
+                control_options['allow_guest'] = True
             if getattr(link, 'controls_robust_enabled', False) is True:
                 control_options['robust_controls'] = True
             if getattr(link, '_controls_robust_logged_session', None) != session_id:

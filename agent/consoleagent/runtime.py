@@ -78,6 +78,9 @@ class Target:
     psn_expected_account: str = field(default='', repr=False)
     ps5_association_revision: tuple = field(default=(), repr=False)
     ps5_lifecycle_enabled: bool = False
+    player_count: int = 1
+    primary_account_bytes: bytes = field(default=b'', repr=False)
+    guest_account_bytes: bytes = field(default=b'', repr=False)
 
     @property
     def direct(self) -> bool:
@@ -147,6 +150,22 @@ def target_from(cfg: AgentConfig, console_id: str, body: dict) -> Target:
     except (TypeError, ValueError):
         bitrate = 0
     cloud_duid = str(entry.get('ps5_cloud_duid') or '')
+    multiplayer = t.get('multiplayer')
+    primary_bytes, guest_bytes, player_count = b'', b'', 1
+    if multiplayer is not None:
+        if (not isinstance(multiplayer, dict) or set(multiplayer) != {'player_count', 'guest_account_id'}
+                or type(multiplayer['player_count']) is not int or multiplayer['player_count'] != 2
+                or getattr(cfg, 'mel0049_guest_enabled', False) is not True
+                or getattr(cfg, 'mel0049_gate_enabled', False) is not True
+                or platform != 'PS5' or route != 'internet_psn' or not canonical_account
+                or type(body.get('multiplayer_gate_generation')) is not int):
+            raise ValueError('Segundo assento não autorizado ou configuração inválida.')
+        guest = identity.account_id(multiplayer['guest_account_id'])
+        if guest == canonical_account:
+            raise ValueError('Segundo assento exige conta diferente do titular.')
+        primary_bytes = int(canonical_account).to_bytes(8, 'little')
+        guest_bytes = int(guest).to_bytes(8, 'little')
+        player_count = 2
     cloud_binding_revision = ()
     if t.get('ps5_cloud_binding') is not None:
         from .cloud_binding import validate_cloud_binding
@@ -157,6 +176,7 @@ def target_from(cfg: AgentConfig, console_id: str, body: dict) -> Target:
     elif cloud_duid and platform == 'PS5':
         log.info('ps5_cloud_origem=legado_config_json console_id=%s', console_id)
     return Target(console_id=console_id, route=route, host=(host or '').strip() or None,
+                  player_count=player_count, primary_account_bytes=primary_bytes, guest_account_bytes=guest_bytes,
                   ps5_lifecycle_enabled=t.get('ps5_lifecycle_enabled') is True,
                   psn_device_uid=native_duid or str(t.get('psn_device_uid') or ''),
                   ps5_psn_authorized=bool(native_duid),
@@ -284,6 +304,9 @@ class ConsoleRuntime:
         self._console_busy_code = None
         self.ready_identity: tuple | None = None
         self._target: Target | None = None
+        self._guest_lost_since = None
+        self._guest_loss_reason = None
+        self._guest_recovery_thread = None
         self._monitor_stop = threading.Event()
         self._monitor_thread = None
         self._last_video_at = 0.0
@@ -560,7 +583,68 @@ class ConsoleRuntime:
     # ------------------------------------------------------------ estado
     @property
     def streaming(self) -> bool:
-        return self.link.running
+        if not self.link.running:
+            return False
+        if self._target is not None and getattr(self._target, 'player_count', 1) == 2:
+            guest = getattr(self.link, '_guest', None)
+            return guest is not None and guest.state == 'active' and self._guest_lost_since is None
+        return True
+
+    def _guest_loss(self, reason, when, neutral_sent):
+        """A perda do B retira a disponibilidade da sessão inteira."""
+        with self._lock:
+            if self._target is None or getattr(self._target, 'player_count', 1) != 2 or self._guest_lost_since is not None:
+                return
+            self._guest_lost_since = when
+            self._guest_loss_reason = reason
+            if (self.link.running and self._down_since is not None and self._down_since < when
+                    and self._outages and self._outages[-1]['end'] is None):
+                # O vídeo pode continuar chegando enquanto B cai; não contar
+                # como falha de B uma imagem anterior ao instante da queda.
+                self._down_since = when
+                self._outages[-1]['start'] = when
+            self._input_connection = None
+            if self.pad is not None:
+                try:
+                    self.pad.reset_strict()
+                except Exception:
+                    pass  # O gate mantém o aparelho retido quando a limpeza é incerta.
+            self._job_event('guest_seat.lost', result='local_neutral_sent' if neutral_sent else 'uncertain')
+            if (((reason == 'input_failure' and neutral_sent is True) or reason == 'seat_dropped') and self.session_id
+                    and (self._guest_recovery_thread is None or not self._guest_recovery_thread.is_alive())):
+                session_id = self.session_id
+                target = self._target
+                self._guest_recovery_thread = threading.Thread(
+                    target=self._recover_guest, args=(session_id, target, when),
+                    name='guest-seat-recovery', daemon=True)
+                self._guest_recovery_thread.start()
+
+    def _recover_guest(self, session_id, target, lost_at):
+        """Retoma uma única vez somente depois de saída anterior confirmada."""
+        with self._operations:
+            with self._lock:
+                if (self.session_id != session_id or self.session_retired(session_id)
+                        or self._target is not target or self._guest_lost_since != lost_at
+                        or time.monotonic() - lost_at >= self.RECONNECT_LIMIT):
+                    return
+            try:
+                self.link.recover_guest(target.primary_account_bytes, target.guest_account_bytes, self._guest_loss)
+            except Exception:
+                return  # gate e sessão permanecem retidos até resolução
+            with self._lock:
+                valid = (self.session_id == session_id and not self.session_retired(session_id)
+                         and self._target is target and self._guest_lost_since == lost_at
+                         and time.monotonic() - lost_at < self.RECONNECT_LIMIT
+                         and getattr(getattr(self.link, '_guest', None), 'state', None) == 'active')
+                if valid:
+                    self._guest_lost_since = None
+                    self._guest_loss_reason = None
+                    self._job_event('guest_seat.recovered', result='active')
+                    return
+            try:
+                self.link.stop()
+            except Exception:
+                pass  # retenção persistente impede reutilização
 
     def media_ready(self) -> bool:
         """Prova local atual; socket aberto e quadro antigo não bastam.
@@ -589,6 +673,11 @@ class ConsoleRuntime:
 
     def _drop_pad(self):
         if self.pad is not None:
+            if self._target is not None and getattr(self._target, 'player_count', 1) == 2:
+                try:
+                    self.pad.reset_strict()
+                except Exception:
+                    return  # Preserva o estado incerto para nova limpeza ou retenção.
             try:
                 self.pad.reset()
             except Exception:
@@ -613,7 +702,8 @@ class ConsoleRuntime:
                 self._down_since = None
             elif self.session_id:
                 if self._down_since is None:
-                    self._down_since = last or self._last_video_at or now
+                    self._down_since = (self._guest_lost_since if self._guest_lost_since is not None
+                                        else last or self._last_video_at or now)
                     self._outage_sequence += 1
                     self._recovery_at = None
                     self._outages.append({'sequence': self._outage_sequence, 'start': self._down_since, 'end': None})
@@ -632,6 +722,10 @@ class ConsoleRuntime:
                                  'ended_seconds_ago': max(0, now-o['end']) if o['end'] is not None else None} for o in self._outages],
                     **({'console_error': self._console_error_status(now)} if self.cfg.console_error_guard_enabled else {}),
                     'video_generation': self.video_generation,
+                    **({'guest_seat_state': 'lost' if self._guest_lost_since is not None else
+                        getattr(getattr(self.link, '_guest', None), 'state', 'unavailable'),
+                        'guest_lost_seconds': max(0, now - self._guest_lost_since) if self._guest_lost_since is not None else 0}
+                       if self._target is not None and getattr(self._target, 'player_count', 1) == 2 else {}),
                     **({'screen_state': 'interrompida' if self._screen_interrupted else
                         ('confirmada' if self._profile_confirmed else 'inconclusiva'),
                         'profile_check': self._profile_check} if self.cfg.screen_guard_enabled else {})}
@@ -660,6 +754,8 @@ class ConsoleRuntime:
                 state = self.stream_status()
                 if self.cfg.screen_guard_enabled:
                     continue  # reconectar/reabrir nunca reconfirma perfil; exige novo preparo
+                if self._guest_lost_since is not None:
+                    continue  # recuperação do B é serializada e nunca abre só o titular
                 if state['streaming']:
                     continue
                 if state['seconds_without_video'] >= self.RECONNECT_LIMIT:
@@ -964,7 +1060,9 @@ class ConsoleRuntime:
                 t.profile, t.psn_user, t.psn_account_id, t.regist_key, t.passcode, t.local_host,
                 t.resolution, t.fps, t.codec, t.bitrate_kbps,
                 t.protected_identity, t.expected_account_id, t.approved_mac, t.approved_duid,
-                t.expected_profile_name, t.profile_version, t.profile_name_unique, *native)
+                t.expected_profile_name, t.profile_version, t.profile_name_unique, *native,
+                getattr(t, 'player_count', 1), getattr(t, 'primary_account_bytes', b''),
+                getattr(t, 'guest_account_bytes', b''))
 
     @classmethod
     def _identity(cls, t: Target, kind: str, game: dict) -> tuple:
@@ -1208,6 +1306,11 @@ class ConsoleRuntime:
                     if not j.reconnect_session and not media_ready:
                         raise Fail(MEDIA_INCONCLUSIVE)
                     j.data['media_readiness_v1'] = media_ready
+                    if getattr(t, 'player_count', 1) == 2:
+                        guest = getattr(self.link, '_guest', None)
+                        if guest is None or guest.state != 'active' or self._guest_lost_since is not None:
+                            raise Fail('Segundo assento não confirmado; preparo indisponível.')
+                        j.data['guest_seat_state'] = 'active'
                     if (game or {}).get('force'):
                         self._end_panel_test()
                     if j.kind == 'prepare':
@@ -1432,6 +1535,9 @@ class ConsoleRuntime:
         # primeira tentativa costuma falhar quando o console está em repouso (ele acorda durante ela): tenta de novo.
         psn = t.route == 'internet_psn'
         attempts = max(1, int(cfg.psn_connect_attempts)) if psn else 1
+        gated = psn and getattr(link, '_multiplayer_gate', None) is not None
+        if gated:
+            attempts = 2
         if j.reconnect_session or j.activation_session:
             attempts = min(attempts, 3)
         connect_deadline = None
@@ -1448,7 +1554,7 @@ class ConsoleRuntime:
                 and 0 <= remaining <= 31536000 and math.isfinite(remaining)):
             remaining = None
         reservation_deadline = j.started + remaining if remaining is not None else None
-        allow_timeout_retry = bool(psn and t.platform == 'PS5' and j.reservation_id and not j.panel_test
+        allow_timeout_retry = bool(not gated and psn and t.platform == 'PS5' and j.reservation_id and not j.panel_test
                                    and reservation_deadline is not None)
         for attempt in range(1, attempts + 1 + int(allow_timeout_retry)):
             if reservation_deadline is not None and time.monotonic() >= reservation_deadline:
@@ -1462,6 +1568,14 @@ class ConsoleRuntime:
                 if identity.enabled(t):
                     self._paired_identity = None
                 started = self._start_link(t, j, psn, attempt, attempts)
+                if getattr(t, 'player_count', 1) == 2:
+                    self.ensure_pad()
+                    with self._lock:
+                        self._guest_lost_since = None
+                        self._guest_loss_reason = None
+                    self.link.prepare_guest(t.primary_account_bytes, t.guest_account_bytes, self._guest_loss)
+                    if getattr(getattr(self.link, '_guest', None), 'state', None) != 'active':
+                        raise LinkError('Segundo assento não está disponível.')
                 join_timeouts = 0
                 # Qualidade da conexão aberta, nunca a de um pedido recusado durante uma sessão.
                 link.video_fps = t.fps if link.kind != 'chiaki' else 30
@@ -1486,6 +1600,8 @@ class ConsoleRuntime:
                 # Pela PSN o próprio link negocia até a 1ª imagem: a falha dele também precisa de nova tentativa
                 # (console em repouso acorda durante a 1ª e quase sempre a perde).
                 refused = getattr(e, 'console_code', None)
+                if gated and not getattr(e, 'mel0049_retry', False):
+                    raise
                 self._mark_console_busy(refused)
                 join_timeout = (psn and t.platform == 'PS5' and not refused
                                 and getattr(e, 'stage', None) == 'console_join'
@@ -1516,7 +1632,7 @@ class ConsoleRuntime:
                     ignored_duid if type(ignored_duid) is int and ignored_duid >= 0 else 0,
                 )
                 link.stop()
-                gap = PSN_RETRY_GAP_SECONDS * attempt
+                gap = link._multiplayer_gate.retry_seconds if gated else PSN_RETRY_GAP_SECONDS * attempt
                 if (join_timeouts >= 2 and j.reservation_id and not j.panel_test
                         and reservation_deadline is not None):
                     # Reserva 60 s para uma tentativa de conexão e abertura do jogo.
@@ -1569,7 +1685,7 @@ class ConsoleRuntime:
                 link.stop()
                 # A PSN leva alguns segundos para apagar a sessão anterior; reabrir logo dá "Holepunch session was
                 # deleted on PSN server" / "Failed to create session".
-                gap = PSN_RETRY_GAP_SECONDS * attempt
+                gap = link._multiplayer_gate.interval_seconds if gated else PSN_RETRY_GAP_SECONDS * attempt
                 if connect_deadline is not None and time.monotonic() + gap + 8 >= connect_deadline:
                     raise Fail('Prazo total de conexão PSN esgotado. ' + why)
                 log.info('event=psn.espera tentativa=%d duracao_ms=%d', attempt, round(gap * 1000))
@@ -2388,6 +2504,14 @@ class ConsoleRuntime:
     def _start_stream(self, target: Target, session_id: str, *, require_media: bool = False,
                       control_epoch: int | None = None) -> tuple[bool, str]:
         with self._lock:
+            existing = self._target
+            if (existing is not None and getattr(existing, 'player_count', 1) == 2
+                    and getattr(target, 'player_count', 1) == 1):
+                # A identidade B não é enviada em consultas ou no start do navegador.
+                # Reutilizar somente o contexto privado do preparo da mesma conexão.
+                if self._connection_identity(existing)[:-3] != self._connection_identity(target)[:-3]:
+                    return False, 'A identidade do preparo multiplayer mudou.'
+                target = existing
             # Card 428: pedido atrasado não ressuscita um controle que a API já revogou.
             if type(control_epoch) is int and control_epoch <= self._revoked_epochs.get(session_id, 0):
                 return False, 'Controle revogado: faça uma nova entrada na sessão.'
@@ -2503,6 +2627,7 @@ class ConsoleRuntime:
     def input(self, session_id: str, command: dict, generation=None, *,
               connection=None, share_button_enabled=False) -> None:
         waiting_at = time.monotonic()
+        waited_ms = 0.0
         try:
             with self._lock:
                 waited_ms = (time.monotonic() - waiting_at) * 1000
@@ -2528,21 +2653,34 @@ class ConsoleRuntime:
                 if self.job and self.job.reconnect_session and self.job.state == 'running':
                     return  # O pad pertence ao roteiro; input do jogador não o fecha.
                 if not self.streaming:
+                    if isinstance(command, dict) and command.get('seat') == 1:
+                        raise LinkError('Segundo assento indisponível; neutralização não comprovada.')
                     self._drop_pad()
                     return
                 from remoteplay.media.webrtc_control import validate_command, BUTTONS
+                seat = 0
+                if isinstance(command, dict) and 'seat' in command:
+                    command = dict(command)
+                    seat = command.pop('seat')
+                    if type(seat) is not int or seat not in (0, 1):
+                        raise ValueError('Assento inválido.')
+                if seat == 1:
+                    guest = getattr(self.link, '_guest', None)
+                    if (self._target is None or getattr(self._target, 'player_count', 1) != 2
+                            or guest is None or guest.state != 'active' or guest.pad is None):
+                        raise PermissionError('Segundo assento indisponível.')
                 if (isinstance(command, dict) and command.get('type') == 'button'
                         and isinstance(command.get('name'), str)
                         and command['name'].lower() in PLAYER_BLOCKED):
                     raise PermissionError('Comando bloqueado por segurança.')
                 command = validate_command(command)
-                if share_button_enabled is not True and (command.get('name') == 'share' or
+                if (seat == 1 or share_button_enabled is not True) and (command.get('name') == 'share' or
                         'share' in command.get('buttons', ())):
                     raise PermissionError('Botão Share bloqueado nesta plataforma.')
                 try:
-                    pad = self.ensure_pad()
+                    pad = guest.pad if seat == 1 else self.ensure_pad()
                     if command['type'] == 'state':
-                        if getattr(pad, 'robust_controls', False) is True:
+                        if seat == 1 or getattr(pad, 'robust_controls', False) is True:
                             pad.apply_state(command)
                         else:
                             for name in sorted(BUTTONS):
@@ -2555,7 +2693,10 @@ class ConsoleRuntime:
                     raise
                 except (LinkError, GamepadUnavailable, OSError, RuntimeError):
                     # A conexão pode cair entre a checagem e a escrita no controle.
-                    self._drop_pad()
+                    if seat == 0:
+                        self._drop_pad()
+                    else:
+                        raise
                     if getattr(self.link, 'controls_robust_enabled', False) is True:
                         raise  # keep the channel's failed state retryable
         finally:
@@ -2641,7 +2782,10 @@ class ConsoleRuntime:
             self._input_connection = None
             if self.pad is not None:
                 try:
-                    self.pad.reset()
+                    if self._target is not None and getattr(self._target, 'player_count', 1) == 2:
+                        self.pad.reset_strict()
+                    else:
+                        self.pad.reset()
                 except Exception as e:
                     log.warning('falha ao soltar os controles: %s', e)
         if observer is not None:
