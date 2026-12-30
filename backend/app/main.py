@@ -17,11 +17,11 @@ from psycopg.errors import (CheckViolation, ExclusionViolation, IdleInTransactio
                             QueryCanceled)
 
 from .config import settings
-from .core.context import actor_id_var, actor_ip_var, bind_route_context, request_id_var, route_var
+from .core.context import actor_id_var, actor_ip_var, bind_route_context, client_signed_var, request_id_var, route_var
 from .core import polling_gate
 from .core.db import audit_event, close_pool, get_pool, is_invalid_text_db_error, tx
 from .core.db_egress import EgressMiddleware, flush as flush_egress_metrics
-from .core.deps import CSRF_COOKIE, SESSION_COOKIE, client_ip, load_principal, require_role
+from .core.deps import CSRF_COOKIE, SESSION_COOKIE, client_ip, is_signed_client, load_principal, require_role
 from .core.body_limit import BodyLimitMiddleware
 from .core.booking_duration import MINIMUM_DURATION_MESSAGE
 from .core.errors import AppError
@@ -29,7 +29,7 @@ from .core.json_validation import validate_json_text
 from .core.text_validation import INVALID_TEXT_MESSAGE, validate_text
 from .core.security import consteq, PASSWORD_MAX_LENGTH, PASSWORD_MAX_LENGTH_MESSAGE
 from .gamebridge import CONTRACT_VERSION
-from .routers import admin, admin_popups, ai_admin, ai_chat as ai_chat_routes, auth, catalog, console_profiles, db_connections as db_connections_routes, launch_scripts, maintenance as maintenance_routes, me, owner, play, psn_accounts, streamer_portal, title_suggestions
+from .routers import admin, admin_popups, ai_admin, ai_chat as ai_chat_routes, auth, catalog, console_profiles, db_connections as db_connections_routes, launch_scripts, maintenance as maintenance_routes, me, owner, play, psn_accounts, streamer_applications, streamer_portal, title_suggestions
 from .routers.me import MEDIA_DIR
 from .services import diagnostics, maintenance, payments
 
@@ -182,6 +182,7 @@ async def security_middleware(request: Request, call_next):
     rid = raw_rid or uuid.uuid4().hex
     request_id_var.set(rid[:64])
     actor_ip_var.set(client_ip(request))
+    client_signed_var.set(is_signed_client(request))
     actor_id_var.set(None)
     route_var.set(None)
     request.state.principal = None
@@ -453,7 +454,7 @@ def admin_health():
     return _health_diagnostics()
 
 
-for r in (auth.router, me.router, catalog.router, play.router, streamer_portal.router, admin.router, ai_admin.router, ai_chat_routes.router, psn_accounts.router, owner.router,
+for r in (auth.router, me.router, catalog.router, play.router, streamer_portal.router, streamer_applications.public, streamer_applications.admin, streamer_applications.reasons, admin.router, ai_admin.router, ai_chat_routes.router, psn_accounts.router, owner.router,
           launch_scripts.owner_router, launch_scripts.admin_router, console_profiles.owner_router,
           console_profiles.admin_router, maintenance_routes.router, db_connections_routes.router, title_suggestions.router, admin_popups.router):
     app.include_router(r)

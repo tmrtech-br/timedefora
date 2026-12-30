@@ -169,6 +169,10 @@ def _signed_client_ip(request: Request) -> str | None:
     return None
 
 
+def is_signed_client(request: Request) -> bool:
+    return _signed_client_ip(request) is not None
+
+
 def client_ip(request: Request) -> str:
     """Prioriza HMAC válido; fallback XFF só percorre pares/proxies confiáveis."""
     signed_ip = _signed_client_ip(request)

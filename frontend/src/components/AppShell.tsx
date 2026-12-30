@@ -192,6 +192,7 @@ export function Footer() {
       <div className="footer-legal">
         <Link href="/termos" prefetch={false}>Termos de uso</Link><Link href="/privacidade" prefetch={false}>Privacidade (LGPD)</Link>
         <Link href="/politica-cancelamento" prefetch={false}>Cancelamento e reembolso</Link><Link href="/alugue-seu-console" prefetch={false}>Alugue seu console</Link>
+        <Link href="/parceiro-streamer" prefetch={false}>Seja parceiro streamer</Link>
         {instagram && <a className="footer-instagram" href={`https://instagram.com/${instagram}`} target="_blank" rel="noopener noreferrer"
           aria-label={`Instagram @${instagram}`}><InstagramIcon />@{instagram}</a>}
         <span>Horário de Brasília</span>

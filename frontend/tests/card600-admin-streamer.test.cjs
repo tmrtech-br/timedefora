@@ -67,6 +67,10 @@ function loadStreamersModule({ react, consolesResponse = { data: [], error: null
     },
     './AdminHeader': { default: 'AdminHeader' },
     './ConsoleCheckModal': { default: 'ConsoleCheckModal' },
+    './StreamerApplications': { default: 'StreamerApplications' },
+    './RejectionReasons': { default: 'RejectionReasons' },
+    './Streamers.module.css': { default: {} },
+    '@/lib/streamerApplication': { AUDIENCES: [], labelOf: () => '', maskWhatsapp: (v) => v },
     './Coupons': { useNewCoupon: () => ({ form: () => null }) },
     './common': {
       DataTable: 'DataTable',
