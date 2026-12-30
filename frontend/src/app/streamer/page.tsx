@@ -6,13 +6,13 @@ import RequireAuth from '@/components/RequireAuth';
 import { PasswordField } from '@/components/PasswordFields';
 import { policySections } from '@/components/PolicyPage';
 import { BusyButton } from '@/components/busy/Busy';
+import StreamerPortal from '@/components/streamer/StreamerPortal';
 import { Alert, ErrorBox, Field, PageHeader, Skeleton, Switch } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
-import { useApi } from '@/lib/hooks';
 import { isStaff, useAuth } from '@/lib/auth';
+import { notifyStreamerAccessChanged, useStreamerAccess, type StreamerTerms } from '@/lib/useStreamerAccess';
 
-type Terms = { id: string; version: string; title: string; body: string; text_hash: string; accepted_at: string | null };
-type Access = { linked: false } | { linked: true; status: string; name: string; owner_authorized: boolean; is_owner: boolean; terms: Terms };
+type Terms = StreamerTerms;
 
 const failure = (error: unknown) => (error instanceof ApiError ? error.message : 'Não foi possível concluir. Tente de novo.');
 
@@ -27,6 +27,7 @@ function RedeemForm({ onDone }: { onDone: () => void }) {
     setBusy(true); setError('');
     try {
       await post('/streamer/redeem', { code: code.trim() });
+      notifyStreamerAccessChanged();
       onDone();
     } catch (cause) { setError(failure(cause)); }
     finally { setBusy(false); }
@@ -61,6 +62,7 @@ function TermsForm({ terms, onDone }: { terms: Terms; onDone: () => void }) {
       if (needsAdult) { await post('/me/confirm-adult', { confirm_adult: true }); await refresh(); }
       await post('/streamer/terms/accept', { policy_version_id: terms.id, text_hash: terms.text_hash,
         accepted_sections: accepted.map((_, i) => i), password });
+      notifyStreamerAccessChanged();
       onDone();
     } catch (cause) {
       setError(failure(cause));
@@ -89,43 +91,72 @@ function TermsForm({ terms, onDone }: { terms: Terms; onDone: () => void }) {
 function StreamerAccess() {
   const { me } = useAuth();
   const staff = isStaff(me);
-  const state = useApi<Access>(staff ? null : '/streamer/access');
-  if (staff) return <Alert inline kind="error">Contas da equipe não usam o portal do streamer. Use uma conta pessoal.</Alert>;
-  if (state.error) {
-    return (state.error as ApiError).code === 'email_not_verified'
-      ? <Alert inline kind="warn"><span>Confirme seu e-mail para inserir o código. <Link className="link-purple" href="/verificar-email">Verificar e-mail</Link></span></Alert>
-      : <ErrorBox error={state.error} onRetry={state.reload} />;
+  const state = useStreamerAccess(!staff);
+  if (staff) {
+    return (
+      <div className="stack">
+        <PageHeader title="Portal do streamer" subtitle="Vínculo da sua conta e acompanhamento dos seus cupons." />
+        <Alert inline kind="error">Contas da equipe não usam o portal do streamer. Use uma conta pessoal.</Alert>
+      </div>
+    );
   }
-  if (!state.data) return <Skeleton h={220} />;
+  if (state.error) {
+    return (
+      <div className="stack">
+        <PageHeader title="Parceria de streamer" subtitle="Vínculo da sua conta e termos da parceria." />
+        {(state.error as ApiError).code === 'email_not_verified'
+          ? <Alert inline kind="warn"><span>Confirme seu e-mail para inserir o código. <Link className="link-purple" href="/verificar-email">Verificar e-mail</Link></span></Alert>
+          : <ErrorBox error={state.error} onRetry={state.reload} />}
+      </div>
+    );
+  }
+  if (!state.data) {
+    return (
+      <div className="stack">
+        <PageHeader title="Portal do streamer" subtitle="Carregando seu acesso..." />
+        <Skeleton h={220} />
+      </div>
+    );
+  }
   const data = state.data;
   const reload = () => { void state.reload(); };
-  if (!data.linked) return <RedeemForm onDone={reload} />;
-  // Parceria arquivada: a pessoa pode ter recebido um código de um cadastro novo.
-  if (data.status === 'archived') {
-    return <>
-      <Alert inline kind="warn">A parceria do cadastro {data.name} foi encerrada. Se você recebeu um código novo, digite abaixo.</Alert>
-      <RedeemForm onDone={reload} />
-      {!data.terms.accepted_at && <TermsForm key={data.terms.text_hash} terms={data.terms} onDone={reload} />}
-    </>;
+  if (!data.linked) {
+    return (
+      <div className="stack">
+        <PageHeader title="Parceria de streamer" subtitle="Vínculo da sua conta e termos da parceria." />
+        <RedeemForm onDone={reload} />
+      </div>
+    );
   }
-  if (!data.terms.accepted_at) return <TermsForm key={data.terms.text_hash} terms={data.terms} onDone={reload} />;
-  return <section className="card stack">
-    <h2>Conta vinculada</h2>
-    <p>Sua conta está vinculada ao cadastro de streamer <strong>{data.name}</strong> e os termos foram aceitos.</p>
-    <p className="small muted">Para receber por Pix, informe a sua chave ao suporte: ela é registrada no seu cadastro.</p>
-    <div className="row">
-      <Link className="btn primary" href="/recebimentos">Configurações de recebimento</Link>
-      {data.owner_authorized && <Link className="btn" href="/proprietario">{data.is_owner ? 'Portal do proprietário' : 'Cadastro de proprietário'}</Link>}
-      <Link className="btn" href="/suporte">Suporte</Link>
-    </div>
-  </section>;
+  // Parceria arquivada: a pessoa pode ter recebido um código de um cadastro novo e, se já aceitou os termos, consultar o histórico.
+  if (data.status === 'archived') {
+    return (
+      <div className="stack">
+        <PageHeader title="Parceria de streamer" subtitle="Vínculo da sua conta e acompanhamento do histórico." />
+        <Alert inline kind="warn">A parceria do cadastro {data.name} foi encerrada. Se você recebeu um código novo, digite abaixo.</Alert>
+        <RedeemForm onDone={reload} />
+        {!data.terms.accepted_at
+          ? <TermsForm key={data.terms.text_hash} terms={data.terms} onDone={reload} />
+          : <StreamerPortal access={data} onReloadAccess={reload} />}
+      </div>
+    );
+  }
+  if (!data.terms.accepted_at) {
+    return (
+      <div className="stack">
+        <PageHeader title="Parceria de streamer" subtitle="Vínculo da sua conta e termos da parceria." />
+        <TermsForm key={data.terms.text_hash} terms={data.terms} onDone={reload} />
+      </div>
+    );
+  }
+  return (
+    <section aria-labelledby="streamer-portal-title">
+      <h1 id="streamer-portal-title">Portal do streamer</h1>
+      <StreamerPortal access={data} onReloadAccess={reload} />
+    </section>
+  );
 }
 
 export default function Page() {
-  return <RequireAuth>
-    <div className="stack">
-      <PageHeader title="Parceria de streamer" subtitle="Vínculo da sua conta e termos da parceria." />
-      <StreamerAccess />
-    </div>
-  </RequireAuth>;
+  return <RequireAuth><StreamerAccess /></RequireAuth>;
 }

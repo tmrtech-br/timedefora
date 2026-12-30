@@ -65,6 +65,26 @@ const payloadTooLarge = (status: number, pathname: string) => new ApiError(statu
   detail: pathname === '/me/avatar' ? AVATAR_PAYLOAD_TOO_LARGE_MESSAGE : PAYLOAD_TOO_LARGE_MESSAGE,
 });
 
+function parseRetryAfterSeconds(raw: string | null): number | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^\d+$/.test(trimmed)) {
+    const secs = Number(trimmed);
+    return Number.isFinite(secs) && secs > 0 ? Math.ceil(secs) : null;
+  }
+  const ts = Date.parse(trimmed);
+  if (!Number.isFinite(ts)) return null;
+  const diff = Math.ceil((ts - Date.now()) / 1_000);
+  return diff > 0 ? diff : null;
+}
+
+const rateLimitedError = (retryAfter: number | null, detail?: string) => new ApiError(429, {
+  code: 'rate_limited',
+  detail: detail || 'Muitas tentativas. Aguarde e tente novamente.',
+  ...(retryAfter != null ? { retry_after: retryAfter } : {}),
+});
+
 export function csrfToken(): string {
   if (typeof document === 'undefined') return '';
   const m = document.cookie.match(/(?:^|; )lp_csrf=([^;]+)/);
@@ -135,17 +155,20 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
     return result as T;
   }
   const contentType = res.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase() ?? '';
+  const retryAfterHeader = res.status === 429 ? parseRetryAfterSeconds(res.headers.get('Retry-After')) : null;
   const text = await res.text();
   if (contentType === 'text/html' || contentType === 'application/xhtml+xml') {
     if (res.status === 413 || looksLikeGatewayPayloadTooLarge(text)) {
       throw payloadTooLarge(413, pathname);
     }
+    if (res.status === 429) throw rateLimitedError(retryAfterHeader);
     throw serviceUnavailable(res.status);
   }
   const trimmed = text.trim();
   if (!trimmed) {
     if (!res.ok) {
       if (res.status === 413) throw payloadTooLarge(413, pathname);
+      if (res.status === 429) throw rateLimitedError(retryAfterHeader);
       if (res.status >= 500) throw serviceUnavailable(res.status);
       throw new ApiError(res.status, {});
     }
@@ -158,14 +181,25 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
     if (res.status === 413 || looksLikeGatewayPayloadTooLarge(trimmed)) {
       throw payloadTooLarge(res.status === 200 ? 413 : res.status, pathname);
     }
+    if (res.status === 429) throw rateLimitedError(retryAfterHeader);
     throw serviceUnavailable(res.status);
   }
   if (!res.ok) {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       if (res.status === 413) throw payloadTooLarge(413, pathname);
+      if (res.status === 429) throw rateLimitedError(retryAfterHeader);
       throw serviceUnavailable(res.status);
     }
-    const body = parsed as Record<string, unknown>;
+    const rawBody = parsed as Record<string, unknown>;
+    const body = res.status === 429
+      ? {
+        ...rawBody,
+        code: rawBody.code || 'rate_limited',
+        ...(retryAfterHeader != null && !(typeof rawBody.retry_after === 'number' && rawBody.retry_after > 0)
+          ? { retry_after: retryAfterHeader }
+          : {}),
+      }
+      : rawBody;
     const detail = typeof body.detail === 'string' ? body.detail.trim() : '';
     if (res.status === 413 && (!detail || looksLikeHtml(detail) || looksLikeGatewayPayloadTooLarge(detail) || looksLikeInternalGatewayError(detail))) {
       throw payloadTooLarge(413, pathname);

@@ -57,7 +57,7 @@ test('recusa não envia aceite e mantém o portal disponível', async ({ page })
   await page.getByRole('link', { name: 'Ler e aceitar termos' }).click();
   await page.getByRole('button', { name: 'Não aceitar agora' }).click();
   await expect(page.getByRole('link', { name: 'Ler e aceitar termos' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Resumo', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Resumo aluguel', exact: true })).toBeVisible();
   expect(posts).toBe(0);
 });
 

@@ -4,11 +4,13 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
 import {
   BadgeDollarSign, Bell, CirclePlay, CreditCard, Gamepad2, Headphones, Heart, Home, Info, Keyboard, ListOrdered, Lock, LogOut, Menu, Monitor, Receipt,
-  PanelLeftClose, PanelLeftOpen, Settings, ShieldCheck, ShieldHalf, Smartphone, Tablet, UserRound, UserRoundPlus, X, Zap,
+  PanelLeftClose, PanelLeftOpen, Settings, ShieldCheck, ShieldHalf, Smartphone, Tablet, Tag, UserRound, UserRoundPlus, X, Zap,
 } from 'lucide-react';
 import { useAuth, isStaff } from '@/lib/auth';
 import { useFeatures } from '@/lib/features';
 import { useTouchDevice } from '@/lib/touch-prefs';
+import { sidebarPortalEntry } from '@/lib/streamerPortal.mjs';
+import { useStreamerAccess } from '@/lib/useStreamerAccess';
 import Toaster from '@/components/Toaster';
 import LogoIcon from '@/components/LogoIcon';
 import TestModeNotice from '@/components/TestModeNotice';
@@ -85,12 +87,33 @@ function SideMenuFromAddress(props: SidebarProps) {
   return <SideMenu {...props} available={useSearchParams().get('disponibilidade') === 'available'} />;
 }
 
+const PORTAL_ICON = {
+  owner: Monitor,
+  dual: Monitor,
+  streamer: Tag,
+  cta: BadgeDollarSign,
+} as const;
+
 function SideMenu({ open, collapsed, onToggle, onNavigate, available }: SidebarProps & { available: boolean }) {
   const path = usePathname();
   const router = useRouter();
   const { me, loading, logout } = useAuth();
   const features = useFeatures();
   const touchDevice = useTouchDevice();
+  const staff = isStaff(me);
+  const superadmin = me?.roles.includes('superadmin') === true;
+  const shouldProbeStreamer = Boolean(me && typeof me.is_streamer !== 'boolean' && !staff && me.email_verified);
+  const streamerAccess = useStreamerAccess(shouldProbeStreamer);
+  const isStreamer = typeof me?.is_streamer === 'boolean' ? me.is_streamer : Boolean(streamerAccess.linked);
+  const portalEntry = me
+    ? sidebarPortalEntry({
+        roles: me.roles,
+        isStreamer,
+        staff,
+        superadmin,
+        streamerPending: shouldProbeStreamer && streamerAccess.loading,
+      })
+    : null;
   // No catálogo filtrado por disponibilidade, quem fica marcado é "Disponíveis", não "Catálogo".
   const onAvailable = available && path === '/jogos';
   const link = (i: { href: string; label: string; icon: typeof Home; also?: string[]; auth?: boolean }) => {
@@ -117,9 +140,8 @@ function SideMenu({ open, collapsed, onToggle, onNavigate, available }: SidebarP
         {me && (
           <>
             {link({ href: '/pagamentos', label: 'Pagamentos', icon: Receipt })}
-            {isStaff(me) && link({ href: '/admin', label: 'Painel administrativo', icon: ShieldHalf })}
-            {(me.roles.includes('owner') || me.roles.includes('superadmin')) ? link({ href: '/proprietario', label: 'Portal do proprietário', icon: Monitor })
-              : !isStaff(me) && link({ href: '/alugue-seu-console', label: 'Alugue seu console', icon: BadgeDollarSign })}
+            {staff && link({ href: '/admin', label: 'Painel administrativo', icon: ShieldHalf })}
+            {portalEntry && link({ ...portalEntry, icon: PORTAL_ICON[portalEntry.kind] })}
           </>
         )}
         <div className="side-bottom">
