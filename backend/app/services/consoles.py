@@ -65,8 +65,11 @@ def retire_console(conn, console_id) -> None:
     accounts = psapp_cleanup.linked_accounts(conn, console_id)
     # Solta só o vínculo DESTE console (conta PSN escolhida e jogos). A conta, o login Sony, o PlayStation App e o
     # catálogo do proprietário continuam no cadastro, inclusive para os outros consoles dele.
+    # A conta B do multiplayer sai junto (card 609): presa ao console excluído, não servia em nenhum outro.
     conn.execute("""update consoles set deleted_at=%s, is_published=false, status='disabled',
-                    owner_requested_psn_account_id=null, owner_pending=owner_pending - 'connection' where id=%s""",
+                    owner_requested_psn_account_id=null, owner_pending=owner_pending - 'connection',
+                    multiplayer_sale_enabled=false, guest_psn_account_id=null,
+                    multiplayer_primary_suspended=false, multiplayer_primary_needs_review=false where id=%s""",
                  (timeutil.now(), console_id))
     spectator_consoles.prune_deleted(conn)
     conn.execute("""update console_game_assignments set status='archived' where console_id=%s
