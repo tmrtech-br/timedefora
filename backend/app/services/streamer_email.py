@@ -127,7 +127,8 @@ def _owner_block(owner_authorized: bool) -> tuple[str, str]:
     return f'{ask}\n{label}: {url}', block
 
 
-def message(streamer: dict, coupon: dict, payout_rule: str, invite_code: str | None = None) -> tuple[str, str, str]:
+def message(streamer: dict, coupon: dict, payout_rule: str, invite_code: str | None = None,
+            retention_rule: str = '') -> tuple[str, str, str]:
     code, discount, valid = _texts(coupon)
     start = coupon['valid_from']
     validity = ((f"a partir de {start.astimezone(timeutil.TZ):%d/%m/%Y}, " if start and start > timeutil.now() else '')
@@ -135,7 +136,9 @@ def message(streamer: dict, coupon: dict, payout_rule: str, invite_code: str | N
     name, commission = streamer['name'], _percent(streamer['commission_bps'])
     payment = (f"Pix, para a chave cadastrada (final {streamer['destination_masked'][-2:]})."
                if streamer['destination_masked'] else f'Pix. Ainda não temos sua chave: envie para {SUPPORT}.')
-    rules = [payout_rule, *_RULES]
+    required = ([f'Para receber é obrigatório ter a chave Pix no cadastro, também no repasse pelo Stripe. {retention_rule}']
+                if retention_rule else [])
+    rules = [payout_rule, *required, *_RULES]
     authorized = bool(streamer.get('owner_authorized'))
     # Quem já é proprietário não recebe o convite para alugar nem o aviso de termos a aceitar.
     owner = streamer.get('is_owner') or (streamer.get('owner_user_id') and not authorized)
@@ -218,11 +221,12 @@ def send(streamer_id, by_user) -> dict:
         if not streamer['email']:
             raise conflict('no_email', 'Cadastre o e-mail do streamer antes de enviar.')
         _check_quota(conn)
-        payout_rule = legal.streamer_payout_rule(get_settings(conn))
+        st = get_settings(conn)
+        payout_rule, retention_rule = legal.streamer_payout_rule(st), legal.streamer_retention_rule(st)
         invite_id, invite_code = (None, None) if streamer['user_id'] else streamer_link.prepare_invite(conn, streamer, by_user)
         streamer = {**streamer, 'is_owner': _already_owner(conn, [streamer['user_id'], streamer['owner_user_id']])}
     code, discount, valid = _texts(coupon)
-    subject, text, body = message(streamer, coupon, payout_rule, invite_code)
+    subject, text, body = message(streamer, coupon, payout_rule, invite_code, retention_rule)
     archive = streamer_arts.pack(code, discount, valid)
     provider_id = _deliver(streamer, invite_id, subject, text, body,
                            [(f'artes-{code.lower()}.zip', archive, 'application/zip')])

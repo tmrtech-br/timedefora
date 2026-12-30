@@ -79,6 +79,9 @@ DEFAULTS = {
     'mp_account_money_enabled': False,        # saldo do Mercado Pago no checkout Pix
     'stripe_payout_weekday': 0,                # card 597: dia do repasse semanal (0 = segunda)
     'stripe_payout_hour': 10,                  # hora, America/Sao_Paulo
+    'streamer_retained_expiry_days': 0,        # card 597: dias até a comissão retida por cadastro incompleto expirar; 0 = desligado
+    'streamer_retained_expiry_since': '',     # card 597: desde quando o prazo atual vale (automático)
+    'streamer_retained_expiry_test': False,    # card 597: expirar também as de teste (Stripe/simulado)
     'payment_gateway': 'mercadopago',          # card 597: gateway Pix ('mercadopago' | 'stripe' só teste); um por vez
     'stripe_required_to_publish': False,       # P8: só lista de teste; revisar ao sair do modo teste
     'payments_live': False,

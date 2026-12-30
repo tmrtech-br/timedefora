@@ -18,7 +18,7 @@ log = logging.getLogger('locaplay.notifications')
 SENDING_LEASE = timedelta(minutes=5)   # prazo da reserva 'sending' antes de a entrega voltar à fila
 
 # Eventos cujo e-mail é transacional essencial (não depende de preferência opcional).
-ESSENTIAL_EMAIL = {'verify_email', 'email_change', 'password_reset', 'password_changed', 'payout_destination_changed', 'payout_destination_confirmation', 'payment_approved', 'stripe_onboarding_code', 'stripe_account_status', 'stripe_money_alert', 'stripe_payout_summary', 'streamer_access',
+ESSENTIAL_EMAIL = {'verify_email', 'email_change', 'password_reset', 'password_changed', 'payout_destination_changed', 'payout_destination_confirmation', 'payment_approved', 'stripe_onboarding_code', 'stripe_account_status', 'stripe_money_alert', 'stripe_payout_summary', 'streamer_access', 'streamer_retention',
                    'payment_rejected', 'hold_expired', 'turn_soon_5', 'turn_ready', 'reservation_cancelled',
                    'refund_completed', 'needs_resolution', 'multiplayer_resolution', 'console_failure', 'schedule_changed', 'new_login',
                    'console_not_ready', 'staff_incident', 'owner_sale_completed', 'owner_interest', 'owner_enrolled', 'profile_adequacy_expired',
@@ -221,6 +221,9 @@ def _template(conn, code: str, channel: str) -> dict | None:
         'streamer_access': (
             'Parceria de streamer: acesso da conta',
             'Olá, {nome_usuario}! {aviso} Se isso não era esperado, fale com o suporte.'),
+        'streamer_retention': (
+            'Comissão de streamer: atenção ao seu cadastro',
+            'Olá, {nome_usuario}! {aviso} Veja a situação em {site}/streamer.'),
         'payout_destination_confirmation': (
             'Confirme a alteração do destino de repasse',
             'Olá, {nome_usuario}! Seu código para alterar o destino de repasse é {codigo}. '
