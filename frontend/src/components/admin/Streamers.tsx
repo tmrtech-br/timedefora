@@ -52,7 +52,22 @@ type Detail = Streamer & {
 };
 type Expired = { can_restore: boolean; total_cents: number; test_total_cents: number; items: { id: string; streamer_name: string; reservation_code: string; amount_cents: number; expired_at: string; is_test: boolean }[] };
 type Held = { id: string; streamer_id: string; streamer_name: string; reservation_code: string; game: string; amount_cents: number; hold_reason: string | null; version: number };
-type Account = { id: string; username: string; email: string };
+type Account = { id: string; username: string; email: string; has_console?: boolean };
+type OwnerConsole = { id: string; owner_user_id?: string | null; owner_active?: boolean };
+
+export function accountHasConsole(
+  ownerUserId: string,
+  accounts: Account[] | null | undefined,
+  consoles: OwnerConsole[] | null | undefined,
+): boolean {
+  if (!ownerUserId) return false;
+  const account = Array.isArray(accounts) ? accounts.find((a) => a.id === ownerUserId) : undefined;
+  if (typeof account?.has_console === 'boolean') return account.has_console;
+  if (Array.isArray(consoles)) {
+    return consoles.some((c) => c.owner_user_id === ownerUserId && c.owner_active !== false);
+  }
+  return false;
+}
 
 const accessLabel = (s: Streamer): [string, string] => s.access === 'linked' ? [`Vinculado a @${s.linked_username}`, 'green']
   : s.access === 'invited' ? ['Convidado', 'cyan'] : s.access === 'expired' ? ['Convite vencido', 'amber'] : ['Sem convite', ''];
@@ -69,7 +84,7 @@ const formOf = (s: Streamer): Form => ({
   email: s.email ?? '', contact: s.contact, channel_url: s.channel_url, started_on: s.started_on ?? '', status: s.status, owner_user_id: s.owner_user_id ?? '', notes: s.notes, owner_authorized: Boolean(s.owner_authorized),
 });
 
-function payload(f: Form, editing: Streamer | null, keepPix: boolean) {
+function payload(f: Form, editing: Streamer | null, keepPix: boolean, alreadyOwner = false) {
   need(f.name.trim().length >= 2, 'Informe o nome (2 a 60 caracteres).');
   need(f.platforms.length, 'Escolha ao menos uma plataforma.');
   const commission = Number(f.commission.replace(',', '.'));
@@ -82,23 +97,27 @@ function payload(f: Form, editing: Streamer | null, keepPix: boolean) {
     const problem = pixError(f.pix_type, f.pix_key);
     need(!problem, problem ?? '');
   }
+  // Conta que já tem console trava o interruptor só visualmente ("já é proprietário"), sem conceder permissão nova.
+  const effectiveOwnerAuthorized = alreadyOwner ? Boolean(editing?.owner_authorized) : f.owner_authorized;
   return {
     name: f.name.trim(), platforms: f.platforms, commission_bps: Math.round(commission * 100), email: f.email.trim() || null,
     contact: f.contact.trim(), channel_url: f.channel_url.trim(), started_on: f.started_on || null, notes: f.notes.trim(),
     owner_user_id: f.owner_user_id || null,
     // API antiga recusa campo desconhecido: só vai quando ela já devolve o acesso, ou quando a pessoa mexeu.
-    ...((editing?.access !== undefined || f.owner_authorized !== Boolean(editing?.owner_authorized)) && { owner_authorized: f.owner_authorized }),
+    ...((editing?.access !== undefined || effectiveOwnerAuthorized !== Boolean(editing?.owner_authorized)) && { owner_authorized: effectiveOwnerAuthorized }),
     // arquivado continua arquivado até a pessoa escolher outra situação
     ...((!editing || f.status !== editing.status) && { status: f.status }),
     ...(sendPix && f.pix_type && { pix_key_type: pixApiType(f.pix_type), pix_key: pixKeyValue(f.pix_type, f.pix_key) }),
   };
 }
 
-function StreamerForm({ editing, accounts, hasAccess, onSaved, onClose }: {
+export function StreamerForm({ editing, accounts, hasAccess, onSaved, onClose }: {
   hasAccess: boolean; editing: Streamer | null; accounts: Account[] | null; onSaved: (row: Streamer, withCoupon: boolean) => void; onClose: () => void }) {
   const [f, setF] = useState<Form>(editing ? formOf(editing) : EMPTY);
+  const consoles = useApi<OwnerConsole[]>('/admin/consoles');
   const { run, msg, busy } = useAction();
   const set = (changes: Partial<Form>) => setF((current) => ({ ...current, ...changes }));
+  const alreadyOwner = accountHasConsole(f.owner_user_id, accounts, consoles.data);
   const saved = editing?.pix_key_type ? editing.destination_masked : null;      // só a máscara vem para a tela
   const [changePix, setChangePix] = useState(false);
   const keepPix = Boolean(saved) && !changePix;
@@ -111,7 +130,7 @@ function StreamerForm({ editing, accounts, hasAccess, onSaved, onClose }: {
   const [sendingForm, setSendingForm] = useState<'save' | 'coupon' | ''>('');   // só o botão clicado gira
   const save = (withCoupon: boolean) => run(async () => {
     need(!dateProblem, 'Data de início: informe hoje ou uma data futura, no formato dd/mm/aaaa.');
-    const body = payload(f, editing, keepPix);
+    const body = payload(f, editing, keepPix, alreadyOwner);
     setSendingForm(withCoupon ? 'coupon' : 'save');
     try {
       const row = editing ? await patch<Streamer>(`/admin/streamers/${editing.id}`, body) : await post<Streamer>('/admin/streamers', body);
@@ -144,14 +163,31 @@ function StreamerForm({ editing, accounts, hasAccess, onSaved, onClose }: {
         <DateFilter label="Data de início" min={started && started < today ? undefined : today} isDateDisabled={(d) => d < today && d !== started}
           value={f.started_on} onChange={(started_on) => set({ started_on })} onProblem={setDateProblem} />
       </div>
-      <div className="grid3">
+      <div className="grid2">
         <Field label="Situação"><select value={f.status} onChange={(e) => set({ status: e.target.value })}>
           <option value="active">Ativo</option><option value="paused">Pausado</option>{editing?.status === 'archived' && <option value="archived">Arquivado</option>}</select></Field>
-        <Field label="Conta de proprietário" hint="Só para o antifraude; não define quem recebe"><select value={f.owner_user_id} onChange={(e) => set({ owner_user_id: e.target.value })}>
-          <option value="">Não é proprietário</option>{accounts?.map((a) => <option key={a.id} value={a.id}>{a.username} — {a.email}</option>)}</select></Field>
+        <Field label="Conta que já é dona de consoles (antifraude)" hint="Só para o antifraude; não define quem recebe nem autoriza cadastrar consoles">
+          <select value={f.owner_user_id} onChange={(e) => set({ owner_user_id: e.target.value })}>
+            <option value="">Nenhuma</option>
+            {accounts?.map((a) => <option key={a.id} value={a.id}>{a.username} — {a.email}</option>)}
+          </select>
+        </Field>
       </div>
-      {hasAccess && <Switch label="É proprietário" checked={f.owner_authorized} onChange={(owner_authorized) => set({ owner_authorized })}
-        help="Autoriza o cadastro de console. O perfil de proprietário só vale depois que a pessoa aceitar os termos de proprietário." />}
+      {hasAccess && <div className="stack" style={{ gap: 6 }}>
+        <Switch
+          label={alreadyOwner
+            ? <span style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>Autorizar a cadastrar consoles <span className="pill green">já é proprietário</span></span>
+            : 'Autorizar a cadastrar consoles'}
+          checked={alreadyOwner ? true : f.owner_authorized}
+          disabled={alreadyOwner}
+          onChange={(owner_authorized) => { if (!alreadyOwner) set({ owner_authorized }); }}
+          title={alreadyOwner ? 'Esta conta já possui console cadastrado (já é proprietário).' : undefined}
+          help={alreadyOwner
+            ? 'A conta escolhida já tem console cadastrado, portanto já é proprietário. Este interruptor só concede permissão para contas novas cadastrarem consoles.'
+            : 'Autoriza o cadastro de console. O perfil de proprietário só vale depois que a pessoa aceitar os termos de proprietário.'}
+        />
+        {alreadyOwner && <p className="small muted" style={{ margin: 0 }}>Esta conta já tem console cadastrado (já é proprietário).</p>}
+      </div>}
       {(editing?.access === 'linked' || editing?.access === 'invited') && f.email.trim().toLowerCase() !== (editing.email ?? '') &&
         <Alert inline kind="warn">Trocar o e-mail desfaz o vínculo e o convite: a pessoa precisará de um novo código.</Alert>}
       <Field label="Observações"><textarea rows={3} maxLength={500} value={f.notes} onChange={(e) => set({ notes: e.target.value })} /></Field>
@@ -281,7 +317,7 @@ function DetailModal({ id, version, onChanged, onCoupon, onClose }: { id: string
           <> · <span title={s.pix_updated_at ? dateTime(s.pix_updated_at) : undefined}>{pixChangedLabel(s.pix_updated_at)}</span></>
         )}
       </p>
-      {s.access && <p className="small">Acesso: <b>{accessLabel(s)[0]}</b>{s.invite_expires_at ? ` · código vale até ${dateTime(s.invite_expires_at)}` : ''}{s.owner_authorized ? ' · é proprietário' : ''}</p>}
+      {s.access && <p className="small">Acesso: <b>{accessLabel(s)[0]}</b>{s.invite_expires_at ? ` · código vale até ${dateTime(s.invite_expires_at)}` : ''}{s.owner_authorized ? ' · autorizado a cadastrar consoles' : ''}</p>}
       {s.payout_blocked && <Alert inline kind="warn">Vínculo desfeito: o repasse por Pix está bloqueado até um novo vínculo ou até a chave ser cadastrada de novo.</Alert>}
       <p className="small">E-mail: {s.email ?? 'não cadastrado'} · {s.email_sent_at ? `enviado em ${dateTime(s.email_sent_at)}${s.email_sent_by_username ? ` por ${s.email_sent_by_username}` : ''}` : 'boas-vindas ainda não enviadas'}</p>
       <div className="row">
