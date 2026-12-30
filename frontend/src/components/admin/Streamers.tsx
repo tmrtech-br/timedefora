@@ -26,7 +26,7 @@ const couponStatus = (s: Streamer): [string, string] => !s.coupon_state ? ['Sem 
   : s.status !== 'active' && (s.coupon_state === 'active' || s.coupon_state === 'scheduled') ? ['Suspenso', 'amber']
   : COUPON_STATES[s.coupon_state] ?? [s.coupon_state, ''];
 const STATUS: Record<string, [string, string]> = { active: ['Ativo', 'green'], paused: ['Pausado', 'amber'], archived: ['Arquivado', ''] };
-const COMMISSION_STATUS: Record<string, string> = { held: 'Retida', eligible: 'Liberada', cancelled: 'Sem comissão', paid: 'Paga', rejected: 'Rejeitada' };
+const COMMISSION_STATUS: Record<string, string> = { held: 'Retida', eligible: 'Liberada', cancelled: 'Sem comissão', paid: 'Paga', rejected: 'Rejeitada', expired: 'Expirada' };
 const ARTS: [string, string][] = [
   ['rodape', 'Rodapé 1920×150'], ['tela-cheia', 'Tela cheia 1920×1080'], ['banner-canal', 'Banner 2560×1440'],
   ['vertical', 'Vertical 1080×1920'], ['quadrado', 'Quadrado 1080×1080'], ['pacote', 'Todas (ZIP)'],
@@ -50,6 +50,7 @@ type Detail = Streamer & {
     price_cents: number; total_cents: number; commission_cents: number | null; commission_status: string | null; hold_reason: string | null }[];
   payouts: { id: string; amount_cents: number; paid_on: string; destination_masked: string; proof_url: string | null; notes: string; paid_by_username: string; created_at: string; is_test?: boolean }[];
 };
+type Expired = { can_restore: boolean; total_cents: number; test_total_cents: number; items: { id: string; streamer_name: string; reservation_code: string; amount_cents: number; expired_at: string; is_test: boolean }[] };
 type Held = { id: string; streamer_id: string; streamer_name: string; reservation_code: string; game: string; amount_cents: number; hold_reason: string | null; version: number };
 type Account = { id: string; username: string; email: string };
 
@@ -272,6 +273,33 @@ function DetailModal({ id, version, onChanged, onCoupon, onClose }: { id: string
 }
 
 /** Financeiro > Streamers: parcerias, cupom de cada um, comissão e repasse manual por Pix. */
+/** Card 597 S1b: o que expirou por cadastro incompleto ficou com a plataforma; só o superadministrador devolve. */
+function ExpiredCommissions({ onChanged }: { onChanged: () => void }) {
+  const expired = useApi<Expired>('/admin/streamers/commissions/expired');
+  const [ask, askDialog] = useAsk();
+  const page = useAction();
+  if (!expired.data?.items?.length) return null;
+  const restore = async (item: Expired['items'][number]) => {
+    const reason = await ask({ title: `Devolver comissão de ${money(item.amount_cents)}?`, label: 'Motivo', confirm: 'Devolver',
+      message: `${item.streamer_name} · reserva ${item.reservation_code}. O valor volta a ser devido e o prazo recomeça.` });
+    if (reason) await page.run(async () => {
+      await post(`/admin/streamers/commissions/${item.id}/restore`, { reason });
+      void expired.reload(); onChanged();
+    }, 'Comissão devolvida.');
+  };
+  return <section className="card stack" aria-label="Valores expirados"><h2>Valores expirados (ficaram com a plataforma)</h2>
+    {page.msg}{askDialog}
+    <p className="small muted">Reais: {money(expired.data.total_cents)}. Teste: {money(expired.data.test_total_cents)}.</p>
+    <DataTable limit={5} rows={expired.data.items} cols={[
+      ['Streamer', (h) => h.streamer_name],
+      ['Reserva', (h) => h.reservation_code],
+      ['Valor', (h) => <>{money(h.amount_cents)}{h.is_test && <div className="small muted">teste</div>}</>],
+      ['Expirou em', (h) => dateTime(h.expired_at)],
+      ['', (h) => expired.data!.can_restore ? <button type="button" className="btn sm" onClick={() => { void restore(h); }}>Devolver</button> : null],
+    ]} />
+  </section>;
+}
+
 export default function Streamers() {
   const [only, setOnly] = useState('');
   const [status, setStatus] = useState('');
@@ -396,6 +424,8 @@ export default function Streamers() {
         ]} />],
       ]} />
     </section>}
+
+    <ExpiredCommissions onChanged={reload} />
 
     {seeing && <DetailModal id={seeing} version={version} onClose={() => setSeeing(null)} onChanged={reload} onCoupon={(s) => setCouponFor({ id: s.id, name: s.name })} />}
     {form && <StreamerForm hasAccess={hasAccess} editing={form.editing} accounts={accounts.data} onClose={() => setForm(null)} onSaved={(row, withCoupon) => {

@@ -23,7 +23,7 @@ import {
 } from '@/lib/stripeOnboarding.mjs';
 import styles from './PayoutSetup.module.css';
 
-export type StripeView = { enabled: boolean; status: 'pending' | 'restricted' | 'active' | null; streamer_terms_required?: boolean };
+export type StripeView = { enabled: boolean; status: 'pending' | 'restricted' | 'active' | null; streamer_terms_required?: boolean; streamer_pix_required?: boolean };
 type Destination = { kind: 'pix' | 'bank'; masked: string; updated_at: string };
 
 const STRIPE_PILL: Record<'pending' | 'restricted' | 'active', { tone: string; label: string }> = {
@@ -564,6 +564,7 @@ export function PayoutSetup({
     <div className={styles.layout}>
       <Alert inline kind={activeSummary.kind}>{activeSummary.text}</Alert>
       {termsRequired && <Alert inline kind="warn"><span>Aceite os termos do streamer para cadastrar o recebimento. <Link className="link-purple" href="/streamer">Ler e aceitar os termos</Link></span></Alert>}
+      {!readOnly && stripeApi.data?.streamer_pix_required && <Alert inline kind="warn"><span>Cadastre sua chave Pix para receber a comissão de streamer, mesmo pelo Stripe: informe a chave ao suporte.</span></Alert>}
       {stripeEnabled && showPix && <p>Para publicar, mantenha uma chave Pix válida. Quando a exigência Stripe estiver ativa, conclua também o cadastro Stripe; contas restritas impedem novas reservas.</p>}
       {stripeEnabled && isStreamerOnly && <p>Mantenha sua chave Pix em dia e conclua o cadastro Stripe quando disponível para receber seus repasses de cupons sem retenção.</p>}
       {syncing && stripeEnabled && (

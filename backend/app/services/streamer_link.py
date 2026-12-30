@@ -234,10 +234,12 @@ def access(conn, principal) -> dict:
     mine = linked(conn, principal.user_id)
     if not mine:
         return {'linked': False}
+    from . import streamer_retention
     terms = current_terms(conn)
     is_owner = 'owner' in principal.roles
     return {'linked': True, 'name': mine['name'], 'status': mine['status'],
             'owner_authorized': mine['owner_authorized'], 'is_owner': is_owner,
+            'retention': streamer_retention.at_risk(conn, mine['id']),
             'terms': {**terms, 'accepted_at': accepted_at(conn, principal.user_id, terms['id'])}}
 
 

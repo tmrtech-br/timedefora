@@ -61,7 +61,8 @@ def _facts_sql() -> str:
                   when st.status='eligible' and {streamers._RECENT_PAYMENT}
                     and not {streamers._REFUND_IN_FLIGHT}
                     and not exists (select 1 from payments pp join stripe_splits sp on sp.payment_id=pp.id
-                      where pp.reservation_id=cr.reservation_id and sp.hold_reason is not null)
+                      where pp.reservation_id=cr.reservation_id and sp.hold_reason is not null
+                        and sp.hold_reason <> 'aguarda_24h')
                     then 'Aguardando o prazo de 7 dias.'
                   when st.status in ('cancelled','rejected') or cr.status='released' then 'Comissão cancelada.'
                   when st.status='held' then 'Comissão em análise.'
@@ -72,10 +73,12 @@ def _facts_sql() -> str:
                  and pp.provider='stripe' and not pp.is_duplicate) as stripe,
              ({streamers._RECENT_PAYMENT} and not {streamers._REFUND_IN_FLIGHT}
                and not exists (select 1 from payments pp join stripe_splits sp on sp.payment_id=pp.id
-                 where pp.reservation_id=cr.reservation_id and sp.hold_reason is not null)) as waiting_seven,
+                 where pp.reservation_id=cr.reservation_id and sp.hold_reason is not null
+                   and sp.hold_reason <> 'aguarda_24h')) as waiting_seven,
              (not {streamers._REFUND_IN_FLIGHT} and not exists
                  (select 1 from payments pp join stripe_splits sp on sp.payment_id=pp.id
-                  where pp.reservation_id=cr.reservation_id and sp.hold_reason is not null)) as waiting_safe
+                  where pp.reservation_id=cr.reservation_id and sp.hold_reason is not null
+                    and sp.hold_reason <> 'aguarda_24h')) as waiting_safe
       from coupon_redemptions cr join streamers sm on sm.id=cr.streamer_id and sm.user_id=%(user)s
       join coupons c on c.id=cr.coupon_id join reservations r on r.id=cr.reservation_id
       join games g on g.id=r.game_id left join streamer_commissions st on st.reservation_id=cr.reservation_id
@@ -149,6 +152,14 @@ def summary(conn, user_id, streamer_id, de, ate, is_owner=False):
                        where o.recovery_id=r.id and t.status in ('sending','created','offset')),0))),0)::bigint valor
         from stripe_recoveries r where r.recipient_user_id=%s and r.status='debt' ''', (user_id,)) if params['stripe_enabled'] else {'valor': 0, 'shared': False}
     by_origin['teste']['divida_centavos'] = debt['valor']
+    for origin, values in by_origin.items():
+        values['disponivel_bruto'] = values['disponivel_centavos']
+        values['divida_em_aberto'] = debt['valor'] if origin == 'teste' else 0
+    shared = bool(is_owner or debt['shared'])
+    notice = None
+    if debt['valor']:
+        notice = ('A dívida é compartilhada com o aluguel e pode ser abatida no próximo lote, conforme o valor disponível.'
+                  if shared else 'A dívida pode ser abatida no próximo lote, conforme o valor disponível.')
     # A consulta agrupa no banco; as séries não carregam linhas individuais de venda.
     daily, monthly, games, states = {}, {}, {}, {}
     if coupon is not None:
@@ -164,7 +175,9 @@ def summary(conn, user_id, streamer_id, de, ate, is_owner=False):
             entry['centavos'] += row['centavos']
     def serialize(data, field):
         return [{'origem': key[0], field: key[1], **value} for key, value in data.items()]
-    return {'totais': by_origin, 'divida_compartilhada': bool(is_owner or debt['shared']), 'cupom': coupon, 'por_dia': serialize(daily, 'dia'),
+    return {'totais': by_origin, 'divida_compartilhada': shared,
+            'abatimento_proximo_lote': bool(debt['valor']), 'aviso_abatimento': notice,
+            'cupom': coupon, 'por_dia': serialize(daily, 'dia'),
             'por_mes': serialize(monthly, 'mes'), 'por_jogo': serialize(games, 'jogo'),
             'por_situacao': serialize(states, 'situacao')}
 

@@ -208,7 +208,7 @@ def test_termos_obrigatorios_antes_do_cadastro_de_recebimento(admin):
     with tx() as conn:
         assert streamer_link.terms_pending(conn, user['id'])
     access = api.get('/streamer/access').json()
-    assert access['terms']['version'] == '1.1' and not access['terms']['accepted_at']
+    assert access['terms']['version'] == '1.2' and not access['terms']['accepted_at']
     body = access['terms']['body']
     assert '24 horas' in body and '{' not in body          # gateway padrão: repasse por Pix
     partial = api.post('/streamer/terms/accept', json={'policy_version_id': access['terms']['id'], 'accepted_sections': [0],
@@ -218,7 +218,7 @@ def test_termos_obrigatorios_antes_do_cadastro_de_recebimento(admin):
     assert _accept(api).status_code == 200               # repetir não duplica
     with tx() as conn:
         rows = all_(conn, "select * from policy_acceptances where context='streamer_enrollment' and user_id=%s", (user['id'],))
-        assert len(rows) == 1 and rows[0]['ip'] and rows[0]['details']['version'] == '1.1'
+        assert len(rows) == 1 and rows[0]['ip'] and rows[0]['details']['version'] == '1.2'
         assert not streamer_link.terms_pending(conn, user['id'])
     assert api.get('/streamer/access').json()['terms']['accepted_at']
 

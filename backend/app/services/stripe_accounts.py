@@ -63,6 +63,10 @@ def view(conn, user_id) -> dict:
     from . import streamer_link
     if streamer_link.terms_pending(conn, user_id):
         result['streamer_terms_required'] = True
+    from . import streamer_retention
+    streamer = one(conn, "select destination_enc from streamers where user_id=%s and status<>'archived'", (user_id,))
+    if streamer and not streamer_retention.has_pix(streamer):
+        result['streamer_pix_required'] = True
     from . import stripe_readiness
     if stripe_readiness.required(conn, user_id):
         result['required'] = True
