@@ -65,8 +65,9 @@ def test_prazo_congelado_por_recebedor_exige_aceite(monkeypatch, owner_accepted,
     monkeypatch.setattr(payout_deadline, 'lock', lambda conn: None)
     monkeypatch.setattr(owner_terms, 'document', lambda conn: {'id': 'owner-v24', 'version': '2.4'})
     def execute(query, args):
-        accepted = owner_accepted if "context='owner_enrollment'" in query else streamer_accepted
-        return SimpleNamespace(fetchone=lambda: {'version': '1.5', 'policy_body': payout_deadline.STREAMER_PAYOUT_CLAUSE, 'body': '12 dias após a aprovação do pagamento ' + payout_deadline.STREAMER_PAYOUT_CLAUSE} if accepted else None)
+        accepted = owner_accepted if args[-1] == 'owner_terms' else streamer_accepted
+        clause = payout_deadline.OWNER_PAYOUT_CLAUSE if args[-1] == 'owner_terms' else payout_deadline.STREAMER_PAYOUT_CLAUSE
+        return SimpleNamespace(fetchall=lambda: [{'version': '2.4', 'policy_body': clause, 'body': '12 dias após a aprovação do pagamento ' + clause}] if accepted else [])
     result = payout_deadline.sale_snapshot(SimpleNamespace(execute=execute), 'owner', 'streamer')
     assert (result['owner_payout_days'], result['streamer_payout_days']) == expected
 
@@ -116,7 +117,7 @@ def test_snapshot_usa_aceite_em_vez_do_parametro_modificado(monkeypatch):
     monkeypatch.setattr(payout_deadline, 'get_settings', lambda conn: {'payout_delay_days': 30})
     monkeypatch.setattr(owner_terms, 'document', lambda conn: {'id': 'v24', 'version': '2.4'})
     conn = SimpleNamespace(execute=lambda sql, args: SimpleNamespace(
-        fetchone=lambda: {'body': '7 dias após a aprovação do pagamento'}))
+        fetchall=lambda: [{'policy_body': payout_deadline.OWNER_PAYOUT_CLAUSE, 'body': '7 dias após a aprovação do pagamento ' + payout_deadline.OWNER_PAYOUT_CLAUSE}]))
     snapshot = payout_deadline.sale_snapshot(conn, 'owner', None)
     assert snapshot == {'owner_payout_days': 7, 'streamer_payout_days': None}
 
@@ -192,8 +193,8 @@ def test_termo_streamer_14_legado_nao_aplica_novo_prazo(monkeypatch):
     from types import SimpleNamespace
     monkeypatch.setattr(payout_deadline, 'lock', lambda conn: None)
     legacy = 'Liberada 7 dias depois da aprovação do pagamento'
-    conn = SimpleNamespace(execute=lambda sql, args: SimpleNamespace(fetchone=lambda: {
-        'version': '1.4', 'policy_body': legacy, 'body': legacy}))
+    conn = SimpleNamespace(execute=lambda sql, args: SimpleNamespace(fetchall=lambda: [{
+        'version': '1.4', 'policy_body': legacy, 'body': legacy}]))
     assert payout_deadline.sale_snapshot(conn, None, 'streamer')['streamer_payout_days'] is None
     assert payout_deadline.freeze_policy_body(None, 'streamer_terms', '1.4', legacy) == legacy
 
@@ -204,3 +205,23 @@ def test_alteracao_antes_de_novo_termo_streamer_nao_cria_minuta_legada(monkeypat
     monkeypatch.setattr(db, 'one', lambda conn, sql, args: docs[args[0]])
     monkeypatch.setattr(db, 'insert', lambda *args: pytest.fail('não deve gerar minuta para termo legado'))
     payout_deadline.prepare_revised_terms(None)
+
+
+def test_snapshot_usa_ultimo_aceite_de_repasse_mesmo_apos_nova_publicacao(monkeypatch):
+    from types import SimpleNamespace
+    from app.services import owner_terms
+    monkeypatch.setattr(owner_terms, 'document', lambda conn: {'id': 'v25', 'version': '2.5'})
+    monkeypatch.setattr(payout_deadline, 'lock', lambda conn: None)
+    owner = 'Para vendas realizadas após o aceite deste termo, o repasse é liberado 7 dias após a aprovação do pagamento.'
+    streamer = 'Liberada 9 dias depois da aprovação do pagamento. ' + payout_deadline.STREAMER_PAYOUT_CLAUSE
+    def execute(sql, args):
+        assert 'd.is_current' not in sql
+        assert 'order by a.accepted_at desc' in sql
+        kind = args[-1]
+        rows = ([{'version': '2.5', 'policy_body': 'termo antigo', 'body': 'termo antigo'},
+                 {'version': '2.4', 'policy_body': owner, 'body': owner}] if kind == 'owner_terms' else
+                [{'version': '1.6', 'policy_body': 'termo antigo', 'body': 'termo antigo'},
+                 {'version': '1.5', 'policy_body': streamer, 'body': streamer}])
+        return SimpleNamespace(fetchall=lambda: rows)
+    assert payout_deadline.sale_snapshot(SimpleNamespace(execute=execute), 'owner', 'streamer') == {
+        'owner_payout_days': 7, 'streamer_payout_days': 9}

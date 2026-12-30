@@ -24,6 +24,7 @@ def _numeric_version_at_least(value, minimum):
     return bool(match and tuple(map(int, match.groups())) >= minimum)
 
 
+OWNER_PAYOUT_CLAUSE = 'Para vendas realizadas após o aceite deste termo'
 STREAMER_PAYOUT_CLAUSE = 'Este prazo se aplica a novas vendas após o aceite deste termo.'
 
 
@@ -39,31 +40,29 @@ def _accepted_days(body, *, owner):
 
 
 def sale_snapshot(conn, owner_user_id, streamer_user_id):
-    """Congela o prazo do texto aceito; NULL preserva a regra anterior do respectivo meio."""
-    from . import owner_terms
+    """Congela o último prazo aceito, mesmo após publicação de outro termo."""
     from ..core.errors import conflict
     lock(conn)
-    owner_policy = owner_terms.document(conn) if owner_user_id else None
-    owner_days = None
-    if owner_policy and owner_terms.is_payout_terms(owner_policy['version']):
-        accepted = conn.execute("""select details->>'body' as body from policy_acceptances
-            where user_id=%s and policy_id=%s and context='owner_enrollment'""",
-            (owner_user_id, owner_policy['id'])).fetchone()
-        if accepted:
-            owner_days = _accepted_days(accepted['body'], owner=True)
-            if owner_days is None:
-                raise conflict('payout_terms_invalid', 'O prazo aceito pelo proprietário precisa ser revisado antes da venda.')
-    streamer_days = None
-    if streamer_user_id:
-        accepted = conn.execute("""select d.version, d.body as policy_body, a.details->>'body' as body from policy_acceptances a
-            join policy_documents d on d.id=a.policy_id
-            where a.user_id=%s and a.context='streamer_enrollment' and d.kind='streamer_terms'
-              and d.is_current for share of d""", (streamer_user_id,)).fetchone()
-        if accepted and is_streamer_payout_terms(accepted['policy_body']) and is_streamer_payout_terms(accepted['body']):
-            streamer_days = _accepted_days(accepted['body'], owner=False)
-            if streamer_days is None:
-                raise conflict('payout_terms_invalid', 'O prazo aceito pelo streamer precisa ser revisado antes da venda.')
-    return {'owner_payout_days': owner_days, 'streamer_payout_days': streamer_days}
+    result = {'owner_payout_days': None, 'streamer_payout_days': None}
+    for user_id, kind, context, clause, field in (
+        (owner_user_id, 'owner_terms', 'owner_enrollment', OWNER_PAYOUT_CLAUSE, 'owner_payout_days'),
+        (streamer_user_id, 'streamer_terms', 'streamer_enrollment', STREAMER_PAYOUT_CLAUSE, 'streamer_payout_days'),
+    ):
+        if not user_id:
+            continue
+        rows = conn.execute("""select d.version, d.body as policy_body, a.details->>'body' as body
+            from policy_acceptances a join policy_documents d on d.id=a.policy_id
+            where a.user_id=%s and a.context=%s and d.kind=%s
+            order by a.accepted_at desc, a.id desc""", (user_id, context, kind)).fetchall()
+        for accepted in rows:
+            if clause not in (accepted['policy_body'] or ''):
+                continue
+            days = _accepted_days(accepted['body'], owner=kind == 'owner_terms')
+            if clause not in (accepted['body'] or '') or days is None:
+                raise conflict('payout_terms_invalid', 'O prazo aceito precisa ser revisado antes da venda.')
+            result[field] = days
+            break
+    return result
 
 
 def freeze_policy_body(conn, kind, version, body):

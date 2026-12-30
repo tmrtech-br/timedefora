@@ -75,7 +75,7 @@ def test_repasse_manual_imaturo_nao_expoe_chave_nem_acao(world, freeze):
     response = admin.post(f"/admin/owner-payouts/{payout['id']}/mark-paid", json={})
     assert response.status_code == 409 and response.json()['code'] == 'payout_unavailable'
     freeze(at(9, 8))
-    admin, _ = admin_api('super_imaturidade598_depois')
+    admin, _ = admin_api('super_imaturo598_depois')
     rows = admin.get('/admin/owner-payouts').json()
     assert any(row['id'] == str(payout['id']) and row['destination'] for row in rows)
 
@@ -163,3 +163,34 @@ def test_venda_nova_congela_aceite_mesmo_apos_mudar_parametro(world, freeze):
         draft = one(conn, "select is_current, requires_legal_review, body from policy_documents where kind='owner_terms' and version='2.5'")
         assert draft and not draft['is_current'] and draft['requires_legal_review']
         assert '{prazo_repasse_novo}' in draft['body']
+
+
+def test_venda_mantem_ultimo_prazo_aceito_apos_publicacao_posterior(world):
+    from psycopg.types.json import Jsonb
+    from app.services import payout_deadline
+    owner = make_user('dono_vig598', roles=('client', 'owner'))
+    streamer = make_user('stream_vig598')
+    with tx() as conn:
+        for kind, context, user, clause in (
+            ('owner_terms', 'owner_enrollment', owner, payout_deadline.OWNER_PAYOUT_CLAUSE),
+            ('streamer_terms', 'streamer_enrollment', streamer, payout_deadline.STREAMER_PAYOUT_CLAUSE),
+        ):
+            conn.execute('update policy_documents set is_current=false where kind=%s and is_current', (kind,))
+            prior_body = clause + ' 7 dias após a aprovação do pagamento.'
+            prior = one(conn, """insert into policy_documents(kind,version,title,body,is_current,requires_legal_review,published_at)
+                values (%s,'99.1','Anterior',%s,false,false,now()) returning id""", (kind, prior_body))
+            conn.execute("""insert into policy_acceptances(user_id,policy_id,context,details) values (%s,%s,%s,%s)""",
+                (user['id'], prior['id'], context, Jsonb({'body': prior_body})))
+            later_body = clause + ' 10 dias após a aprovação do pagamento.'
+            one(conn, """insert into policy_documents(kind,version,title,body,is_current,requires_legal_review,published_at)
+                values (%s,'99.2','Novo',%s,true,false,now()) returning id""", (kind, later_body))
+        assert payout_deadline.sale_snapshot(conn, owner['id'], streamer['id']) == {
+            'owner_payout_days': 7, 'streamer_payout_days': 7}
+        for kind, context, user in (('owner_terms', 'owner_enrollment', owner),
+                                    ('streamer_terms', 'streamer_enrollment', streamer)):
+            current = one(conn, 'select id, body from policy_documents where kind=%s and is_current', (kind,))
+            conn.execute("""insert into policy_acceptances(user_id,policy_id,context,details,accepted_at)
+                values (%s,%s,%s,%s,now() + interval '1 second')""",
+                (user['id'], current['id'], context, Jsonb({'body': current['body']})))
+        assert payout_deadline.sale_snapshot(conn, owner['id'], streamer['id']) == {
+            'owner_payout_days': 10, 'streamer_payout_days': 10}
