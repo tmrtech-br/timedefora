@@ -37,7 +37,10 @@ CONFIRM_TTL = timedelta(hours=24)
 # Confirmações por 24 h (parâmetro `streamer_confirmation_daily_limit`): não deixam um abuso gastar a cota dos
 # e-mails de cadastro e de sessão. Cheia, o envio é recusado dizendo para tentar amanhã. Cada IP faz no máximo
 # DAILY_LIMIT envios por dia, então um só não a monopoliza.
-CONFIRM_ATTEMPTS = 3             # falhas de envio antes de desistir do endereço
+# Espera depois de cada falha de envio: uma queda do SMTP, curta ou de horas, não perde o link. Só depois da
+# última espera a falha é definitiva (a soma cabe nas 48 h em que o pedido sem envio fica guardado).
+CONFIRM_BACKOFF = tuple(timedelta(minutes=m) for m in (1, 10, 60, 180, 360, 720))
+CONFIRM_ATTEMPTS = len(CONFIRM_BACKOFF) + 1
 
 # Desafio anti-robô (prova de processamento no navegador). Bits de zero exigidos no SHA-256.
 CHALLENGE_TTL_SECONDS = 600
@@ -241,10 +244,16 @@ def send_confirmation(application_id) -> bool:
     except Exception as error:
         log.warning('Falha no e-mail de confirmação da candidatura %s (%s)', application_id, type(error).__name__)
         with tx() as conn:
-            conn.execute("""update streamer_applications
+            failed = one(conn, """update streamer_applications
                 set confirm_token_hash=null, confirm_expires_at=null, confirmation_sent_at=null,
                     confirmation_attempts=confirmation_attempts + 1
-                where id=%s and status='unconfirmed'""", (application_id,))
+                where id=%s and status='unconfirmed' returning confirmation_attempts""", (application_id,))
+            if failed and failed['confirmation_attempts'] < CONFIRM_ATTEMPTS:
+                conn.execute('update streamer_applications set confirmation_retry_at=%s where id=%s',
+                             (now + CONFIRM_BACKOFF[failed['confirmation_attempts'] - 1], application_id))
+            elif failed:
+                log.warning('E-mail de confirmação da candidatura %s desistido após %s tentativas',
+                            application_id, CONFIRM_ATTEMPTS)
         return False
     with tx() as conn:
         streamer_email._record(conn, provider_id, now)
@@ -253,10 +262,13 @@ def send_confirmation(application_id) -> bool:
 
 def send_pending() -> int:
     """Worker: confirmações que ficaram sem envio (cota ou falha), por ordem de chegada."""
+    now = timeutil.now()
     with tx() as conn:
+        # Sem tentativa ainda: 2 min de folga para o envio feito junto com o pedido. Falhou: só depois da espera.
         rows = all_(conn, """select id from streamer_applications where status='unconfirmed'
-            and confirmation_sent_at is null and confirmation_attempts < %s and created_at < %s
-            order by created_at, id limit 10""", (CONFIRM_ATTEMPTS, timeutil.now() - timedelta(minutes=2)))
+            and confirmation_sent_at is null and confirmation_attempts < %s
+            and coalesce(confirmation_retry_at, created_at + interval '2 minutes') <= %s
+            order by created_at, id limit 10""", (CONFIRM_ATTEMPTS, now))
     return sum(send_confirmation(r['id']) for r in rows)
 
 
@@ -316,7 +328,8 @@ def _event(conn, application_id, by_user, note: str) -> None:
 
 def _view(conn, row: dict, *, owner_visible: bool, with_match: bool) -> dict:
     hidden = ('ip_hash', 'terms_text_hash', 'terms_policy_id', 'email_key', 'channel_key', 'confirm_token_hash',
-              'confirm_expires_at', 'confirmation_sent_at', 'confirmation_attempts')
+              'confirm_expires_at', 'confirmation_sent_at', 'confirmation_attempts',
+              'confirmation_retry_at')
     out = {k: v for k, v in row.items() if k not in hidden}
     out['owner_interest_at'] = None
     # Interesse em alugar (mesma permissão da coincidência de proprietário): o da conta vinculada ao cadastro ou,

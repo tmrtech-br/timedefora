@@ -354,19 +354,49 @@ def test_cota_cheia_avisa_o_candidato_registra_alerta_e_o_worker_segue_a_ordem_d
     assert order == ['primeiro@exemplo.com', 'segundo@exemplo.com'] and streamer_applications.send_pending() == 0
 
 
-def test_endereco_que_falha_tres_vezes_deixa_de_ser_tentado(world, monkeypatch, freeze):
+def test_falha_de_envio_espera_cada_vez_mais_e_so_desiste_no_fim(world, monkeypatch, freeze):
     calls = []
+    sender = streamer_applications.send_email
 
     def broken(*args, **kwargs):
         calls.append(1)
         raise RuntimeError('smtp')
 
     monkeypatch.setattr(streamer_applications, 'send_email', broken)
+    at = timeutil.now()
+    freeze(at)
     _apply()
-    freeze(timeutil.now() + timedelta(minutes=3))
-    for _ in range(4):
+    for wait in streamer_applications.CONFIRM_BACKOFF:
+        sent = len(calls)
+        freeze(at + wait - timedelta(seconds=5))
         streamer_applications.send_pending()
-    assert len(calls) == 3 and _rows()[0]['confirmation_attempts'] == 3
+        assert len(calls) == sent                                  # antes da hora não tenta
+        at = at + wait
+        freeze(at)
+        streamer_applications.send_pending()
+        assert len(calls) == sent + 1
+    freeze(at + timedelta(days=1))
+    streamer_applications.send_pending()
+    assert len(calls) == 7 == _rows()[0]['confirmation_attempts']
+
+
+def test_queda_de_smtp_de_horas_nao_perde_o_link(world, monkeypatch, freeze):
+    sender = streamer_applications.send_email
+
+    def broken(*args, **kwargs):
+        raise RuntimeError('smtp')
+
+    monkeypatch.setattr(streamer_applications, 'send_email', broken)
+    at = timeutil.now()
+    freeze(at)
+    _apply()
+    for wait in streamer_applications.CONFIRM_BACKOFF[:3]:
+        at = at + wait
+        freeze(at)
+        streamer_applications.send_pending()
+    monkeypatch.setattr(streamer_applications, 'send_email', sender)
+    freeze(at + streamer_applications.CONFIRM_BACKOFF[3])
+    assert streamer_applications.send_pending() == 1 and _token('marina@exemplo.com')
 
 
 def test_desafio_cresce_com_o_volume_e_vale_uma_vez(world):
@@ -385,7 +415,7 @@ def test_desafio_cresce_com_o_volume_e_vale_uma_vez(world):
         conn.execute("""insert into streamer_applications(name, email, channel_url, platforms, audience, terms_policy_id,
               terms_version, terms_text_hash, terms_accepted_at, email_key, channel_key, created_at, confirmation_attempts)
             select 'Robo', 'r' || n || '@x.com', 'https://x.com/r', array['twitch'], '2k_10k', p.id, '1', 'h', now(),
-              'r' || n, 'r' || n, now(), 3 from generate_series(1, 300) n,
+              'r' || n, 'r' || n, now(), 7 from generate_series(1, 300) n,
               (select id from policy_documents where kind='streamer_terms' and is_current) p""")
     _new_email_limits()
     flood = api.post('/streamer-applications', json=_body(api, 'tres@exemplo.com')).json()
