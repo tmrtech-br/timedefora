@@ -42,6 +42,10 @@ def _accepted_days(body, *, owner):
 def sale_snapshot(conn, owner_user_id, streamer_user_id):
     """Congela o último prazo aceito, mesmo após publicação de outro termo."""
     from ..core.errors import conflict
+    if streamer_user_id:
+        from . import streamer_terms
+        streamer_terms.lock(conn)
+        streamer_terms.promote(conn)
     lock(conn)
     result = {'owner_payout_days': None, 'streamer_payout_days': None}
     for user_id, kind, context, clause, field in (
@@ -94,6 +98,9 @@ def prepare_revised_terms(conn):
     from . import owner_terms
     for kind, minimum in (('owner_terms', (2, 4)), ('streamer_terms', (1, 3))):
         doc = one(conn, 'select * from policy_documents where kind=%s and is_current for update', (kind,))
+        if kind == 'streamer_terms':
+            from . import streamer_terms
+            doc = streamer_terms.pending(conn) or doc
         if not doc or not _numeric_version_at_least(doc['version'], minimum) or (kind == 'streamer_terms' and not is_streamer_payout_terms(doc['body'])):
             continue  # as candidatas iniciais já existem e ainda não estão vigentes
         if kind == 'owner_terms':

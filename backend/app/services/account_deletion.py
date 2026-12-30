@@ -65,6 +65,25 @@ RESERVATION_OF_USER = """(r.user_id=%s or r.owner_user_id=%s or r.console_id in
     (select id from consoles where owner_user_id=%s and deleted_at is null))"""
 
 
+# Preparo que o suporte já resolveu (card 580) continua 'pending', mas não impede a exclusão. A decisão só vale
+# enquanto toda tentativa desde o corte tiver recibo ou resolução: tentativa posterior sem prova volta a bloquear.
+# Preparo legado exige a resolução legada: só ela cobre as tentativas anteriores ao corte.
+PREPARATION_RESOLVED = """(exists (select 1 from preparation_legacy_resolutions lr
+        where lr.preparation_id=p.id and lr.reservation_id=p.reservation_id and lr.console_id=p.console_id)
+      or exists (select 1 from preparation_unleased_resolutions ur
+        where ur.preparation_id=p.id and ur.reservation_id=p.reservation_id and ur.console_id=p.console_id))
+    and (cut.is_legacy is not true or exists (select 1 from preparation_legacy_resolutions lr
+        where lr.preparation_id=p.id and lr.reservation_id=p.reservation_id and lr.console_id=p.console_id))
+    and (select count(*) from preparation_cleanup_receipts c
+         where c.preparation_id=p.id and c.reservation_id=p.reservation_id and c.console_id=p.console_id
+           and c.attempt between coalesce(cut.required_from,1) and p.attempts
+           and (c.confirmed_at is not null or c.not_dispatched_at is not null or c.unleased_confirmed_at is not null
+                or exists (select 1 from preparation_unleased_resolutions ur
+                    where ur.preparation_id=c.preparation_id and ur.attempt=c.attempt
+                      and ur.reservation_id=c.reservation_id and ur.console_id=c.console_id)))
+        = greatest(0, p.attempts-coalesce(cut.required_from,1)+1)"""
+
+
 def _blocking_items(conn, code: str, user_id: str) -> list[dict]:
     """Console, código, data e situação do que está marcado ou em andamento (sem dados do jogador)."""
     if code == 'reservations':
@@ -91,8 +110,10 @@ def impediments(conn, user_id: str) -> list[dict]:
               and (s.status in ('ready','active') or s.agent_cleanup_pending or exists(
                   select 1 from session_connections c where c.session_id=s.id and c.disconnected_at is null))'''),
         ('preparations', 'Há preparação ou limpeza do console pendente.', f'''select 1 from console_preparations p
-            join reservations r on r.id=p.reservation_id where {RESERVATION_OF_USER}
-              and (p.status='pending' or p.attempt_until>clock_timestamp())'''),
+            join reservations r on r.id=p.reservation_id
+            left join preparation_cleanup_cutovers cut on cut.preparation_id=p.id
+            where {RESERVATION_OF_USER}
+              and (p.attempt_until>clock_timestamp() or (p.status='pending' and not ({PREPARATION_RESOLVED})))'''),
         ('payments', 'Há cobrança em andamento ou contestação pendente.', '''select 1 from payments p
             join reservations r on r.id=p.reservation_id where (p.user_id=%s or r.owner_user_id=%s)
               and p.status in ('created','pending','charged_back')

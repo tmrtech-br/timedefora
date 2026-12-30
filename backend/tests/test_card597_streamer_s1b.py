@@ -40,7 +40,7 @@ def _keep_terms():
         new = "select id from policy_documents where kind='streamer_terms' and not (id = any(%s))"
         conn.execute(f'delete from policy_acceptances where policy_id in ({new})', (known,))
         conn.execute("delete from policy_documents where kind='streamer_terms' and not (id = any(%s))", (known,))
-        conn.execute('update policy_documents set is_current=true where id=%s', (current,))
+        conn.execute('update policy_documents set is_current=true, frozen_retention_days=null where id=%s', (current,))
 
 
 def _set(key, value):
@@ -240,6 +240,7 @@ def test_mudar_ou_religar_o_prazo_publica_termos_e_recomeca(sale, freeze, change
     boss, _ = admin_api('super_muda')
     for value in changes:
         _change_days(boss, value)
+    freeze(START + timedelta(days=115))       # card 604: a versão nova só vale depois do prazo de aviso
     with tx() as conn:
         terms = streamer_link.current_terms(conn)
         assert terms['version'] != '1.3' and f'Se em {changes[-1]} dias' in terms['body']

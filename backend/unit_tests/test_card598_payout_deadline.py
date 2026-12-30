@@ -6,6 +6,14 @@ import pytest
 from app.services import payout_deadline, legal
 
 
+@pytest.fixture(autouse=True)
+def fake_streamer_terms_for_unit_connections(monkeypatch):
+    from app.services import streamer_terms
+    monkeypatch.setattr(streamer_terms, 'lock', lambda conn: None)
+    monkeypatch.setattr(streamer_terms, 'promote', lambda conn: None)
+    monkeypatch.setattr(streamer_terms, 'pending', lambda conn: None)
+
+
 @pytest.mark.parametrize("days", [1, 7, 30])
 def test_prazo_compartilhado_e_texto(days):
     with patch.object(payout_deadline, "get_settings", return_value={"payout_delay_days": days}):
@@ -225,3 +233,42 @@ def test_snapshot_usa_ultimo_aceite_de_repasse_mesmo_apos_nova_publicacao(monkey
         return SimpleNamespace(fetchall=lambda: rows)
     assert payout_deadline.sale_snapshot(SimpleNamespace(execute=execute), 'owner', 'streamer') == {
         'owner_payout_days': 7, 'streamer_payout_days': 9}
+
+
+def test_snapshot_promove_antes_da_trava_de_repasse(monkeypatch):
+    from types import SimpleNamespace
+    from app.services import streamer_terms
+    steps = []
+    monkeypatch.setattr(streamer_terms, 'lock', lambda conn: steps.append('streamer'))
+    monkeypatch.setattr(streamer_terms, 'promote', lambda conn: steps.append('promove'))
+    monkeypatch.setattr(payout_deadline, 'lock', lambda conn: steps.append('repasse'))
+    conn = SimpleNamespace(execute=lambda sql, args: SimpleNamespace(fetchall=lambda: []))
+    payout_deadline.sale_snapshot(conn, None, 'streamer')
+    assert steps == ['streamer', 'promove', 'repasse']
+
+
+def test_minuta_de_repasse_preserva_retencao_agendada(monkeypatch):
+    from app.core import db
+    from app.services import streamer_terms
+    monkeypatch.setattr(payout_deadline, 'get_settings', lambda conn: {'payout_delay_days': 7})
+    clause = payout_deadline.freeze_policy_body(None, 'streamer_terms', '1.5', '{prazo_streamer} ' + payout_deadline.STREAMER_PAYOUT_CLAUSE)
+    current = {'version': '1.5', 'title': 'vigente', 'body': clause}
+    pending = {'version': '1.6', 'title': 'agendada', 'body': clause + ' retencao agendada'}
+    made = []
+    monkeypatch.setattr(streamer_terms, 'pending', lambda conn: pending)
+    monkeypatch.setattr(db, 'one', lambda conn, sql, args: current if args[0] == 'streamer_terms' else None)
+    monkeypatch.setattr(db, 'all_', lambda conn, sql, args: [{'version': '1.5'}, {'version': '1.6'}])
+    monkeypatch.setattr(db, 'insert', lambda conn, table, data: made.append(data))
+    payout_deadline.prepare_revised_terms(None)
+    assert len(made) == 1 and made[0]['version'] == '1.7'
+    assert 'retencao agendada' in made[0]['body'] and '{prazo_streamer}' in made[0]['body']
+
+
+def test_render_legado_congela_repasse_e_retencao_independentemente(monkeypatch):
+    from app.services import streamer_terms
+    monkeypatch.setattr(streamer_terms, 'get_settings', lambda conn: {
+        'payout_delay_days': 30, 'streamer_retained_expiry_days': 90})
+    monkeypatch.setattr(legal, '_ai_retention_days', lambda conn: 30)
+    text = streamer_terms.render(None, {'body': '{prazo_streamer} {retencao_streamer}', 'frozen_retention_days': 15})
+    assert '7 dias depois da aprovação' in text
+    assert '15 dias' in text and '90 dias' not in text

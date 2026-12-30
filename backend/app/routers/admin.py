@@ -28,7 +28,7 @@ from ..core.money import MONEY_SETTINGS, scrub_audit_row, scrub_money, scrub_sup
 from ..core.permissions import money_visible as _money_visible, owner_match_visible as _owner_match_visible
 from ..services import connection_config, agent_capacity, console_power, game_offerings, maintenance, session_feedback, multiplayer
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
-from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, payout_reminder, preparation, recovery, scheduling, sessions, streamer_applications, streamer_retention, streamers, support, support_attachments
+from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, payout_reminder, preparation, recovery, scheduling, sessions, streamer_applications, streamer_retention, streamer_terms, streamers, support, support_attachments
 from ..services.connection_config import ConnectionIn
 from ..services import owners as owner_program
 from ..services.consoles import console_ref, retire_console, retire_owner_consoles
@@ -3687,7 +3687,7 @@ def resolve_data(did: uuid.UUID, body: DataResolveIn, p: Principal = Depends(ADM
 
 CRITICAL_SETTINGS = {'ps5_disconnect_ai_enabled', 'console_error_guard_enabled', 'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps', 'screen_guard_enabled',
                      'owner_terms_v21_enabled', 'owner_terms_v21_starts_at', 'owner_terms_v21_notice_at', 'payout_provider',
-                     'psapp_link_enabled', 'payout_delay_days', 'payment_gateway', 'stripe_required_to_publish', 'stripe_payout_weekday', 'stripe_payout_hour', 'streamer_retained_expiry_days', 'streamer_retained_expiry_test', 'streamer_pix_mfa_cooldown_hours', 'streamer_applications_enabled', 'streamer_confirmation_daily_limit', 'payments_live', 'payments_real_since', 'spectator_mode_enabled', 'spectator_console_ids', 'spectator_max_per_console',
+                     'psapp_link_enabled', 'payout_delay_days', 'payment_gateway', 'stripe_required_to_publish', 'stripe_payout_weekday', 'stripe_payout_hour', 'streamer_retained_expiry_days', 'streamer_retained_expiry_test', 'streamer_terms_notice_days', 'streamer_pix_mfa_cooldown_hours', 'streamer_applications_enabled', 'streamer_confirmation_daily_limit', 'payments_live', 'payments_real_since', 'spectator_mode_enabled', 'spectator_console_ids', 'spectator_max_per_console',
                      'spectator_requires_screen_guard', 'checkout_connection_consent_enabled', 'checkout_connection_policy_version'}
 
 
@@ -3949,6 +3949,8 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
                                              'com o mesmo valor na API e na Vercel antes de ligar a candidatura.')
     if key == 'streamer_retained_expiry_days' and (type(body.value) is not int or not 0 <= body.value <= 3650):
         raise unprocessable('validation_error', 'Informe um número inteiro de 0 a 3650 dias (0 desliga).')
+    if key == 'streamer_terms_notice_days' and (type(body.value) is not int or not 1 <= body.value <= 90):
+        raise unprocessable('validation_error', 'Informe um número inteiro de 1 a 90 dias.')
     if key == 'payment_gateway' and body.value not in ('mercadopago', 'stripe'):
         raise unprocessable('validation_error', 'Provedor de pagamento: mercadopago ou stripe.')
     if key == 'payout_provider':
@@ -4089,7 +4091,8 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
             occupancy_before = {row['id']: agent_capacity.snapshot(conn, row['id']) for row in agents}
         if key in ('payout_delay_days', 'streamer_retained_expiry_days'):
             from ..services import payout_deadline, owner_terms
-            owner_terms.lock(conn, exclusive=True)
+            streamer_terms.lock(conn)
+            streamer_terms.promote(conn)
             payout_deadline.lock(conn, exclusive=True)
         schedule_key = key in ('payment_gateway', 'stripe_payout_weekday', 'stripe_payout_hour')
         days_key = key == 'streamer_retained_expiry_days'
@@ -4106,7 +4109,8 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
             payout_deadline.notify_change(conn, previous_value['value'] if previous_value else DEFAULTS[key],
                                           body.value, timeutil.now().isoformat())
         if days_key and body.value != (previous_value['value'] if previous_value else DEFAULTS[key]):
-            streamer_retention.on_days_changed(conn, p.user_id)    # card 597: nada retroativo, novo aceite
+            streamer_retention.on_days_changed(      # card 597: nada retroativo, novo aceite (card 604: agendado)
+                conn, p.user_id, int((previous_value['value'] if previous_value else DEFAULTS[key]) or 0))
         for agent_id, before in occupancy_before.items():
             agent_capacity.validate(conn, agent_id, previous=before)
         audit_event(conn, 'settings.changed', 'global_settings', key, reason=body.reason, details={'value': body.value, **({'previous_value': previous_value['value'] if previous_value else DEFAULTS[key]} if key == 'payout_delay_days' else {})})
@@ -4141,6 +4145,8 @@ class PolicyIn(BaseModel):
     body: str = Field(min_length=20, max_length=50000)
     publish: bool = True
     requires_legal_review: bool = False
+    immediate: bool = False       # só Termos do Streamer: vale já, sem o prazo de aviso
+    reason: str = Field(default='', max_length=500)
 
 
 class PolicyDraftUpdateIn(BaseModel):
@@ -4152,6 +4158,20 @@ class PolicyDraftUpdateIn(BaseModel):
 
 class PolicyPublishIn(BaseModel):
     reason: str = Field(default='', max_length=500)
+    immediate: bool = False
+
+
+def _immediate_reason(body) -> str:
+    reason = body.reason.strip() if body else ''
+    if body and body.immediate and len(reason) < 3:
+        raise unprocessable('reason_required', 'Informe o motivo da vigência imediata.')
+    return reason
+
+
+@router.get('/policies/streamer-terms')
+def streamer_terms_overview(p: Principal = Depends(SUPER)):
+    with tx() as conn:
+        return jsonable(streamer_terms.overview(conn))
 
 
 @router.post('/policies', status_code=201)
@@ -4162,8 +4182,12 @@ def publish_policy(body: PolicyIn, p: Principal = Depends(SUPER)):
     title = body.title.strip()
     if not version or not title:
         raise unprocessable('validation_error', 'Informe versão e título.')
+    scheduled = body.publish and body.kind == 'streamer_terms'
+    reason = _immediate_reason(body)
     with tx(p.user_id) as conn:
-        if body.kind in ('owner_terms', 'streamer_terms'):
+        if scheduled:
+            streamer_terms.lock(conn)
+        if body.kind == 'owner_terms':
             from ..services import owner_terms, payout_deadline
             owner_terms.lock(conn, exclusive=True)
             payout_deadline.lock(conn, exclusive=True)
@@ -4181,14 +4205,14 @@ def publish_policy(body: PolicyIn, p: Principal = Depends(SUPER)):
             )
             if blockers:
                 raise conflict('policy_not_ready', ' '.join(blockers))
-            conn.execute('update policy_documents set is_current=false where kind=%s', (body.kind,))
+            if not scheduled:
+                conn.execute('update policy_documents set is_current=false where kind=%s', (body.kind,))
             from ..services import payout_deadline
-            if body.kind in ('owner_terms', 'streamer_terms'):
-                payout_deadline.lock(conn, exclusive=True)
-            frozen_body = payout_deadline.freeze_policy_body(conn, body.kind, version, body.body)
+            frozen_body = body.body if scheduled else payout_deadline.freeze_policy_body(conn, body.kind, version, body.body)
             data = {
                 'kind': body.kind, 'version': version, 'title': title, 'body': frozen_body,
-                'is_current': True, 'requires_legal_review': False, 'published_at': timeutil.now(),
+                'is_current': not scheduled, 'requires_legal_review': False,
+                'published_at': None if scheduled else timeutil.now(),
             }
         else:
             if body.requires_legal_review is False:
@@ -4204,8 +4228,9 @@ def publish_policy(body: PolicyIn, p: Principal = Depends(SUPER)):
             row = insert(conn, 'policy_documents', data)
         except psycopg.errors.UniqueViolation:
             raise conflict('version_exists', 'Versão já publicada ou existente.')
-        if body.publish and ((body.kind == 'owner_terms' and payout_deadline._numeric_version_at_least(version, (2, 4))) or
-                             (body.kind == 'streamer_terms' and payout_deadline.is_streamer_payout_terms(frozen_body))):
+        if scheduled:
+            row = streamer_terms.publish(conn, row['id'], p.user_id, immediate=body.immediate, reason=reason)
+        elif body.publish and body.kind == 'owner_terms' and payout_deadline._numeric_version_at_least(version, (2, 4)):
             payout_deadline.notify_terms_rollout(conn)
     return jsonable(row)
 
@@ -4241,11 +4266,13 @@ def update_policy_draft(policy_id: uuid.UUID, body: PolicyDraftUpdateIn, p: Prin
 
 @router.post('/policies/{policy_id}/publish')
 def publish_policy_draft(policy_id: uuid.UUID, body: PolicyPublishIn | None = None, p: Principal = Depends(SUPER)):
+    reason = _immediate_reason(body)
     with tx(p.user_id) as conn:
-        doc = one(conn, 'select * from policy_documents where id=%s', (policy_id,))
-        if not doc:
-            raise not_found('Documento não encontrado.')
-        if doc['kind'] in ('owner_terms', 'streamer_terms'):
+        found = one(conn, 'select kind from policy_documents where id=%s', (policy_id,))
+        if found and found['kind'] == streamer_terms.KIND:
+            streamer_terms.lock(conn)       # antes da linha: mesma ordem de quem põe em vigor
+            streamer_terms.promote(conn)
+        if found and found['kind'] == 'owner_terms':
             from ..services import owner_terms, payout_deadline
             owner_terms.lock(conn, exclusive=True)
             payout_deadline.lock(conn, exclusive=True)
@@ -4266,15 +4293,20 @@ def publish_policy_draft(policy_id: uuid.UUID, body: PolicyPublishIn | None = No
         blockers = legal.policy_activation_blockers(get_settings(conn), doc)
         if blockers:
             raise conflict('policy_not_ready', ' '.join(blockers))
-        conn.execute('update policy_documents set is_current=false where kind=%s', (doc['kind'],))
-        from ..services import payout_deadline
-        if doc['kind'] in ('owner_terms', 'streamer_terms'):
-            payout_deadline.lock(conn, exclusive=True)
-        frozen_body = payout_deadline.freeze_policy_body(conn, doc['kind'], doc['version'], doc['body'])
-        row = update(conn, 'policy_documents', policy_id, {'is_current': True, 'published_at': timeutil.now(), 'body': frozen_body})
-        if ((doc['kind'] == 'owner_terms' and payout_deadline._numeric_version_at_least(doc['version'], (2, 4))) or
-            (doc['kind'] == 'streamer_terms' and payout_deadline.is_streamer_payout_terms(frozen_body))):
-            payout_deadline.notify_terms_rollout(conn)
+        if doc['kind'] == 'streamer_terms':
+            if doc['superseded_at']:
+                raise conflict('superseded', 'Esta versão foi substituída antes de valer. Publique uma versão nova.')
+            immediate = bool(body and body.immediate)
+            if doc['scheduled_for'] and not immediate:
+                raise conflict('already_scheduled', 'Esta versão já está agendada.')
+            row = streamer_terms.publish(conn, policy_id, p.user_id, immediate=immediate, reason=reason)
+        else:
+            from ..services import payout_deadline
+            conn.execute('update policy_documents set is_current=false where kind=%s', (doc['kind'],))
+            frozen_body = payout_deadline.freeze_policy_body(conn, doc['kind'], doc['version'], doc['body'])
+            row = update(conn, 'policy_documents', policy_id, {'is_current': True, 'published_at': timeutil.now(), 'body': frozen_body})
+            if doc['kind'] == 'owner_terms' and payout_deadline._numeric_version_at_least(doc['version'], (2, 4)):
+                payout_deadline.notify_terms_rollout(conn)
     return jsonable(row)
 
 
