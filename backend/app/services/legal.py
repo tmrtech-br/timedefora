@@ -363,7 +363,7 @@ def terms_pending(conn, user_id: str) -> bool:
                  select 1 from policy_acceptances pa
                  join policy_documents accepted on accepted.id=pa.policy_id
                  where pa.user_id=%s and (accepted.id=pd.id
-                       -- Card 601: versão que não pede novo aceite (to_jsonb: antes da migração 145, exige).
+                       -- Card 601: versão que não pede novo aceite (to_jsonb: antes da migração 146, exige).
                        or (accepted.kind=pd.kind and to_jsonb(pd)->>'requires_reacceptance'='false'))
              )
            limit 1""",

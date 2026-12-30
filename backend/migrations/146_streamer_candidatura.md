@@ -1,4 +1,4 @@
-# 145: candidatura pública de streamer
+# 146: candidatura pública de streamer
 
 Migração aditiva; executar antes da publicação do backend, com autorização do owner. Não aplicada em produção.
 
