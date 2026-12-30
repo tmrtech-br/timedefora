@@ -215,7 +215,9 @@ def streamer_retention_rule(st: dict) -> str:
     if days <= 0:
         return 'Enquanto o cadastro não for completado, o valor continua retido.'
     return (f'Se em {days} dias o cadastro de recebimento não for configurado, o valor retido deixa de ser devido e '
-            'fica com o Time de Fora; avisamos antes.')
+            'fica com o Time de Fora; avisamos antes. O prazo vale somente para o valor parado por falta desses dados, '
+            'e não para o que está retido em análise. Ele conta da data mais recente entre: a em que o valor poderia '
+            'ser pago, a em que este prazo passou a valer, a do seu aceite e a última em que o cadastro esteve completo.')
 
 
 def variables_from_settings(st: dict, *, ai_retention_days: int = 5) -> dict[str, str]:

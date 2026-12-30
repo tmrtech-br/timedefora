@@ -12,6 +12,35 @@ from test_card597_split import LATER, _account, _sale, _sql, _transfer, connect 
 
 START = at(2, 8) + timedelta(days=7)        # venda aprovada em 02/12: pagável 7 dias depois
 NO_PIX = 'update streamers set destination_enc=null, destination_masked=null, pix_key_type=null'
+SINCE = 'streamer_retained_expiry_since'
+
+
+def _accept(user_id, when=at(1, 0)):
+    """Aceite da versão vigente, com o texto exibido naquele momento (prazo atual escrito nele)."""
+    with tx() as conn:
+        terms = streamer_link.current_terms(conn)
+        conn.execute('delete from policy_acceptances where user_id=%s and policy_id=%s', (user_id, terms['id']))
+        conn.execute('''insert into policy_acceptances(user_id, policy_id, context, details, accepted_at)
+            values (%s,%s,'streamer_enrollment',%s,%s)''', (user_id, terms['id'], Jsonb({'body': terms['body']}), when))
+
+
+def _change_days(boss, value):
+    r = boss.put('/admin/settings/streamer_retained_expiry_days', json={'value': value, 'reason': 'Decisão do dono'})
+    assert r.status_code == 200, r.text
+
+
+@pytest.fixture(autouse=True)
+def _keep_terms():
+    """`policy_documents` não é limpa entre testes: desfaz as versões que a mudança de prazo publicar."""
+    with tx() as conn:
+        current = one(conn, "select id from policy_documents where kind='streamer_terms' and is_current")['id']
+        known = [r['id'] for r in all_(conn, "select id from policy_documents where kind='streamer_terms'")]
+    yield
+    with tx() as conn:
+        new = "select id from policy_documents where kind='streamer_terms' and not (id = any(%s))"
+        conn.execute(f'delete from policy_acceptances where policy_id in ({new})', (known,))
+        conn.execute("delete from policy_documents where kind='streamer_terms' and not (id = any(%s))", (known,))
+        conn.execute('update policy_documents set is_current=true where id=%s', (current,))
 
 
 def _set(key, value):
@@ -46,6 +75,8 @@ def sale(world, freeze, connect, monkeypatch):  # noqa: F811
     sale.account = _account(sale.person, connect)
     sale.connect = connect
     _set('streamer_retained_expiry_days', 90)     # desligado por padrão
+    _set(SINCE, at(1, 0).isoformat())             # ligado antes da venda
+    _accept(sale.person['id'])
     _sql("update stripe_accounts set status='active'")
     return sale
 
@@ -179,15 +210,76 @@ def test_repasse_em_andamento_nao_paga_o_que_expirou(sale, freeze, monkeypatch):
     assert _all_transfers() == []
 
 
-def test_sem_vinculo_avisa_o_email_do_cadastro(sale, freeze):
+def test_sem_conta_vinculada_ou_sem_aceite_nada_expira(sale, freeze):
+    _no_account(sale)
     _set('streamer_retained_expiry_test', True)
+    _sql('delete from policy_acceptances where user_id=%s', sale.person['id'])
+    assert _run(freeze, 300) == 0 and _mails() == []                    # nunca aceitou
+    _accept(sale.person['id'])
     _sql('update streamers set user_id=null, linked_at=null, linked_via=null')
-    assert _run(freeze, 30) == 0
-    mail = _mails()[0]
-    assert mail['user_id'] is None and mail['to_address'] == sale.person['email']
-    assert 'código de convite' in mail['payload']['aviso']
-    _sql('update streamers set email=null')
-    assert _run(freeze, 300) == 0 and len(_mails()) == 1 and _commission()['status'] == 'eligible'   # sem como avisar
+    assert _run(freeze, 301) == 0 and _mails() == [] and _commission()['status'] == 'eligible'
+
+
+def test_ligado_sem_data_comeca_a_contar_agora(sale, freeze):
+    _no_account(sale)
+    _set('streamer_retained_expiry_test', True)
+    _sql('delete from global_settings where key=%s', SINCE)
+    assert _run(freeze, 200) == 0 and _mails() == []
+    assert _one('select value from global_settings where key=%s', SINCE)['value']
+    assert _run(freeze, 229) == 0 and _mails() == []                    # conta de agora, não da venda
+    assert _run(freeze, 230) == 0 and len(_mails()) == 1
+
+
+@pytest.mark.parametrize('changes', [(37,), (0, 90)])
+def test_mudar_ou_religar_o_prazo_publica_termos_e_recomeca(sale, freeze, changes):
+    _no_account(sale)
+    _set('streamer_retained_expiry_test', True)
+    for day in (30, 60, 83):
+        assert _run(freeze, day) == 0
+    freeze(START + timedelta(days=85))
+    boss, _ = admin_api('super_muda')
+    for value in changes:
+        _change_days(boss, value)
+    with tx() as conn:
+        terms = streamer_link.current_terms(conn)
+        assert terms['version'] != '1.2' and f'Se em {changes[-1]} dias' in terms['body']
+        assert streamer_link.terms_pending(conn, sale.person['id'])
+    days = changes[-1]
+    before = len(_mails())
+    assert _run(freeze, 85 + 200) == 0 and len(_mails()) == before       # aceite antigo não vale
+    _accept(sale.person['id'], START + timedelta(days=300))
+    assert _run(freeze, 300 + days - 7) == 0 and len(_mails()) == before + 1     # aviso novo, contado do aceite
+    assert _run(freeze, 300 + days, minutes=-1) == 0
+    assert _run(freeze, 300 + days) == 1
+
+
+def test_nunca_retroativo_conta_de_quando_o_prazo_foi_ligado(sale, freeze):
+    _no_account(sale)
+    _set('streamer_retained_expiry_test', True)
+    _set(SINCE, (START + timedelta(days=200)).isoformat())
+    assert _run(freeze, 229) == 0 and _mails() == []
+    assert _run(freeze, 230) == 0 and len(_mails()) == 1
+    assert _run(freeze, 289) == 0 and _run(freeze, 290) == 0             # o último aviso atrasado dá mais 7 dias
+    assert _run(freeze, 297) == 1
+
+
+def test_venda_parada_em_analise_reinicia_o_prazo(sale, freeze):
+    _no_account(sale)
+    _set('streamer_retained_expiry_test', True)
+    assert _run(freeze, 83) == 0
+    _sql('''insert into stripe_divergences(transfer_id, payment_id, roles, amount_cents)
+            select 'tr_analise', id, 'streamer', 100 from payments limit 1''')
+    assert _run(freeze, 120) == 0
+    _sql('delete from stripe_divergences')
+    assert _run(freeze, 121) == 0 and _commission()['status'] == 'eligible'
+    assert streamer_retention.run() == 0
+
+
+def test_chave_pix_ilegivel_nao_expira(sale, freeze):
+    _no_account(sale)
+    _set('streamer_retained_expiry_test', True)
+    _sql("update streamers set destination_enc='nao-decifra'")
+    assert _run(freeze, 300) == 0 and _mails() == []
 
 
 def test_termos_1_2_citam_o_prazo_real_e_pedem_novo_aceite(sale):

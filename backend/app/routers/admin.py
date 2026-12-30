@@ -27,7 +27,7 @@ from ..core.money import MONEY_SETTINGS, scrub_audit_row, scrub_money, scrub_sup
 from ..core.permissions import money_visible as _money_visible, owner_match_visible as _owner_match_visible
 from ..services import connection_config, agent_capacity, console_power, game_offerings, maintenance, session_feedback, multiplayer
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
-from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, payout_reminder, preparation, recovery, scheduling, sessions, streamers, support, support_attachments
+from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, payout_reminder, preparation, recovery, scheduling, sessions, streamer_retention, streamers, support, support_attachments
 from ..services.connection_config import ConnectionIn
 from ..services import owners as owner_program
 from ..services.consoles import console_ref, retire_console, retire_owner_consoles
@@ -3895,7 +3895,7 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
                 raise unprocessable('validation_error', 'Identificador de usuário inválido.') from None
             if len(set(body.value)) != len(body.value):
                 raise unprocessable('validation_error', 'Informe usuários diferentes.')
-    if key == 'payments_real_since':
+    if key in ('payments_real_since', 'streamer_retained_expiry_since'):
         raise forbidden('A data de corte é definida automaticamente.')
     if key in ('payments_live', 'stripe_required_to_publish'):
         if not p.has('superadmin') or not is_allowed(p.permissions, 'level:superadmin') or not p.mfa_enabled or not p.mfa_verified:
@@ -4073,7 +4073,8 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
             agents = all_(conn, 'select id from console_agents order by id')
             occupancy_before = {row['id']: agent_capacity.snapshot(conn, row['id']) for row in agents}
         schedule_key = key in ('payment_gateway', 'stripe_payout_weekday', 'stripe_payout_hour')
-        previous_value = one(conn, 'select value from global_settings where key=%s', (key,)) if schedule_key else None
+        days_key = key == 'streamer_retained_expiry_days'
+        previous_value = one(conn, 'select value from global_settings where key=%s', (key,)) if schedule_key or days_key else None
         conn.execute('''insert into global_settings(key, value, updated_by) values (%s,%s,%s)
                         on conflict (key) do update set value=excluded.value, updated_by=excluded.updated_by''', (key, Jsonb(body.value), p.user_id))
         if schedule_key and (not previous_value or previous_value['value'] != body.value):
@@ -4081,6 +4082,8 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
             conn.execute('''insert into global_settings(key, value, updated_by) values (%s,%s,%s)
                             on conflict (key) do update set value=excluded.value, updated_by=excluded.updated_by''',
                          (stripe_payouts.CHANGED_KEY, Jsonb(timeutil.now().isoformat()), p.user_id))
+        if days_key and body.value != (previous_value['value'] if previous_value else DEFAULTS[key]):
+            streamer_retention.on_days_changed(conn, p.user_id)    # card 597: nada retroativo, novo aceite
         for agent_id, before in occupancy_before.items():
             agent_capacity.validate(conn, agent_id, previous=before)
         audit_event(conn, 'settings.changed', 'global_settings', key, reason=body.reason, details={'value': body.value})

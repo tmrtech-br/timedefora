@@ -370,7 +370,7 @@ export default function Params() {
           </fieldset>}
           <fieldset className="param param-advanced" style={{ margin: 0, minWidth: 0 }} disabled={busy || !isSuper}>
             <div><h3>Comissão de streamer retida por cadastro incompleto<span className="pill amber" style={{ marginLeft: 8 }}>crítico</span></h3>
-              <p>Sem chave Pix (ou conta Stripe ativa) no prazo, o valor deixa de ser devido e fica com a plataforma, com avisos antes. 0 desliga (padrão). Comissões de teste só expiram com a chave ao lado ligada.</p></div>
+              <p>Sem chave Pix (ou conta Stripe ativa) no prazo, o valor deixa de ser devido e fica com a plataforma, com avisos antes. 0 desliga (padrão). Mudar o prazo publica nova versão dos termos, a aceitar; nada conta antes da mudança e do aceite. Comissões de teste só expiram com a chave ao lado ligada.</p></div>
             <div className="param-ctrl">
               <label className="field" style={{ flex: 1, minWidth: 0 }}>Dias
                 <input key={String(v.streamer_retained_expiry_days)} type="number" min={0} max={3650} defaultValue={Number(v.streamer_retained_expiry_days ?? 0)}

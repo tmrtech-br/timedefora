@@ -222,8 +222,8 @@ def _template(conn, code: str, channel: str) -> dict | None:
             'Parceria de streamer: acesso da conta',
             'Olá, {nome_usuario}! {aviso} Se isso não era esperado, fale com o suporte.'),
         'streamer_retention': (
-            'Comissão de streamer retida: complete o cadastro',
-            'Olá, {nome_usuario}! {aviso} Veja a situação em {site}/recebimentos.'),
+            'Comissão de streamer: atenção ao seu cadastro',
+            'Olá, {nome_usuario}! {aviso} Veja a situação em {site}/streamer.'),
         'payout_destination_confirmation': (
             'Confirme a alteração do destino de repasse',
             'Olá, {nome_usuario}! Seu código para alterar o destino de repasse é {codigo}. '
@@ -309,14 +309,6 @@ def notify(conn, user_id: str, event: str, variables: dict, dedupe: str, link: s
         'insert into notification_deliveries(user_id, channel, event_code, template_code, dedupe_key, to_address, payload, next_attempt_at) '
         "values (%s,'email',%s,%s,%s,%s,%s,%s) on conflict (dedupe_key) do nothing",
         (user_id, event, template, f'{dedupe}:email', email_to or user['email'], Jsonb(base), timeutil.now()))
-
-
-def email_only(conn, to: str, event: str, variables: dict, dedupe: str) -> None:
-    """Fila de e-mail para endereço sem conta no site (streamer ainda não vinculado). Idempotente por dedupe."""
-    conn.execute(
-        'insert into notification_deliveries(user_id, channel, event_code, template_code, dedupe_key, to_address, payload, next_attempt_at) '
-        "values (null,'email',%s,%s,%s,%s,%s,%s) on conflict (dedupe_key) do nothing",
-        (event, event, f'{dedupe}:email', to, Jsonb({'site': settings.frontend_url, **variables}), timeutil.now()))
 
 
 def process_deliveries(limit: int = 50, only_id: str | None = None) -> dict:

@@ -1,4 +1,5 @@
 -- Card 597 S1b: comissão retida por cadastro incompleto expira; Pix obrigatório também no repasse pelo Stripe.
+set local lock_timeout = '3s';
 alter table public.streamer_commissions drop constraint streamer_commissions_status_check;
 alter table public.streamer_commissions add constraint streamer_commissions_status_check
   check (status in ('held', 'eligible', 'cancelled', 'paid', 'rejected', 'expired'));
@@ -52,8 +53,6 @@ O envio é registrado pela Plataforma. Valores podem ser descontados para compen
 É obrigatório ter uma chave Pix cadastrada no seu cadastro de streamer, mesmo quando o repasse é feito pelo Stripe (informe a chave ao suporte para registrá-la). Quando o repasse pelo Stripe estiver ativo para a sua conta, também é preciso ter a conta Stripe vinculada e ativa. Sem esses dados o valor fica retido, sem juros ou correção.
 
 {retencao_streamer}
-
-O prazo vale somente para o valor parado por falta desses dados, e não para o que está retido em análise. Ele conta da data em que o valor poderia ser pago, ou da última vez em que o cadastro esteve completo.
 
 ## 6. Ambiente de teste do Stripe
 Tudo o que aparecer marcado como teste do Stripe não move dinheiro real e não substitui o repasse por Pix.
