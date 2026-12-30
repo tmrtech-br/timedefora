@@ -84,6 +84,7 @@ DEFAULTS = {
     'streamer_pix_mfa_cooldown_hours': 24,  # carência após ativar MFA antes de alterar Pix
     'streamer_retained_expiry_days': 0,        # card 597: dias até a comissão retida por cadastro incompleto expirar; 0 = desligado
     'streamer_retained_expiry_since': '',     # card 597: desde quando o prazo atual vale (automático)
+    'streamer_terms_notice_days': 30,          # card 604: aviso antes de uma versão nova dos Termos do Streamer valer
     'streamer_retained_expiry_test': False,    # card 597: expirar também as de teste (Stripe/simulado)
     'payment_gateway': 'mercadopago',          # card 597: gateway Pix ('mercadopago' | 'stripe' só teste); um por vez
     'stripe_required_to_publish': False,       # P8: só lista de teste; revisar ao sair do modo teste

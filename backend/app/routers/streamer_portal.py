@@ -13,7 +13,7 @@ from ..core.context import actor_ip_var
 from ..core.db import audit_event, insert, one, tx
 from ..core.deps import Principal, verified_user
 from ..core.errors import AppError, forbidden, unprocessable
-from ..services import notifications, streamer_dashboard, streamer_link, streamer_retention, streamers
+from ..services import notifications, streamer_dashboard, streamer_link, streamer_retention, streamer_terms, streamers
 from .common import jsonable
 
 router = APIRouter(prefix='/streamer', tags=['streamer'])
@@ -23,6 +23,7 @@ def _linked_streamer(p: Principal, *, allow_paused: bool = False) -> tuple[Princ
     """Somente a própria pessoa vinculada, com aceite da versão vigente."""
     streamer_link._require_personal(p)
     with tx() as conn:
+        streamer_terms.promote(conn)
         mine = streamer_link.linked(conn, p.user_id)
         if not mine:
             raise forbidden('Sua conta não está vinculada a um cadastro de streamer.', code='streamer_not_linked')
@@ -135,6 +136,7 @@ def _pix_mfa(p):
 
 
 def _pix_locked(conn, p, streamer_id):
+    streamer_terms.promote(conn)
     # Mesma ordem de bloqueio usada na edição administrativa e na compra com cupom.
     mine = streamers._lock(conn, streamer_id)
     if str(mine['user_id']) != str(p.user_id) or mine['status'] == 'archived':

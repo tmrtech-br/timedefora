@@ -24,6 +24,7 @@ export type LinkedStreamerAccess = {
   pix_key_type?: string | null;
   same_as_owner_pix?: boolean | null;
   terms: StreamerTerms;
+  upcoming_terms?: { version: string; title: string; body: string; effective_at: string } | null;
 };
 
 export type StreamerAccess = { linked: false; same_as_owner_pix?: null } | LinkedStreamerAccess;

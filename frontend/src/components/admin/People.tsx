@@ -1,7 +1,7 @@
 'use client';
 import DateFilter from '@/components/DateFilter';
 import { exportExcel } from './exportReport';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Copy, ShieldCheck, ShieldPlus } from 'lucide-react';
 import { Alert, Field, Modal, Switch } from '@/components/ui';
 import Link from 'next/link';
@@ -556,9 +556,50 @@ const POLICY_KIND_PT: Record<string, string> = {
   streamer_terms: 'Termos do streamer',
 };
 
+type StreamerTermsSchedule = {
+  current: { version: string; published_at: string } | null;
+  scheduled: { id: string; version: string; title: string; announced_at: string; scheduled_for: string } | null;
+  notice_days: number;
+  linked: number;
+  notified: { username: string; full_name: string | null; notified_at: string }[];
+};
+
+// Card 604: versão vigente x agendada dos Termos do Streamer (só superadministrador; para os demais, não aparece).
+function StreamerTermsVigencia({ reloadKey, busy, onPublishNow }: { reloadKey: unknown; busy: boolean; onPublishNow: (id: string, reason: string) => void }) {
+  const api = useApi<StreamerTermsSchedule>('/admin/policies/streamer-terms');
+  const reload = api.reload;
+  const [reason, setReason] = useState('');
+  useEffect(() => { void reload(); }, [reloadKey, reload]);
+  const d = api.data;
+  if (!d) return null;
+  const next = d.scheduled;
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <h3>Termos do Streamer: vigência</h3>
+      <p className="small" style={{ margin: 0 }}>
+        Vigente: <strong>{d.current ? `versão ${d.current.version}` : 'nenhuma'}</strong>.{' '}
+        {next
+          ? <>Agendada: <strong>versão {next.version}</strong>, vale a partir de <strong>{dateTime(next.scheduled_for)}</strong> (avisada em {dateTime(next.announced_at)}).</>
+          : <>Nenhuma versão agendada. Uma nova versão publicada passa a valer {d.notice_days} dia(s) depois.</>}
+      </p>
+      {next && <>
+        <details>
+          <summary className="small">Avisados: {d.notified.length} de {d.linked} streamer(s) vinculado(s)</summary>
+          <ul className="small">
+            {d.notified.map((n) => <li key={n.username}>{n.full_name || n.username} (@{n.username}), em {dateTime(n.notified_at)}</li>)}
+          </ul>
+        </details>
+        <Field label="Motivo para antecipar a vigência"><input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+        <div className="row"><button type="button" className="btn sm" disabled={busy || reason.trim().length < 3} onClick={() => onPublishNow(next.id, reason.trim())}>Valer agora, sem prazo de aviso</button></div>
+      </>}
+    </div>
+  );
+}
+
 export function Settings() {
   const pol = useApi<R[]>('/admin/policies');
-  const [p, setP] = useState({ kind: 'cancellation', version: '', title: '', body: '', publish: false, requires_legal_review: true });
+  const [p, setP] = useState({ kind: 'cancellation', version: '', title: '', body: '', publish: false, requires_legal_review: true, immediate: false, reason: '' });
+  const streamerPublish = p.kind === 'streamer_terms' && p.publish;
   const [editing, setEditing] = useState<{ id: string; kind: string; version: string; title: string; body: string; requires_legal_review: boolean } | null>(null);
   const { run, msg, busy } = useAction();
   const [confirmPub, pubDialog] = useConfirm();
@@ -585,16 +626,32 @@ export function Settings() {
           <Switch checked={p.requires_legal_review} onChange={(v) => setP({ ...p, requires_legal_review: v, publish: v ? false : p.publish })} label="Pendente de revisão jurídica" />
           <Switch checked={p.publish} disabled={p.requires_legal_review || isConnVersion(p.version)} onChange={(v) => setP({ ...p, publish: v })} label="Publicar imediatamente como vigente" />
         </div>
+        {streamerPublish && (
+          <div className="stack" style={{ gap: 8 }}>
+            <p className="small muted" style={{ margin: 0 }}>A versão passa a valer depois do prazo de aviso definido em Parâmetros. Os streamers vinculados recebem a data por e-mail e no site; até lá vale a versão atual.</p>
+            <Switch checked={p.immediate} onChange={(v) => setP({ ...p, immediate: v })} label="Vigência imediata (sem prazo de aviso)" />
+            {p.immediate && <Field label="Motivo da vigência imediata"><input maxLength={500} value={p.reason} onChange={(e) => setP({ ...p, reason: e.target.value })} /></Field>}
+          </div>
+        )}
         <div className="row">
-          <BusyButton busy={sending === 'create'} busyLabel={p.publish ? 'Publicando…' : 'Salvando…'} className="btn primary" disabled={busy} onClick={() => send('create', async () => { await post('/admin/policies', p); setP({ ...p, version: '', title: '', body: '' }); pol.reload(); }, p.publish ? 'Nova versão publicada.' : 'Rascunho salvo.')}>
+          <BusyButton busy={sending === 'create'} busyLabel={p.publish ? 'Publicando…' : 'Salvando…'} className="btn primary" disabled={busy || (streamerPublish && p.immediate && p.reason.trim().length < 3)} onClick={() => send('create', async () => { await post('/admin/policies', { ...p, immediate: streamerPublish && p.immediate }); setP({ ...p, version: '', title: '', body: '', immediate: false, reason: '' }); pol.reload(); }, !p.publish ? 'Rascunho salvo.' : streamerPublish && !p.immediate ? 'Nova versão agendada e streamers avisados.' : 'Nova versão publicada.')}>
             {p.publish ? 'Publicar nova versão' : 'Salvar rascunho'}
           </BusyButton>
         </div>
+        <StreamerTermsVigencia reloadKey={pol.data} busy={busy} onPublishNow={async (id, reason) => {
+          if (!await confirmPub({
+            title: 'Fazer a versão agendada valer agora?',
+            message: 'O prazo de aviso deixa de existir: o novo aceite passa a ser exigido imediatamente.',
+            confirm: 'Valer agora',
+          })) return;
+          await send(id, async () => { await post(`/admin/policies/${id}/publish`, { immediate: true, reason }); pol.reload(); }, 'Versão em vigor.');
+        }} />
         <DataTable limit={15} rows={pol.data} error={pol.error?.message} cols={[
           ['Tipo', (r) => POLICY_KIND_PT[String(r.kind)] || String(r.kind)],
           ['Versão', (r) => String(r.version)],
           ['Situação', (r) => {
             if (r.is_current) return 'Vigente';
+            if (r.scheduled_for) return `Agendada para ${dateTime(r.scheduled_for as string)}`;
             if (r.published_at) return 'Histórica';
             const markers = Array.isArray(r.unresolved_markers) ? r.unresolved_markers.length : 0;
             if (r.requires_legal_review) return markers ? `Rascunho (${markers} lacuna(s))` : 'Aguardando revisão jurídica';
@@ -603,7 +660,7 @@ export function Settings() {
           ['Publicada', (r) => (r.published_at ? dateTime(r.published_at as string) : 'Não publicada')],
           ['Ações', (r) => {
             const canEdit = !r.is_current && !r.published_at && !r.has_acceptances;
-            const canPublish = !r.is_current && !r.requires_legal_review && !isConnVersion(r.version) && !(Array.isArray(r.unresolved_markers) && r.unresolved_markers.length > 0);
+            const canPublish = !r.is_current && !r.scheduled_for && !r.requires_legal_review && !isConnVersion(r.version) && !(Array.isArray(r.unresolved_markers) && r.unresolved_markers.length > 0);
             return (
               <div className="row" style={{ gap: 6 }}>
                 {canEdit && (
@@ -620,10 +677,12 @@ export function Settings() {
                   <BusyButton compact busy={sending === String(r.id)} busyLabel="Publicando…" className="btn sm primary" disabled={busy} onClick={async () => {
                     if (!await confirmPub({
                       title: `Publicar ${String(r.version)} como versão vigente?`,
-                      message: 'A versão anterior do mesmo tipo deixará de ser vigente e novos aceites passarão a usar este texto.',
+                      message: r.kind === 'streamer_terms'
+                        ? 'A versão será agendada: os streamers vinculados são avisados da data e a atual vale até lá.'
+                        : 'A versão anterior do mesmo tipo deixará de ser vigente e novos aceites passarão a usar este texto.',
                       confirm: 'Publicar',
                     })) return;
-                    await send(String(r.id), async () => { await post(`/admin/policies/${String(r.id)}/publish`, {}); pol.reload(); }, 'Versão publicada como vigente.');
+                    await send(String(r.id), async () => { await post(`/admin/policies/${String(r.id)}/publish`, {}); pol.reload(); }, r.kind === 'streamer_terms' ? 'Versão agendada e streamers avisados.' : 'Versão publicada como vigente.');
                   }}>Publicar</BusyButton>
                 )}
               </div>

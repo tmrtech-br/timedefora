@@ -382,7 +382,7 @@ export default function Params() {
           </fieldset>}
           <fieldset className="param param-advanced" style={{ margin: 0, minWidth: 0 }} disabled={busy || !isSuper}>
             <div><h3>Comissão de streamer retida por cadastro incompleto<span className="pill amber" style={{ marginLeft: 8 }}>crítico</span></h3>
-              <p>Sem chave Pix (ou conta Stripe ativa) no prazo, o valor deixa de ser devido e fica com a plataforma, com avisos antes. 0 desliga (padrão). Mudar o prazo publica nova versão dos termos, a aceitar; nada conta antes da mudança e do aceite. Comissões de teste só expiram com a chave ao lado ligada.</p></div>
+              <p>Sem chave Pix (ou conta Stripe ativa) no prazo, o valor deixa de ser devido e fica com a plataforma, com avisos antes. 0 desliga (padrão). Mudar o prazo agenda nova versão dos termos (aviso com a data e aceite a partir dela); nada conta antes da mudança e do aceite. Comissões de teste só expiram com a chave ao lado ligada.</p></div>
             <div className="param-ctrl">
               <label className="field" style={{ flex: 1, minWidth: 0 }}>Dias
                 <input key={String(v.streamer_retained_expiry_days)} type="number" min={0} max={3650} defaultValue={Number(v.streamer_retained_expiry_days ?? 0)}
@@ -391,6 +391,16 @@ export default function Params() {
               <button type="button" className="switch" role="switch" aria-checked={v.streamer_retained_expiry_test === true}
                 aria-label={`Expirar também comissões de teste: ${v.streamer_retained_expiry_test === true ? 'ligado' : 'desligado'}`}
                 onClick={() => ask('streamer_retained_expiry_test', v.streamer_retained_expiry_test !== true, 'Expirar também comissões de teste')} />
+            </div>
+          </fieldset>
+          <fieldset className="param param-advanced" style={{ margin: 0, minWidth: 0 }} disabled={busy || !isSuper}>
+            <div><h3>Aviso antes de novos Termos do Streamer<span className="pill amber" style={{ marginLeft: 8 }}>crítico</span></h3>
+              <p>Dias entre a publicação de uma versão nova e o início da vigência (1 a 90; padrão 30, o prazo prometido nos termos). Vale para as próximas publicações; o que já está agendado não muda.</p></div>
+            <div className="param-ctrl">
+              <label className="field" style={{ flex: 1, minWidth: 0 }}>Dias
+                <input key={String(v.streamer_terms_notice_days)} type="number" min={1} max={90} defaultValue={Number(v.streamer_terms_notice_days ?? 30)}
+                  onBlur={(e) => { const days = Number(e.target.value); if (Number.isInteger(days) && days >= 1 && days <= 90 && days !== Number(v.streamer_terms_notice_days ?? 30)) ask('streamer_terms_notice_days', days, `Aviso dos Termos do Streamer: ${days} dias`); }} />
+              </label>
             </div>
           </fieldset>
           {/* Card 597: o provedor em uso fica aberto; o outro, recolhido. */}

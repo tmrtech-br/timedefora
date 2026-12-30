@@ -1,0 +1,140 @@
+"""Card 604: vigência agendada dos Termos do Streamer.
+
+Publicar uma versão a deixa agendada (`scheduled_for`): a anterior continua vigente, e é a única que se aceita, até
+a data. Na data a agendada vira `is_current` (`promote`), e só então o novo aceite passa a ser exigido. Vigência
+imediata é exceção do superadministrador, com motivo."""
+from __future__ import annotations
+
+from datetime import timedelta
+
+from ..core import timeutil
+from ..core.db import all_, audit_event, one, tx
+from . import legal, notifications
+from .settings_store import get_settings
+
+KIND = 'streamer_terms'
+EVENT = 'streamer_terms'
+DAYS_KEY = 'streamer_terms_notice_days'
+RETENTION_KEY = 'streamer_retained_expiry_days'
+LOCK_ID = 604001        # serializa publicar, reagendar e entrar em vigor
+LINKED = "streamers s join users u on u.id=s.user_id and u.status<>'deleted'"
+
+
+def lock(conn) -> None:
+    conn.execute('select pg_advisory_xact_lock(%s)', (LOCK_ID,))
+
+
+def pending(conn) -> dict | None:
+    return one(conn, 'select * from policy_documents where kind=%s and scheduled_for is not null', (KIND,))
+
+
+def promote(conn) -> str | None:
+    """Põe em vigor a versão cuja data chegou. Sem nada vencido, é só uma consulta."""
+    due = 'select * from policy_documents where kind=%s and scheduled_for <= %s'
+    if not one(conn, due, (KIND, timeutil.now())):
+        return None
+    lock(conn)
+    doc = one(conn, due + ' for no key update', (KIND, timeutil.now()))     # outro pode ter feito enquanto esperava
+    if not doc:
+        return None
+    conn.execute('update policy_documents set is_current=false where kind=%s and is_current', (KIND,))
+    conn.execute('''update policy_documents set is_current=true, published_at=scheduled_for, scheduled_for=null,
+                    frozen_retention_days=null where id=%s''', (doc['id'],))
+    audit_event(conn, 'streamer.terms_effective', 'policy_documents', doc['id'], details={'version': doc['version']})
+    return doc['version']
+
+
+def promote_due() -> int:
+    """Worker."""
+    with tx() as conn:
+        return 1 if promote(conn) else 0
+
+
+def _message(doc: dict, change: str) -> str:
+    if not doc['scheduled_for']:
+        return (f"Os Termos do Streamer mudaram (versão {doc['version']}) e já estão valendo.{change} "
+                'Leia e aceite a nova versão na página do streamer.')
+    return (f"Há uma nova versão dos Termos do Streamer ({doc['version']}), que passa a valer em "
+            f"{timeutil.fmt(doc['scheduled_for'])}.{change} Até lá continua valendo a versão atual. A partir dessa "
+            'data será preciso ler e aceitar a nova versão na página do streamer.')
+
+
+def _notify(conn, doc: dict, user_id, change: str = '') -> None:
+    conn.execute('''insert into streamer_terms_notices(policy_id, user_id, notified_at) values (%s,%s,%s)
+                    on conflict (policy_id, user_id) do update set notified_at=excluded.notified_at''',
+                 (doc['id'], user_id, timeutil.now()))
+    notifications.notify(conn, str(user_id), EVENT, {'aviso': _message(doc, change)},
+                         dedupe=f"{EVENT}:{doc['id']}:{doc['announced_at'].isoformat()}:{bool(doc['scheduled_for'])}:{user_id}", link='/streamer')
+
+
+def notify_newly_linked(conn, user_id) -> None:
+    """Quem se vincula durante o prazo também recebe o aviso com a data."""
+    doc = pending(conn)
+    if doc:
+        _notify(conn, doc, user_id)
+
+
+def publish(conn, policy_id, by_user, *, immediate: bool = False, reason: str = '', change: str = '') -> dict:
+    """Agenda (ou põe em vigor já) um documento ainda não vigente e avisa os vinculados. Substitui o que estava
+    agendado: só existe uma versão futura, e o prazo de aviso conta de novo."""
+    lock(conn)
+    promote(conn)
+    conn.execute("select set_config('app.actor_id', %s, true)", (str(by_user),))     # autor na auditoria
+    now = timeutil.now()
+    conn.execute('update policy_documents set scheduled_for=null where kind=%s and id<>%s and scheduled_for is not null',
+                 (KIND, policy_id))
+    if immediate:
+        conn.execute('update policy_documents set is_current=false where kind=%s and is_current', (KIND,))
+        doc = one(conn, '''update policy_documents set is_current=true, published_at=%s, announced_at=%s,
+            scheduled_for=null, immediate_reason=%s, frozen_retention_days=null where id=%s returning *''',
+                  (now, now, reason, policy_id))
+    else:
+        days = int(get_settings(conn)[DAYS_KEY])
+        # `published_at` preenchido desde o anúncio: a versão anunciada não pode mais ser editada.
+        doc = one(conn, '''update policy_documents set published_at=%s, announced_at=%s, scheduled_for=%s,
+            immediate_reason=null, frozen_retention_days=null where id=%s returning *''', (now, now, now + timedelta(days=days), policy_id))
+    audit_event(conn, 'streamer.terms_published_now' if immediate else 'streamer.terms_scheduled',
+                'policy_documents', policy_id, reason=reason or None,
+                details={'version': doc['version'],
+                         'effective_at': (doc['scheduled_for'] or doc['published_at']).isoformat()})
+    for row in all_(conn, f'select distinct s.user_id from {LINKED}'):
+        _notify(conn, doc, row['user_id'], change)
+    return doc
+
+
+def effective_retention_days(conn, doc: dict | None = None) -> int:
+    """Prazo da comissão retida escrito na versão vigente: o anterior enquanto a mudança não entra em vigor."""
+    doc = doc or one(conn, 'select frozen_retention_days from policy_documents where kind=%s and is_current', (KIND,))
+    frozen = doc and doc.get('frozen_retention_days')
+    return int(get_settings(conn).get(RETENTION_KEY) or 0) if frozen is None else frozen
+
+
+def render(conn, doc: dict) -> str:
+    body = doc['body']
+    if doc.get('frozen_retention_days') is not None:
+        body = body.replace('{retencao_streamer}',
+                            legal.streamer_retention_rule({RETENTION_KEY: doc['frozen_retention_days']}))
+    return legal.render(conn, body)
+
+
+def upcoming(conn) -> dict | None:
+    """Para o portal: a versão agendada, só para leitura (não se aceita antes da data)."""
+    doc = pending(conn)
+    if not doc:
+        return None
+    return {'version': doc['version'], 'title': doc['title'], 'body': render(conn, doc),
+            'effective_at': doc['scheduled_for']}
+
+
+def overview(conn) -> dict:
+    """Tela do superadministrador: vigente, agendada e quem foi avisado dela."""
+    promote(conn)
+    current = one(conn, 'select id, version, published_at from policy_documents where kind=%s and is_current', (KIND,))
+    doc = pending(conn)
+    notified = [] if not doc else all_(conn, '''select u.username, u.full_name, n.notified_at
+        from streamer_terms_notices n join users u on u.id=n.user_id where n.policy_id=%s
+        order by n.notified_at, u.username''', (doc['id'],))
+    linked = one(conn, f'select count(distinct s.user_id) n from {LINKED}')['n']
+    return {'current': current, 'notice_days': int(get_settings(conn)[DAYS_KEY]), 'linked': linked,
+            'scheduled': doc and {k: doc[k] for k in ('id', 'version', 'title', 'announced_at', 'scheduled_for')},
+            'notified': notified}
