@@ -3,6 +3,7 @@ from datetime import timedelta
 
 import pytest
 
+from app import worker
 from app.core import timeutil
 from app.core.db import all_, insert, one, tx
 from app.services import refund_policy
@@ -301,3 +302,78 @@ def test_incidente_em_reposicao_estorna_a_venda_original(world, freeze):
     assert out.status_code == 200, out.text
     assert _refunded(new_id)['n'] == 0      # o estorno é registrado na venda original
     assert _refunded(rid) == {'s': 5000, 'n': 1}
+
+
+def _half_used_replacement(world, freeze):
+    """Venda de R$ 50,00 com metade usada antes da queda: a reposição leva R$ 25,00 de crédito."""
+    api, rid = _bought(world, freeze)
+    freeze(at(2, 9, 30))
+    worker.tick()
+    joined = api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
+    assert joined.status_code == 200, joined.text
+    freeze(at(2, 9, 45))
+    assert api.post(f"/sessions/{joined.json()['session_id']}/end").status_code == 200
+    with tx() as conn:
+        conn.execute("""update game_sessions set end_reason='failure', seconds_used=900, uncredited_seconds=0
+                        where reservation_id=%s""", (rid,))
+        conn.execute("update reservations set status='completed' where id=%s", (rid,))
+    assert api.post(f'/reservations/{rid}/reschedule', json={}).status_code in (200, 201)
+    with tx() as conn:
+        new = one(conn, 'select id, price_cents from reservations where rescheduled_from=%s', (rid,))
+        # início ainda no futuro: o jogador pode cancelar a reposição sozinho
+        conn.execute('update reservations set starts_at=%s, ends_at=%s, blocked_until=%s where id=%s',
+                     (at(2, 12, 0), at(2, 12, 15), at(2, 12, 20), new['id']))
+    assert new['price_cents'] == 2500
+    return api, rid, str(new['id'])
+
+
+def _resolve_incident(world, admin, reservation_id, **body):
+    with tx() as conn:
+        incident = insert(conn, 'service_incidents', {'reservation_id': reservation_id, 'console_id': world['console']['id'],
+                                                      'kind': 'console_failure', 'description': 'Falha na reposição'})
+    return admin.post(f"/admin/incidents/{incident['id']}/resolve",
+                      json={'compensation': 'refund', 'compensation_notes': 'Falha nossa', **body})
+
+
+@pytest.mark.parametrize('steps', [('incidente', 'cancelamento'), ('cancelamento', 'incidente'), ('incidente', 'incidente')])
+def test_credito_da_reposicao_so_e_devolvido_uma_vez(world, freeze, steps):
+    api, rid, new_id = _half_used_replacement(world, freeze)
+    admin, _ = admin_api()
+    for index, step in enumerate(steps):
+        out = _cancel(api, new_id) if step == 'cancelamento' else _resolve_incident(world, admin, new_id)
+        # crédito todo devolvido pelo incidente fecha a reposição: não há mais o que cancelar
+        closed = step == 'cancelamento' and 'incidente' in steps[:index]
+        assert out.status_code == (409 if closed else 200), out.text
+    assert _refunded(rid) == {'s': 2500, 'n': 1}
+
+
+def test_devolucao_parcial_da_reposicao_reduz_o_credito_restante(world, freeze):
+    api, rid, new_id = _half_used_replacement(world, freeze)
+    admin, _ = admin_api()
+    assert _resolve_incident(world, admin, new_id, refund_cents=1000).status_code == 200
+    too_much = _resolve_incident(world, admin, new_id, refund_cents=1501)
+    assert too_much.status_code == 400 and too_much.json()['code'] == 'invalid_amount', too_much.text
+    assert _quote(api, new_id)['refund_cents'] == 1500
+    assert _cancel(api, new_id).status_code == 200
+    assert _refunded(rid) == {'s': 2500, 'n': 2}
+
+
+@pytest.mark.parametrize('partial', [False, True])          # crédito integral e crédito parcial
+def test_incidente_que_devolve_todo_o_credito_fecha_a_reposicao(world, freeze, partial):
+    if partial:
+        api, rid, new_id = _half_used_replacement(world, freeze)
+    else:
+        api, rid = _bought(world, freeze)
+        new_id = _replacement(api, rid)
+    admin, _ = admin_api()
+    assert _resolve_incident(world, admin, new_id).status_code == 200
+    assert _status(new_id) == 'refunded'
+    assert api.post(f'/reservations/{new_id}/join', json={'input_device': 'gamepad'}).status_code >= 400
+
+
+def test_incidente_com_devolucao_parcial_mantem_a_reposicao(world, freeze):
+    api, rid = _bought(world, freeze)
+    new_id = _replacement(api, rid)
+    admin, _ = admin_api()
+    assert _resolve_incident(world, admin, new_id, refund_cents=1000).status_code == 200
+    assert _status(new_id) == 'confirmed'

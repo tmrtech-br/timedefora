@@ -55,7 +55,12 @@ def balance(conn, r: dict) -> tuple[dict | None, int]:
         and status in ('requested','processing','completed')""", (pay['id'],)).fetchone()['s']
     refundable = max(0, pay['amount_cents'] - int(committed))
     if r.get('rescheduled_from'):
-        refundable = min(refundable, r['price_cents'])   # só o crédito levado para a reposição
+        # Só o crédito levado para a reposição, menos o que já saiu dele. O estornado antes de a
+        # reposição existir já ficou fora do crédito.
+        spent = conn.execute("""select coalesce(sum(amount_cents),0) s from refunds where payment_id=%s
+            and status in ('requested','processing','completed') and created_at>=%s""",
+                             (pay['id'], r['created_at'])).fetchone()['s']
+        refundable = min(refundable, max(0, r['price_cents'] - int(spent)))
     return pay, refundable
 
 

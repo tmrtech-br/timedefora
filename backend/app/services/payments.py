@@ -529,6 +529,8 @@ def _finish_refund(conn, reservation, p, rf, pid):
             and amount_cents + done == p['amount_cents'] and not p['is_duplicate']):
         current = conn.execute('select * from reservations where id=%s', (reservation['id'],)).fetchone()
         _close_reversed_reservation(conn, current, 'refunded', 'Estorno total do pagamento')
+    if rf.get('incident_id') and not p['is_duplicate']:
+        _close_refunded_replacement(conn, rf['incident_id'])
     if not p.get('is_duplicate'):
         forced_end.sync(conn, reservation['id'], 'refund_completed', by_user)   # rede de segurança; não reinicia o prazo
     owner_settlements.refresh(conn, reservation['id'])
@@ -554,6 +556,19 @@ def _close_reversed_reservation(conn, r, new_status: str, reason: str) -> str:
     scheduling.release_reservation(conn, r, new_status, reason)
     after_commit(conn, lambda: console_power.standby_after_cancel(r['console_id'], r['id']))
     return new_status
+
+
+def _close_refunded_replacement(conn, incident_id) -> None:
+    """Reposição sem crédito restante depois do estorno do incidente deixa de valer."""
+    from . import refund_policy
+    r = conn.execute("""select r.* from reservations r join service_incidents i on i.reservation_id=r.id
+        where i.id=%s and r.rescheduled_from is not null for update of r""", (incident_id,)).fetchone()
+    if not r or refund_policy.balance(conn, r)[1]:
+        return
+    if r['status'] == 'needs_resolution':
+        conn.execute("update reservations set status='refunded' where id=%s", (r['id'],))
+    else:
+        _close_reversed_reservation(conn, r, 'refunded', 'Crédito devolvido por incidente')
 
 
 def _close_rescheduled_reservations(conn, reservation_id, payment_status: str) -> None:
