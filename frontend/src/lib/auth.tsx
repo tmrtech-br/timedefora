@@ -178,10 +178,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 export const useAuth = () => useContext(AuthCtx);
 export const isStaff = (me: Me | null) => !!me && me.roles.some((r) => ['operator', 'admin', 'superadmin'].includes(r));
 
-/** Garante redirecionamento apenas para rota interna da aplicação (bloqueia //, barra invertida e caracteres de controle). */
+/** Origem fictícia, usada só para normalizar caminhos relativos. */
+const INTERNAL_ORIGIN = 'https://interno.invalid';
+
+/** Garante redirecionamento apenas para rota interna da aplicação, conferindo o caminho já normalizado. */
 export function safeNextPath(next: string | null | undefined, fallback = '/'): string {
   const target = next || fallback;
-  return target.startsWith('/') && !target.startsWith('//') && !target.includes('\\') && !/[\u0000-\u001f]/.test(target) ? target : '/';
+  if (!target.startsWith('/') || target.startsWith('//') || target.includes('\\') || /[\u0000-\u001f\u007f-\u009f]/.test(target)) return '/';
+  try {
+    const { origin, pathname } = new URL(target, INTERNAL_ORIGIN);
+    return origin === INTERNAL_ORIGIN && !pathname.startsWith('//') && !/^\/(%2f|%5c)/i.test(pathname) ? target : '/';
+  } catch {
+    return '/';
+  }
 }
 
 /** B5 (PR #882): streamer com MFA ativo deve confirmar o 2º fator após login mesmo se /auth/login devolver mfa_required=false. */
