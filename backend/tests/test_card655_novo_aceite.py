@@ -112,9 +112,12 @@ def test_documento_que_mudou_depois_de_exibido_nao_e_aceito(world):
     assert refused.status_code == 409 and refused.json()['code'] == 'outdated_terms'
     assert api.post('/me/accept-terms', json={**shown, 'documents': {}}).status_code == 409
     assert _rows(user['id']) == []
-    assert api.post('/me/accept-terms', json=accept_payload(api)).status_code == 200
+    sent = accept_payload(api)
+    extra = {**sent, 'documents': {**sent['documents'], 'intruso': 'x' * 500}}
+    assert api.post('/me/accept-terms', json=extra).status_code == 200
     with tx() as conn:
-        assert one(conn, "select 1 from audit_logs where action='user.terms_accepted' and actor_user_id=%s", (user['id'],))
+        audit = one(conn, "select details from audit_logs where action='user.terms_accepted' and actor_user_id=%s", (user['id'],))
+    assert audit['details']['documents'] == sent['documents']
 
 
 def test_aceite_exige_sessao_e_token_csrf(world):

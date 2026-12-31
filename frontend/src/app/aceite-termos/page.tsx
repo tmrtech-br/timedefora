@@ -62,7 +62,12 @@ export default function AceiteTermosPage() {
       await refresh();
       router.push(destination());
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'outdated_terms') reloadDocuments();
+      if (err instanceof ApiError && err.code === 'outdated_terms') {
+        // O aceite marcado era do texto anterior: a pessoa relê e marca de novo.
+        setAcceptTerms(false);
+        setAcceptPrivacy(false);
+        reloadDocuments();
+      }
       setError(err instanceof ApiError ? err.message : 'Não foi possível registrar o aceite. Tente novamente.');
     } finally {
       setBusy(false);

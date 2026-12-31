@@ -108,7 +108,9 @@ def accept_terms(body: AcceptTermsIn, request: Request, p: Principal = Depends(c
                                 where a.user_id=%s and d.kind in ('terms','privacy') limit 1''', (p.user_id,))
         legal.accept_current_terms(conn, p.user_id, client_ip(request), context='update' if previous else 'signup',
                                    extra={'adult_confirmed': True})
-        audit_event(conn, 'user.terms_accepted', 'users', p.user_id, details={'documents': body.documents})
+        # Só as chaves conhecidas vão para a auditoria; o restante do corpo do cliente é descartado.
+        shown = {kind: body.documents[kind] for kind in ('terms', 'privacy', 'cancellation') if kind in body.documents}
+        audit_event(conn, 'user.terms_accepted', 'users', p.user_id, details={'documents': shown})
     return {'ok': True, 'terms_pending': False, 'adult_confirmed': True}
 
 

@@ -55,3 +55,8 @@ test('redirecionamento reconsulta a sessao, guarda query e fragmento, e a tela e
   assert.match(aceite, /confirm_adult: confirmAdult, documents/);
   assert.match(aceite, /<Alert kind="info" inline>/);
 });
+
+test('documento que mudou desmarca as caixas antes de recarregar', () => {
+  const aceite = fs.readFileSync(src('app/aceite-termos/page.tsx'), 'utf8');
+  assert.match(aceite, /'outdated_terms'\) \{[\s\S]{0,120}setAcceptTerms\(false\);\s+setAcceptPrivacy\(false\);\s+reloadDocuments\(\);/);
+});
