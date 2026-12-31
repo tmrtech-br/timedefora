@@ -6,7 +6,7 @@ revisar**. Estes arquivos **não são publicados pelo deploy**; não há migraç
 
 | Arquivo | Uso |
 |---|---|
-| `streamer-1.6.md` | Corpo inteiro dos Termos do Streamer 1.6 (`streamer_terms`). |
+| `streamer-1.6.md` | Corpo inteiro dos Termos do Streamer (`streamer_terms`), minuta 1.6. No sistema, publicar como **1.7** ou o próximo número livre: a 1.6 já existe, com o texto antigo da ausência. |
 | `proprietario-2.5-clausula-repasse.md` | Substitui a cláusula de repasse do corpo vigente do Termo do Proprietário (2.4), gerando a 2.5 (`owner_terms`). |
 | `termos-2.1-clausula-pagamento.md` | Rascunho: substitui a cláusula 4 dos Termos de Uso 2.0 (`terms`). |
 | `cancelamento-2.1-devolucao.md` | Rascunho: substitui a cláusula 6 da Política de Cancelamento 2.0 (`cancellation`). |
