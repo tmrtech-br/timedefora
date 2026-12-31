@@ -14,15 +14,16 @@ const { shouldRedirectToTerms } = context.exports;
 const pending = { terms_pending: true, active_session: false, roles: ['client'] };
 
 test('conta com aceite pendente vai ao aceite nas paginas comuns', () => {
-  for (const route of ['/', '/jogos', '/jogos/gta-vi', '/favoritos', '/proprietario', '/streamer', '/jogarx']) {
+  for (const route of ['/', '/jogos', '/jogos/gta-vi', '/favoritos', '/jogarx', '/streamerx']) {
     assert.equal(shouldRedirectToTerms(route, pending), true, route);
   }
 });
 
-test('rotas de sessao, pagamento, suporte, conta e documentos ficam livres', () => {
+test('rotas de sessao, pagamento, suporte, conta, portais e documentos ficam livres', () => {
   for (const route of ['/jogar/abc', '/sessoes', '/sessoes/abc', '/minhas-filas', '/checkout/abc', '/checkout/retorno',
     '/pagamentos', '/suporte', '/perfil', '/conta-excluida', '/termos', '/privacidade', '/politica-cancelamento',
-    '/aceite-termos', '/mfa', '/verificar-email']) {
+    '/aceite-termos', '/mfa', '/verificar-email', '/proprietario', '/proprietario/termos', '/recebimentos', '/streamer',
+    '/parceiro-streamer/confirmar']) {
     assert.equal(shouldRedirectToTerms(route, pending), false, route);
   }
 });
@@ -44,4 +45,13 @@ test('tela de aceite oferece recusa com exclusao de conta e a reserva leva ao ac
   assert.doesNotMatch(aceite, /cadastro com Google/);
   const jogo = fs.readFileSync(src('app/jogos/[slug]/page.tsx'), 'utf8');
   assert.match(jogo, /terms_required[\s\S]{0,120}\/aceite-termos\?proximo=/);
+});
+
+test('redirecionamento reconsulta a sessao, guarda query e fragmento, e a tela envia o que mostrou', () => {
+  const auth = fs.readFileSync(src('lib/auth.tsx'), 'utf8');
+  assert.match(auth, /get<[^>]+>\('\/me\/session'\)\.then[\s\S]{0,120}shouldRedirectToTerms\(pathname, s\.user\)/);
+  assert.match(auth, /encodeURIComponent\(pathname \+ search\)\}\$\{hash\}/);
+  const aceite = fs.readFileSync(src('app/aceite-termos/page.tsx'), 'utf8');
+  assert.match(aceite, /confirm_adult: confirmAdult, documents/);
+  assert.match(aceite, /<Alert kind="info" inline>/);
 });

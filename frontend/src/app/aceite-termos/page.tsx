@@ -3,16 +3,22 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import AuthCard from '@/components/AuthCard';
-import { Alert } from '@/components/ui';
+import { Alert, BlockError } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
 import { safeNextPath, useAuth } from '@/lib/auth';
+import { useApi } from '@/lib/hooks';
 import AccountDeletion from '@/components/AccountDeletion';
 import styles from '../cadastrar/register.module.css';
 import settingsStyles from '../configuracoes/settings.module.css';
 import { BusyButton } from '@/components/busy/Busy';
 
 // Lido no navegador: volta para a página que pediu o aceite (ex.: a reserva).
-const destination = () => safeNextPath(new URLSearchParams(window.location.search).get('proximo'));
+const destination = () => {
+  const next = new URLSearchParams(window.location.search).get('proximo');
+  return safeNextPath(next && next + window.location.hash);
+};
+
+type Shown = { text_hash: string };
 
 export default function AceiteTermosPage() {
   const router = useRouter();
@@ -23,6 +29,15 @@ export default function AceiteTermosPage() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [declined, setDeclined] = useState(false);
+  // Versões em vigor quando a tela abriu; o servidor recusa o aceite se mudarem antes do clique.
+  const terms = useApi<Shown>('/policies/terms');
+  const privacy = useApi<Shown>('/policies/privacy');
+  const cancellation = useApi<Shown>('/policies/cancellation');
+  const documents = terms.data && privacy.data && cancellation.data
+    ? { terms: terms.data.text_hash, privacy: privacy.data.text_hash, cancellation: cancellation.data.text_hash }
+    : null;
+  const loadError = terms.error || privacy.error || cancellation.error;
+  const reloadDocuments = () => { terms.reload(); privacy.reload(); cancellation.reload(); };
 
   useEffect(() => {
     if (loading) return;
@@ -35,7 +50,7 @@ export default function AceiteTermosPage() {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || !documents) return;
     setError('');
     if (!acceptTerms || !acceptPrivacy || !confirmAdult) {
       setError('Aceite os Termos de Uso, a Política de Privacidade e confirme ter 18 anos ou mais para continuar.');
@@ -43,10 +58,11 @@ export default function AceiteTermosPage() {
     }
     setBusy(true);
     try {
-      await post('/me/accept-terms', { accept_terms: acceptTerms, accept_privacy: acceptPrivacy, confirm_adult: confirmAdult });
+      await post('/me/accept-terms', { accept_terms: acceptTerms, accept_privacy: acceptPrivacy, confirm_adult: confirmAdult, documents });
       await refresh();
       router.push(destination());
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'outdated_terms') reloadDocuments();
       setError(err instanceof ApiError ? err.message : 'Não foi possível registrar o aceite. Tente novamente.');
     } finally {
       setBusy(false);
@@ -59,6 +75,7 @@ export default function AceiteTermosPage() {
       subtitle="Para fazer novas reservas, leia e aceite os documentos vigentes abaixo."
     >
       {error && <Alert kind="error">{error}</Alert>}
+      <BlockError what="os documentos vigentes" error={loadError} onRetry={reloadDocuments} />
       <form className={`stack ${styles.form}`} onSubmit={submit} noValidate>
         <div className={styles.consents}>
           <label className={settingsStyles.switchRow}>
@@ -110,7 +127,7 @@ export default function AceiteTermosPage() {
             />
           </label>
         </div>
-        <BusyButton type="submit" className="btn primary block" busy={busy} busyLabel="Salvando…" disabled={busy || !acceptTerms || !acceptPrivacy || !confirmAdult}>
+        <BusyButton type="submit" className="btn primary block" busy={busy} busyLabel="Salvando…" disabled={busy || !documents || !acceptTerms || !acceptPrivacy || !confirmAdult}>
           Li e aceito
         </BusyButton>
         <button type="button" className="btn block" disabled={busy} aria-expanded={declined} onClick={() => setDeclined((v) => !v)}>
@@ -119,8 +136,8 @@ export default function AceiteTermosPage() {
       </form>
       {declined && (
         <div className="stack">
-          <Alert kind="info">
-            Sem o aceite, não é possível fazer novas reservas nem novos pagamentos. Suas reservas confirmadas, sessões,{' '}
+          <Alert kind="info" inline>
+            Sem o aceite, não é possível fazer novas reservas. Suas reservas confirmadas, sessões,{' '}
             <Link className="link-purple" href="/suporte">suporte</Link> e reembolsos continuam disponíveis. Se preferir
             encerrar a conta, use a opção abaixo. Antes, veja suas{' '}
             <Link className="link-purple" href="/sessoes">reservas</Link>.

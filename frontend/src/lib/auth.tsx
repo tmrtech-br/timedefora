@@ -5,11 +5,13 @@ import { ApiError, get, post } from './api';
 import type { Me } from './types';
 
 // Card 655: rotas que continuam livres com aceite pendente: jogo e sessão, reservas e pagamento em andamento,
-// suporte, conta (perfil e exclusão), entrada na conta e os próprios documentos.
+// suporte, conta (perfil e exclusão), portais de proprietário e streamer (têm termos próprios), entrada na
+// conta e os próprios documentos.
 const TERMS_EXEMPT_PREFIXES = [
   '/aceite-termos', '/termos', '/privacidade', '/politica-cancelamento',
   '/jogar', '/sessoes', '/minhas-filas', '/checkout', '/pagamentos',
   '/suporte', '/notificacoes', '/perfil', '/configuracoes', '/conta-excluida',
+  '/proprietario', '/recebimentos', '/streamer', '/parceiro-streamer',
   '/entrar', '/mfa', '/verificar-email', '/recuperar-senha', '/redefinir-senha',
 ];
 
@@ -175,9 +177,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [sessionStatus, refresh]);
   useEffect(() => {
-    if (!loading && shouldRedirectToTerms(pathname, me)) {
-      router.replace(`/aceite-termos?proximo=${encodeURIComponent(pathname ?? '/')}`);
-    }
+    if (loading || !shouldRedirectToTerms(pathname, me)) return;
+    let cancelled = false;
+    // Reconsulta antes de sair da página: a sessão de jogo pode ter começado depois da última leitura.
+    get<{ authenticated: boolean; user?: Me }>('/me/session').then((s) => {
+      if (cancelled || !shouldRedirectToTerms(pathname, s.user)) return;
+      // O fragmento fica fora de `proximo`: assim o que vem depois do # nunca vai para o servidor.
+      const { search, hash } = window.location;
+      router.replace(`/aceite-termos?proximo=${encodeURIComponent(pathname + search)}${hash}`);
+    }).catch(() => { /* sem resposta, fica onde está; o backend segue recusando reserva nova */ });
+    return () => { cancelled = true; };
   }, [loading, me, pathname, router]);
   return (
     <AuthCtx.Provider value={{ me, loading, sessionStatus, sessionError, refresh, refreshUser, logout }}>

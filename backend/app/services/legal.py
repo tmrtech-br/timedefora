@@ -374,6 +374,15 @@ def terms_pending(conn, user_id: str) -> bool:
     return missing is not None
 
 
+def shown_documents_outdated(conn, shown: dict[str, str]) -> bool:
+    """True se algum documento vigente difere do que a tela mostrou (versão ou texto renderizado)."""
+    for kind in ('terms', 'privacy', 'cancellation'):
+        doc = one(conn, 'select id, version, title, body from policy_documents where kind=%s and is_current', (kind,))
+        if doc and shown.get(kind) != document_hash(doc['id'], doc['version'], doc['title'], render(conn, doc['body'])):
+            return True
+    return False
+
+
 def accept_current_terms(conn, user_id: str, ip: str | None, context: str = 'signup',
                          *, extra: dict | None = None) -> None:
     """Grava aceite idempotente das versões vigentes de termos, privacidade e cancelamento, congelando texto e hash."""

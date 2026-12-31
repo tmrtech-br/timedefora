@@ -3,7 +3,7 @@ from urllib.parse import parse_qs, urlparse
 
 from app.core.db import all_, insert, tx
 from app.services import google_oauth
-from conftest import at, login, make_user, reserve
+from conftest import accept_payload, at, login, make_user, reserve
 
 
 def _make_google_user(username: str = 'google_user'):
@@ -43,7 +43,7 @@ def test_usuario_google_sem_senha_termos_pendentes_e_aceite(world, freeze):
     assert api.post('/me/accept-terms', json={}).status_code == 422
 
     # Aceite completo libera a conta e grava policy_acceptances com context='signup'.
-    ok = api.post('/me/accept-terms', json={'accept_terms': True, 'accept_privacy': True, 'confirm_adult': True})
+    ok = api.post('/me/accept-terms', json=accept_payload(api))
     assert ok.status_code == 200, ok.text
     assert ok.json()['terms_pending'] is False
     assert api.get('/me').json()['terms_pending'] is False
@@ -63,7 +63,7 @@ def test_usuario_google_sem_senha_termos_pendentes_e_aceite(world, freeze):
     assert all(r['ip'] for r in rows)
 
     # Idempotente: chamar novamente retorna 200 sem duplicar registros.
-    again = api.post('/me/accept-terms', json={'accept_terms': True, 'accept_privacy': True, 'confirm_adult': True})
+    again = api.post('/me/accept-terms', json=accept_payload(api))
     assert again.status_code == 200
     with tx() as conn:
         count = conn.execute('select count(*) n from policy_acceptances where user_id=%s', (user['id'],)).fetchone()['n']

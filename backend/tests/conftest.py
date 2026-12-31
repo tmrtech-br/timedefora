@@ -195,6 +195,12 @@ def make_user(username='jogador1', email=None, password='SenhaForte123', roles=(
     return {**u, 'password': password}
 
 
+def accept_payload(api, **overrides) -> dict:
+    """Corpo de /me/accept-terms com os documentos que a tela mostraria agora."""
+    documents = {kind: api.get(f'/policies/{kind}').json()['text_hash'] for kind in ('terms', 'privacy', 'cancellation')}
+    return {'accept_terms': True, 'accept_privacy': True, 'confirm_adult': True, 'documents': documents, **overrides}
+
+
 def enrollment_payload(policy, password='SenhaForte123'):
     """Contrato completo do endpoint legado, agora com a mesma confirmação da adesão."""
     return {'policy_version_id': policy['id'], 'accepted': True, 'password': password,

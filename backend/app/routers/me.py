@@ -82,6 +82,7 @@ class AcceptTermsIn(BaseModel):
     accept_terms: bool = False
     accept_privacy: bool = False
     confirm_adult: bool = False
+    documents: dict[str, str] = Field(default_factory=dict)   # tipo -> text_hash exibido
 
 
 @router.post('/accept-terms')
@@ -96,14 +97,18 @@ def accept_terms(body: AcceptTermsIn, request: Request, p: Principal = Depends(c
     if errors:
         raise unprocessable('validation_error', 'Aceite os Termos de Uso, a Política de Privacidade e confirme ter 18 anos ou mais para continuar.', fields=errors)
     with tx(actor_id=p.user_id) as conn:
-        now = timeutil.now()
-        if legal.has_column(conn, 'users', 'adult_confirmed_at'):
-            conn.execute('update users set adult_confirmed_at=coalesce(adult_confirmed_at, %s) where id=%s', (now, p.user_id))
+        # Trava a conta: dois envios simultâneos não gravam aceites repetidos.
+        user = one(conn, 'select to_jsonb(u) as data from users u where id=%s for update', (p.user_id,))['data']
+        if legal.shown_documents_outdated(conn, body.documents):
+            raise conflict('outdated_terms', 'Os documentos mudaram. Leia a versão atual e aceite novamente.')
+        if 'adult_confirmed_at' in user and user['adult_confirmed_at'] is None:
+            conn.execute('update users set adult_confirmed_at=%s where id=%s', (timeutil.now(), p.user_id))
+            audit_event(conn, 'user.adult_confirmed', 'users', p.user_id, details={'source': 'accept_terms'})
         previous = one(conn, '''select 1 from policy_acceptances a join policy_documents d on d.id=a.policy_id
                                 where a.user_id=%s and d.kind in ('terms','privacy') limit 1''', (p.user_id,))
         legal.accept_current_terms(conn, p.user_id, client_ip(request), context='update' if previous else 'signup',
                                    extra={'adult_confirmed': True})
-        audit_event(conn, 'user.adult_confirmed', 'users', p.user_id, details={'source': 'accept_terms'})
+        audit_event(conn, 'user.terms_accepted', 'users', p.user_id, details={'documents': body.documents})
     return {'ok': True, 'terms_pending': False, 'adult_confirmed': True}
 
 

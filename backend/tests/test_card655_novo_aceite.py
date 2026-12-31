@@ -1,12 +1,12 @@
 """Card 655 (pacote 1): conta com senha também aceita a versão vigente; só reserva nova é impedida."""
+from datetime import timedelta
+
 import pytest
 
 from app.core.db import all_, one, tx
+from app.core import timeutil
 from app.services import legal
-from conftest import admin_api, at, login, make_user, reserve
-
-ACCEPT = {'accept_terms': True, 'accept_privacy': True, 'confirm_adult': True}
-
+from conftest import Api, accept_payload, admin_api, at, login, make_user, reserve
 
 @pytest.fixture(autouse=True)
 def _restore_policies():
@@ -51,7 +51,7 @@ def test_conta_com_senha_reaceita_os_tres_documentos(world, freeze):
     assert api.get('/me/reservations').status_code == 200
     assert api.get('/me/deletion-eligibility').status_code == 200
 
-    assert api.post('/me/accept-terms', json=ACCEPT).status_code == 200
+    assert api.post('/me/accept-terms', json=accept_payload(api)).status_code == 200
     rows = _rows(user['id'])
     # privacidade não mudou: o aceite anterior continua valendo e não é duplicado
     assert [(r['kind'], r['version']) for r in rows] == [('cancellation', '655.1'), ('terms', '655.1')]
@@ -85,3 +85,40 @@ def test_equipe_so_e_cobrada_ao_reservar_e_conta_excluida_nao_fica_pendente(worl
     with tx() as conn:
         conn.execute('update users set deleted_at=now() where id=%s', (staff['id'],))
         assert legal.terms_pending(conn, staff['id']) is False
+
+
+@pytest.mark.parametrize('status, starts_in, expected', [
+    ('confirmed', 29, True), ('confirmed', 31, False), ('needs_resolution', -5, True), ('pending_payment', -5, False),
+])
+def test_janela_da_sessao_em_andamento(world, freeze, status, starts_in, expected):
+    freeze(at(2, 8))
+    api = login(make_user('janela655'))
+    rid = reserve(api, world, 10).json()['id']
+    start = timeutil.now() + timedelta(minutes=starts_in)
+    with tx() as conn:
+        conn.execute('update reservations set status=%s, starts_at=%s, ends_at=%s, blocked_until=%s where id=%s',
+                     (status, start, start + timedelta(minutes=10), start + timedelta(minutes=10), rid))
+    _publish('terms', '655.4')
+    assert api.get('/me').json()['active_session'] is expected
+
+
+def test_documento_que_mudou_depois_de_exibido_nao_e_aceito(world):
+    user = make_user('mudou655')
+    api = login(user)
+    _publish('terms', '655.5')
+    shown = accept_payload(api)
+    _publish('terms', '655.6')
+    refused = api.post('/me/accept-terms', json=shown)
+    assert refused.status_code == 409 and refused.json()['code'] == 'outdated_terms'
+    assert api.post('/me/accept-terms', json={**shown, 'documents': {}}).status_code == 409
+    assert _rows(user['id']) == []
+    assert api.post('/me/accept-terms', json=accept_payload(api)).status_code == 200
+    with tx() as conn:
+        assert one(conn, "select 1 from audit_logs where action='user.terms_accepted' and actor_user_id=%s", (user['id'],))
+
+
+def test_aceite_exige_sessao_e_token_csrf(world):
+    api = login(make_user('csrf655'))
+    body = accept_payload(api)
+    assert Api().post('/me/accept-terms', json=body).status_code == 401
+    assert api.c.post('/api/me/accept-terms', json=body).status_code == 403
