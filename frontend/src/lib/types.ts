@@ -12,6 +12,7 @@ export type Me = {
   adult_confirmed?: boolean;
   terms_pending?: boolean;
   active_session?: boolean;
+  owner_interest_at?: string | null;
   maintenance_access?: boolean; admin_mfa_required?: boolean;
   permission_overrides?: Record<string, boolean>;
   unread_notifications: number; marketing_opt_in: boolean; created_at: string;

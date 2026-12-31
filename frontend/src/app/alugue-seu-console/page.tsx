@@ -66,6 +66,8 @@ export default function RentYourConsole() {
   const monthly = share === null ? null : Math.round(hours * 30 * price * 100 * (share / 100));
   const owner = me?.roles.includes('owner');
   const staff = isStaff(me);
+  // Card 675: interesse ja gravado na conta leva direto para a adesao, sem pedir novo clique.
+  const registered = state === 'already' || (state === 'idle' && !owner && !staff && Boolean(me?.owner_interest_at));
 
   async function interest() {
     setState('busy'); setError('');
@@ -83,7 +85,7 @@ export default function RentYourConsole() {
     : !me
       ? <Link className="rent-cta-btn" href="/cadastrar?alugar=1">Tenho interesse <ArrowRight size={18} aria-hidden /></Link>
       : staff ? null
-        : state === 'done' || state === 'already'
+        : state === 'done' || registered
           ? <Link className="rent-cta-btn" href="/proprietario">Começar a adesão agora <ArrowRight size={18} aria-hidden /></Link>
           : <BusyButton className="rent-cta-btn" busy={state === 'busy'} busyLabel="Enviando…" disabled={state === 'busy'} onClick={interest}>Tenho interesse <ArrowRight size={18} aria-hidden /></BusyButton>;
 
@@ -96,7 +98,7 @@ export default function RentYourConsole() {
           <p>Alugue o tempo ocioso do seu PlayStation para jogadores de todo o Brasil. Você escolhe quando, quais jogos e quanto cobrar. {share === null ? 'Você recebe uma parte de cada sessão, por Pix.' : <>Você recebe <b>{pct(share)}</b> de cada sessão, por Pix.</>}</p>
           <div className="rent-hero-actions">{cta}<a className="btn-ghost" href="#como-funciona">Como funciona</a></div>
           {state === 'done' && <Alert kind="ok">Recebemos seu interesse! Nossa equipe foi avisada por e-mail. Você já pode aderir pelo portal.</Alert>}
-          {state === 'already' && <Alert kind="info">Seu interesse já estava registrado. Continue pela adesão no portal.</Alert>}
+          {registered && <Alert kind="info">Seu interesse já estava registrado. Continue pela adesão no portal.</Alert>}
           {error && <Alert kind="error">{error}</Alert>}
           {staff && <Alert kind="info">Contas da equipe não participam do programa. Use uma conta pessoal para aderir.</Alert>}
           <ul className="rent-hero-proof">

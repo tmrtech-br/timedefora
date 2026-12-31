@@ -181,7 +181,7 @@ function ApplicationDetail({ id, rows, onOpen, onStreamer, onClose, onChanged }:
     {msg}{askDialog}
     {row && <>
       {Boolean(row.owner_match_labels?.length) && <Alert inline kind="warn">Possível conflito: coincide com proprietário de console ({row.owner_match_labels!.join(', ')}). Confira antes de aprovar.</Alert>}
-      {row.owner_interest_at && <Alert inline kind="info">Também tem interesse em alugar o console (registrado em {dateTime(row.owner_interest_at)}). Nada foi liberado.</Alert>}
+      {row.owner_interest_at && <Alert inline kind="info">Também tem interesse em alugar o console (registrado em {dateTime(row.owner_interest_at)}). A pessoa pode concluir a adesão sozinha pelo portal.</Alert>}
       {row.status === 'approved' && !orphan(row) && <Alert inline kind="info">Cadastro criado. O convite é enviado pela aba Parceiros, depois de definir comissão e cupom.</Alert>}
       {orphan(row) && <Alert inline kind="warn">{row.conflict
         ? <><b>Cadastro excluído.</b> Já existe outro cadastro com o mesmo {row.conflict.by}: {row.conflict.name}.</>
