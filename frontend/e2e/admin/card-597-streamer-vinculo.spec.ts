@@ -90,6 +90,9 @@ for (const width of [1280, 390]) {
     await page.getByRole('button', { name: 'Vincular minha conta' }).click();
     const accept = page.getByRole('button', { name: 'Aceitar os termos' });
     await expect(accept).toBeDisabled();
+    // Termos compactos: coluna de leitura (~75 caracteres) e aceite de cada cláusula com área de toque visível.
+    expect((await page.locator('.streamer-terms').boundingBox())!.width).toBeLessThanOrEqual(600);
+    expect((await page.locator('.enroll-accept > label').first().boundingBox())!.height).toBeGreaterThanOrEqual(42);
     for (const clause of await page.getByRole('switch', { name: 'Li e aceito esta cláusula' }).all()) await clause.check();
     await page.locator('input[autocomplete="current-password"]').fill('SenhaForte123');
     await page.screenshot({ path: `test-results/streamer-termos-${width}.png`, fullPage: true });
