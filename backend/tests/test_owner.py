@@ -667,6 +667,8 @@ def test_diagnostico_recusa_com_sessao_ativa_e_aceita_sem_sessao(world, freeze):
 
 def test_cadastro_novo_console_proprietario_aceita_apenas_ps5():
     api, user = _owner('dono_ps5')
+    with tx() as conn:
+        add_pix(conn, user['id'])
     existing_ps4 = _create_existing_ps4_console(user['id'], 'PS4-LEG-01', 'PS4 Existente')
 
     rejected = api.post('/owner/consoles', json={'code': 'PS4-NEW-01', 'name': 'PS4 Novo', 'platform_code': 'PS4'})

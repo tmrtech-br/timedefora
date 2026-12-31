@@ -19,15 +19,15 @@ test('S3: perfis, menus do portal, entrada única na barra lateral e sem piscar 
 
   assert.deepEqual(
     portalMenuItems('streamer').map((m) => m.label),
-    ['Resumo cupons', 'Configurações bancárias', 'Suporte'],
+    ['Resumo cupons', 'Configurações de recebimento', 'Suporte'],
   );
   assert.deepEqual(
     portalMenuItems('owner').map((m) => m.label),
-    ['Resumo aluguel', 'Cadastro', 'Configurações bancárias', 'Suporte', 'Ajuda'],
+    ['Resumo aluguel', 'Cadastro', 'Configurações de recebimento', 'Suporte', 'Ajuda'],
   );
   assert.deepEqual(
     portalMenuItems('dual').map((m) => m.label),
-    ['Resumo', 'Cadastro', 'Configurações bancárias', 'Suporte', 'Ajuda'],
+    ['Resumo', 'Cadastro', 'Configurações de recebimento', 'Suporte', 'Ajuda'],
   );
 
   assert.deepEqual(
@@ -226,7 +226,7 @@ test('S3/S4: isolamento do portal, saldos sem filtro (M1), tabela acessível (M3
   assert.match(ownerDashSrc, /<MyPayouts title="Meus repasses do aluguel"/);
   assert.doesNotMatch(stripeSrc, /<MyPayouts/);
   assert.match(stripeSrc, /Seus repasses ficam no fim do/);
-  // S2b: Configurações bancárias consulta /streamer/pix (sem texto antigo "Cadastrada pela equipe Time de Fora").
+  // S2b: Configurações de recebimento consulta /streamer/pix (sem texto antigo "Cadastrada pela equipe Time de Fora").
   assert.match(stripeSrc, /'\/streamer\/pix'/);
   assert.doesNotMatch(stripeSrc, /Cadastrada pela equipe Time de Fora/);
   // M1: busca /streamer/summary sem de/ate para saldos.

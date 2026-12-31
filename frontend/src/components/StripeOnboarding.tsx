@@ -558,7 +558,7 @@ type PayoutSetupProps = {
   onGoSummary?: () => void;
 };
 
-/** Card 597: tela de recebimento usada nas Configurações bancárias (proprietário e streamer) e em /recebimentos. */
+/** Card 597: tela de recebimento usada nas Configurações de recebimento (proprietário e streamer) e em /recebimentos. */
 export function PayoutSetup({
   showPix = false,
   readOnly = false,

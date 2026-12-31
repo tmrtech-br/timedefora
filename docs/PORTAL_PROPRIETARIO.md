@@ -16,7 +16,9 @@ Em **Sessões e incidentes**, associe o incidente à reserva. Para locação de 
 
 Cadastre o console, a conta PSN e os jogos no portal. A conta PSN pode ser cadastrada primeiro. Depois que houver um PlayStation com agente autorizado, associe-o à conta e conclua o vínculo pelo login Sony. Selecione a conta para solicitar o vínculo com o console. Use um jogo publicado para cadastrar as janelas ou crie um rascunho para a equipe revisar. Cadastre a tarifa por minuto ou por hora. A equipe valida a conexão, revisa licenças e publica o console.
 
-Em **Configurações bancárias** (`#recebimento`), cadastre sua chave Pix (obrigatória para publicar o console). O portal exibe somente o destino mascarado. Destinos bancários cadastrados anteriormente continuam preservados e pagáveis pelo admin, mas novos cadastros aceitam somente Pix. O dashboard apresenta tempo alugado, sessões realizadas, histórico e situação da apuração.
+O cadastro de um console novo só abre com o recebimento configurado: chave Pix sempre e, quando o Stripe está habilitado para a conta, cadastro Stripe ativo. Sem isso, `POST /owner/consoles` responde `409 payout_setup_required` e a tela lista o que falta. Consoles já cadastrados não mudam.
+
+Em **Configurações de recebimento** (`#recebimento`), cadastre sua chave Pix (obrigatória para publicar o console). O portal exibe somente o destino mascarado. Destinos bancários cadastrados anteriormente continuam preservados e pagáveis pelo admin, mas novos cadastros aceitam somente Pix. O dashboard apresenta tempo alugado, sessões realizadas, histórico e situação da apuração.
 
 ## Contratos de API
 

@@ -142,7 +142,7 @@ function Config() {
           </p>
           {returnToOwner && me.roles.includes('owner') && <SettingsMfaRecovery enabled={me.mfa_enabled} verified={me.mfa_verified} />}
           {returnToBanking && me.mfa_enabled && me.mfa_verified && (
-            <div><Link className="btn primary" href={returnToBanking}>Voltar para Configurações bancárias</Link></div>
+            <div><Link className="btn primary" href={returnToBanking}>Voltar para Configurações de recebimento</Link></div>
           )}
           {me.mfa_enabled ? <>
             <div><span className="pill green">Ativa</span></div>

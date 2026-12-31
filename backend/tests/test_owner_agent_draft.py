@@ -3,7 +3,7 @@ import pytest
 
 from app.core import security
 from app.core.db import insert, tx
-from conftest import admin_api
+from conftest import add_pix, admin_api
 from test_owner import _create_existing_ps4_console, _owner
 
 
@@ -171,6 +171,8 @@ def _enable_psapp(on=True):
 
 def _gate_console(api, user, platform, code):
     if platform == 'PS5':
+        with tx() as conn:
+            add_pix(conn, user['id'])
         cid = api.post('/owner/consoles', json={'code': code, 'name': f'{platform} gate', 'platform_code': 'PS5'}).json()['id']
     else:
         cid = str(_create_existing_ps4_console(user['id'], code, 'PS4 gate')['id'])
