@@ -2655,8 +2655,9 @@ def admin_cancel(rid: uuid.UUID, body: AdminCancelIn, background: BackgroundTask
             owner_settlements.refresh(conn, rid)
         else:
             scheduling.release_reservation(conn, r, 'cancelled', body.reason, p.user_id)
-        pay, refundable = refund_policy.balance(conn, r)   # reposição devolve pela venda original, só o saldo
-        if body.refund and refundable:
+        # reposição devolve pela venda original, só o saldo
+        pay, refundable = refund_policy.balance(conn, r) if body.refund else (None, 0)
+        if refundable:
             payments.create_refund(conn, pay['id'], refundable, body.reason, p.user_id)
         notifications.notify(conn, str(r['user_id']), 'reservation_cancelled', {'codigo': r['code']}, dedupe=f'admin_cancel:{rid}', link='/sessoes')
         audit_event(conn, 'reservation.admin_cancel', 'reservations', rid, reason=body.reason, details={'refund': body.refund})
