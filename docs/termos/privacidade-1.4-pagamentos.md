@@ -32,3 +32,12 @@ Acrescentar à tabela:
 ## Operadores de pagamento (substitui a cláusula C do texto do jurídico)
 
 Os dados de pagamento são tratados pelos intermediadores Mercado Pago e Stripe, cada um como operador ou controlador independente conforme a sua função, com transferência internacional quando aplicável. Enquanto o Stripe estiver em ambiente de teste, nenhum dinheiro é movimentado por ele, mas os dados informados no cadastro de recebimento (como nome, sobrenome e e-mail) são dados reais e são tratados por ele. Passando o Stripe à operação real, esta Política continua valendo e a mudança será avisada antes na Plataforma. A entrada de novo operador de pagamento será comunicada nesta Política antes do início do tratamento. Dúvidas e pedidos: {email_privacidade}.
+
+
+## Rascunho complementar — dados do pagador (não publicado)
+
+Ao pagar uma reserva, tratamos os dados necessários para identificar a transação e acompanhar seu valor, meio, situação, confirmação, devoluções e contestações. Conforme o meio e o provedor, podem ser necessários nome, e-mail e informações de pagamento; confirmar os campos efetivamente coletados em cada fluxo antes da publicação. Não armazenamos dados completos de cartão.
+
+O provedor aplicável recebe os dados necessários ao processamento e pode tratá-los para segurança, prevenção a fraudes e cumprimento de obrigações legais. Quando utilizado, o Stripe trata os dados conforme sua [Política de Privacidade](https://stripe.com/br/privacy); suas funções de controlador ou operador dependem da atividade. A transferência internacional, quando aplicável, deve observar as salvaguardas legais. [CONFIRMAR: entidade contratada, países, salvaguardas e fluxos reais de coleta.]
+
+Os dados são conservados pelo tempo necessário às finalidades e às obrigações aplicáveis; [CONFIRMAR: prazos por categoria e canal do controlador]. O titular pode solicitar ao controlador confirmação, acesso, correção e os demais direitos previstos na LGPD, observadas as condições legais. Consulte também a [ANPD](https://www.gov.br/anpd/pt-br/assuntos/titular-de-dados). Revisão jurídica e validação operacional são necessárias antes da publicação.

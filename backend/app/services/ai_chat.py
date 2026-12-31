@@ -76,7 +76,7 @@ def _fmt_pct(bps: int) -> str:
 def guide(settings: dict) -> str:
     from .settings_store import DEFAULTS
     g = lambda k: settings.get(k, DEFAULTS.get(k))
-    payment_methods = 'Pix ou cartão (via Mercado Pago)' if g('card_payments_enabled') is True else 'somente Pix (copia e cola ou QR, via Mercado Pago)'
+    payment_methods = 'Pix ou cartão, conforme as opções apresentadas no pagamento' if g('card_payments_enabled') is True else 'somente Pix (copia e cola ou QR)'
     return _GUIDE.format(
         hold=g('hold_minutes'),
         refund=g('cancel_full_refund_min_minutes_before'),
