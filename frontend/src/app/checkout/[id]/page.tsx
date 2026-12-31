@@ -23,7 +23,7 @@ import styles from './checkout.module.css';
 const PROVIDERS = {
   mercadopago: {
     seal: 'Processado por Mercado Pago', logo: '/assets/mercado-pago.svg', page: 'o Mercado Pago',
-    note: (card: boolean) => `O pagamento ${card ? 'é processado' : 'por Pix é processado'} pelo Mercado Pago.${card ? ' A timedefora não guarda os dados do seu cartão.' : ''}`,
+    note: (cardEnabled: boolean) => `O pagamento ${cardEnabled ? 'é processado' : 'por Pix é processado'} pelo Mercado Pago.${cardEnabled ? ' A timedefora não guarda os dados do seu cartão.' : ''}`,
   },
   stripe: {
     seal: 'Processado por Stripe (ambiente de teste)', logo: null, page: 'o Stripe',

@@ -154,7 +154,7 @@ def test_checkout_rechecks_after_provider_call():
     scheduling.physical_slot_available.side_effect = [True, False]
     provider = Mock(name='provider')
     provider.create_checkout.return_value = {'checkout_url': 'url', 'preference_id': 'pref'}
-    ns = load('payments.py', ['start_checkout'], {
+    ns = load('payments.py', ['checkout_provider', 'start_checkout'], {
         'tx': lambda: nullcontext(conn), 'maintenance': Mock(), 'scheduling': scheduling, 'legal': Mock(),
         'timeutil': SimpleNamespace(now=lambda: NOW), 'conflict': lambda code, *a: RuntimeError(code),
         'get_provider': lambda *a: provider, 'get_settings': Mock(), 'insert': Mock(return_value={'id': 'p'}),
