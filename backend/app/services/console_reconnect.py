@@ -194,6 +194,8 @@ def _apply_console(session_id, data, observed_at):
     """Inclui quedas já recuperadas entre duas consultas, sem repetir crédito."""
     from . import profile_guard
     from .console_error_guard import report_inconclusive
+    if isinstance(data, dict) and '_outage_source' in data:
+        data = {key: value for key, value in data.items() if key != '_outage_source'}
     report_inconclusive(session_id, data)
     if isinstance(data, dict):
         if data.get('ps5_wrong_game') == str(session_id):
@@ -229,7 +231,24 @@ def _apply_console(session_id, data, observed_at):
                 reservation = conn.execute('select player_count from reservations where id=%s',
                                            (s['reservation_id'],)).fetchone()
                 multiplayer = bool(reservation and reservation['player_count'] == 2)
-            status = billing_status(data, session_id, multiplayer=multiplayer)
+            since = s.get('console_down_since')
+            if (multiplayer and since and isinstance(evidence, dict) and evidence.get('result') == 'erro_confirmado'
+                    and not conn.execute('''select 1 from session_events where session_id=%s
+                        and event_type='console_guard_error_during_outage' and details->>'since'=%s limit 1''',
+                                         (session_id, since.isoformat())).fetchone()):
+                from . import sessions
+                sessions._event(conn, session_id, 'console_guard_error_during_outage', {'since': since.isoformat()})
+            guest_recovery = bool(multiplayer and since and conn.execute('''select 1 from session_events ev
+                where ev.session_id=%s and ev.event_type='console_disconnected'
+                  and ev.details->>'since'=%s and ev.details->>'source'='guest'
+                  and not exists (select 1 from session_events error where error.session_id=ev.session_id
+                    and error.event_type='console_guard_error_during_outage'
+                    and error.details->>'since'=ev.details->>'since' and error.id>ev.id)
+                limit 1''', (session_id, since.isoformat())).fetchone())
+            status = billing_status(data, session_id, multiplayer=multiplayer, guest_recovery=guest_recovery)
+            if (status and multiplayer and data.get('guest_seat_state') == 'lost'
+                    and not (isinstance(evidence, dict) and evidence.get('result') == 'erro_confirmado')):
+                status = {**status, '_outage_source': 'guest'}
             if status is not None:
                 _apply_status(session_id, status, observed_at, existing_conn=conn)
             return
@@ -339,7 +358,8 @@ def _apply_status(session_id, data, observed_at, *, sequence=None, historical=Fa
             s = conn.execute('update game_sessions set console_down_since=%s, console_reconnect_deadline=%s where id=%s returning *',
                              (start, deadline, s['id'])).fetchone()
             log.info('event=console.recuperacao etapa=reconnecting')
-            sessions._event(conn, s['id'], 'console_disconnected', {'since': start.isoformat(), 'deadline': deadline.isoformat()})
+            sessions._event(conn, s['id'], 'console_disconnected', {'since': start.isoformat(), 'deadline': deadline.isoformat(),
+                'source': 'guest' if data.get('_outage_source') == 'guest' else 'console'})
             notifications.notify(conn, str(s['user_id']), 'console_reconnecting', {'prazo': timeutil.fmt_time(deadline)},
                 dedupe=f"console_down:{s['id']}:{start.isoformat()}", link=f"/jogar/{s['id']}")
         if s['console_down_since'] and sequence is not None:
@@ -592,24 +612,36 @@ def resolve_console_outages(n):
     with tx() as conn:
         rows = conn.execute("select id from game_sessions where status='active' and console_down_since is not null").fetchall()
     for row in rows:
-        with tx() as conn:
-            s = lock_session(conn, row['id'], skip_locked=True)
-            if s and s['status'] == 'active' and s.get('console_agent_video_at'):
-                finish_player_recovery(conn, s, n)
-                continue
-            if s and s['status'] == 'active' and s['console_down_since'] and (
-                    n >= s['console_reconnect_deadline'] or must_release(conn, s, n)):
-                boundary = failure_boundary(conn, s)
-                failed = conn.execute('''select details from session_events where session_id=%s
-                    and event_type='console_status_failed'
-                    and (details->>'requested_at')::timestamptz >= %s
-                    order by created_at desc limit 1''', (s['id'], boundary)).fetchone()
-                observed = s['console_observed_at'] and s['console_observed_at'] >= boundary
-                if not observed and not failed and n < boundary + timedelta(seconds=FINAL_OBSERVATION_GRACE):
+        try:
+            with tx() as conn:
+                s = lock_session(conn, row['id'], skip_locked=True)
+                if s and s['status'] == 'active' and s.get('console_agent_video_at'):
+                    finish_player_recovery(conn, s, n)
                     continue
-                _log_end(s, 'agent_down' if observed else 'query_failed' if failed else 'wait_ceiling',
-                         s['console_observed_at'])
-                sessions.end_session(conn, s, 'failure')
+                if s and s['status'] == 'active' and s['console_down_since'] and (
+                        n >= s['console_reconnect_deadline'] or must_release(conn, s, n)):
+                    boundary = failure_boundary(conn, s)
+                    failed = conn.execute('''select details from session_events where session_id=%s
+                        and event_type='console_status_failed'
+                        and (details->>'requested_at')::timestamptz >= %s
+                        order by created_at desc limit 1''', (s['id'], boundary)).fetchone()
+                    observed = s['console_observed_at'] and s['console_observed_at'] >= boundary
+                    if not observed and not failed and n < boundary + timedelta(seconds=FINAL_OBSERVATION_GRACE):
+                        continue
+                    _log_end(s, 'agent_down' if observed else 'query_failed' if failed else 'wait_ceiling',
+                             s['console_observed_at'])
+                    sessions.end_session(conn, s, 'failure')
+        except Exception as error:
+            log.error('Falha ao resolver queda (%s); demais sessões continuam.', type(error).__name__)
+            try:
+                from . import preparation
+                with tx() as conn:
+                    preparation.notify_staff(conn, 'staff_incident', {
+                        'incidente': 'Falha na recuperação automática',
+                        'detalhe': f"Verificar sessão {row['id']}; a recuperação será repetida."},
+                        dedupe=f"outage-worker:{row['id']}", link='/admin/sessoes')
+            except Exception as error:
+                log.error('Não foi possível registrar alerta de recuperação (%s).', type(error).__name__)
     return bool(rows)
 
 

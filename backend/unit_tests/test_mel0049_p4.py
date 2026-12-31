@@ -83,6 +83,17 @@ def test_unexpected_and_transient_failures_are_not_swallowed(monkeypatch, error)
         recovery.refund_multiplayer_failure(conn, {'id': 'r', 'player_count': 2})
 
 
+def test_transient_application_error_is_not_swallowed(monkeypatch):
+    from app.core.errors import AppError
+    monkeypatch.setattr(recovery, 'lock_reservation', lambda conn, r: r)
+    monkeypatch.setattr(recovery, 'eligibility', lambda *args: {'payment_id': 'p', 'refund_cents': 100})
+    def fail(*args): raise AppError(503, 'schedule_busy', 'Agenda ocupada')
+    monkeypatch.setattr(recovery.payments, 'create_refund', fail)
+    with pytest.raises(AppError, match='Agenda ocupada'):
+        recovery.refund_multiplayer_failure(SimpleNamespace(execute=lambda *args: None, transaction=nullcontext),
+                                           {'id': 'r', 'player_count': 2})
+
+
 def test_free_unserved_reservation_is_cancelled_and_escalated_without_restoring_redeemed_coupon(monkeypatch):
     from app.services import preparation
     r = {'id': 'r', 'code': 'R', 'console_id': 'c', 'user_id': 'u', 'player_count': 2,
@@ -225,8 +236,11 @@ def test_session_refunds_only_platform_failure(monkeypatch, reason, automatic, e
     assert bool(calls) is expected
 
 
-@pytest.mark.parametrize('reason', ['time_up', 'user_ended'])
-def test_multiplayer_outage_credit_is_automatic_on_normal_end(monkeypatch, reason):
+@pytest.mark.parametrize(('reason', 'automatic', 'expected'), [
+    ('time_up', True, True), ('user_ended', True, True),
+    ('admin', False, False), ('admin', True, True),
+])
+def test_multiplayer_outage_credit_is_automatic_on_normal_end(monkeypatch, reason, automatic, expected):
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
     s = {'id': 's', 'reservation_id': 'r', 'console_id': 'c', 'user_id': 'u', 'status': 'active',
          'direct_only_sale': False, 'uncredited_seconds': 120}
@@ -250,8 +264,8 @@ def test_multiplayer_outage_credit_is_automatic_on_normal_end(monkeypatch, reaso
             elif sql.startswith('select r.code, g.title'): row = {'code': 'R', 'title': 'J'}
             else: row = None
             return SimpleNamespace(rowcount=1, fetchone=lambda: row)
-    sessions.end_session(Conn(), s, reason)
-    assert calls == ['r']
+    sessions.end_session(Conn(), s, reason, automatic_multiplayer_refund=automatic)
+    assert bool(calls) is expected
 
 
 def test_direct_multiplayer_failure_completes_full_refund(monkeypatch):
@@ -315,9 +329,10 @@ def test_unserved_multiplayer_requests_refund(monkeypatch):
     monkeypatch.setattr(recovery, 'refund_multiplayer_failure', lambda conn, r: calls.append(r['id']))
     r = {'id': 'r', 'console_id': 'c', 'user_id': 'u', 'code': 'R', 'player_count': 2}
     class Conn:
+        def transaction(self): return nullcontext()
         def execute(self, sql, args=()):
-            rows = [r] if 'update reservations r set status=' in sql else []
-            return SimpleNamespace(fetchall=lambda: rows)
+            rows = [r] if 'select r.* from reservations r' in sql else []
+            return SimpleNamespace(fetchall=lambda: rows, fetchone=lambda: r)
     assert worker._end_expired_sessions(Conn(), datetime(2026, 1, 1, tzinfo=timezone.utc)) == 1
     assert calls == ['r']
 

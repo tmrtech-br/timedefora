@@ -505,7 +505,7 @@ def test_admin_decide_ends_active_session_on_approve_and_refreshes_settlement(mo
             return {'id': pid, 'amount_cents': 2500, 'status': 'approved'}
         return None
 
-    fake_conn = SimpleNamespace(execute=lambda *a: SimpleNamespace(fetchone=lambda: None))
+    fake_conn = SimpleNamespace(execute=lambda *a: SimpleNamespace(fetchone=lambda: {'n': 0}))
     monkeypatch.setattr(admin, 'tx', lambda *args: nullcontext(fake_conn))
     monkeypatch.setattr(admin, 'one', fake_one)
     monkeypatch.setattr(admin.sessions, 'end_session', lambda conn, s, reason, **kwargs: ended.append((s['id'], reason)))
