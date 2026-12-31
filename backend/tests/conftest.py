@@ -176,7 +176,8 @@ class Api:
         return self.c.request('DELETE', url, headers=self._h(headers), json=body, **kw)
 
 
-def make_user(username='jogador1', email=None, password='SenhaForte123', roles=('client',), verified=True) -> dict:
+def make_user(username='jogador1', email=None, password='SenhaForte123', roles=('client',), verified=True,
+              accept_terms=True) -> dict:
     username = username if len(username) >= 3 else username + '_jg'
     email = email or f'{username.lower()}@teste.com'
     with tx() as conn:
@@ -188,6 +189,9 @@ def make_user(username='jogador1', email=None, password='SenhaForte123', roles=(
         for r in roles:
             conn.execute('insert into role_assignments(user_id, role_id) select %s, id from roles where code=%s', (u['id'], r))
         conn.execute('insert into notification_preferences(user_id) values (%s)', (u['id'],))
+        if accept_terms:   # card 655: como no cadastro real, a conta já aceitou os termos vigentes
+            conn.execute('''insert into policy_acceptances(user_id, policy_id, context)
+                select %s, id, 'signup' from policy_documents where kind in ('terms','privacy') and is_current''', (u['id'],))
     return {**u, 'password': password}
 
 

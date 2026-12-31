@@ -1,0 +1,87 @@
+"""Card 655 (pacote 1): conta com senha também aceita a versão vigente; só reserva nova é impedida."""
+import pytest
+
+from app.core.db import all_, one, tx
+from app.services import legal
+from conftest import admin_api, at, login, make_user, reserve
+
+ACCEPT = {'accept_terms': True, 'accept_privacy': True, 'confirm_adult': True}
+
+
+@pytest.fixture(autouse=True)
+def _restore_policies():
+    """policy_documents não é limpa entre testes: desfaz as versões publicadas aqui."""
+    with tx() as conn:
+        current = [r['id'] for r in all_(conn, 'select id from policy_documents where is_current')]
+    yield
+    with tx() as conn:
+        conn.execute("""delete from policy_acceptances where policy_id in
+                        (select id from policy_documents where version like '655.%%')""")
+        conn.execute("delete from policy_documents where version like '655.%%'")
+        conn.execute('update policy_documents set is_current=true where id = any(%s)', (current,))
+
+
+def _publish(kind: str, version: str) -> None:
+    with tx() as conn:
+        old = one(conn, 'select title, body from policy_documents where kind=%s and is_current', (kind,))
+        conn.execute('update policy_documents set is_current=false where kind=%s', (kind,))
+        conn.execute('''insert into policy_documents(kind, version, title, body, is_current, published_at)
+            values (%s, %s, %s, %s, true, now())''', (kind, version, old['title'], old['body']))
+
+
+def _rows(user_id):
+    with tx() as conn:
+        return all_(conn, '''select d.kind, d.version, a.context, a.ip, a.accepted_at, a.details
+                             from policy_acceptances a join policy_documents d on d.id=a.policy_id
+                             where a.user_id=%s and a.context='update' order by d.kind''', (user_id,))
+
+
+def test_conta_com_senha_reaceita_os_tres_documentos(world, freeze):
+    freeze(at(2, 8))
+    user = make_user('senha655')
+    api = login(user)
+    assert api.get('/me').json()['terms_pending'] is False
+    _publish('terms', '655.1')
+    _publish('cancellation', '655.1')
+
+    me = api.get('/me').json()
+    assert me['terms_pending'] is True and me['active_session'] is False
+    blocked = reserve(api, world, 10)
+    assert blocked.status_code == 403 and blocked.json()['code'] == 'terms_required'
+    assert api.get('/me/reservations').status_code == 200
+    assert api.get('/me/deletion-eligibility').status_code == 200
+
+    assert api.post('/me/accept-terms', json=ACCEPT).status_code == 200
+    rows = _rows(user['id'])
+    # privacidade não mudou: o aceite anterior continua valendo e não é duplicado
+    assert [(r['kind'], r['version']) for r in rows] == [('cancellation', '655.1'), ('terms', '655.1')]
+    for row in rows:
+        assert row['ip'] and row['accepted_at']
+        assert row['details']['body'] and row['details']['text_hash'] and row['details']['version'] == '655.1'
+    assert api.get('/me').json()['terms_pending'] is False
+    assert reserve(api, world, 10).status_code == 201
+
+
+def test_sessao_em_andamento_e_marcada_para_o_site_nao_redirecionar(world, freeze):
+    freeze(at(2, 8))
+    user = make_user('sessao655')
+    api = login(user)
+    created = reserve(api, world, 10)
+    assert created.status_code == 201, created.text
+    with tx() as conn:
+        conn.execute("update reservations set status='active' where id=%s", (created.json()['id'],))
+    _publish('terms', '655.2')
+    me = api.get('/me').json()
+    assert me['terms_pending'] is True and me['active_session'] is True
+
+
+def test_equipe_so_e_cobrada_ao_reservar_e_conta_excluida_nao_fica_pendente(world, freeze):
+    freeze(at(2, 8))
+    admin, staff = admin_api('equipe655')
+    _publish('privacy', '655.3')
+    assert admin.get('/admin/policies').status_code == 200
+    blocked = reserve(admin, world, 10)
+    assert blocked.status_code == 403 and blocked.json()['code'] == 'terms_required'
+    with tx() as conn:
+        conn.execute('update users set deleted_at=now() where id=%s', (staff['id'],))
+        assert legal.terms_pending(conn, staff['id']) is False

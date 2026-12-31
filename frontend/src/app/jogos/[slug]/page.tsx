@@ -231,7 +231,13 @@ export default function GamePage() {
       if (mode === 'queue' && queueDate) body.date = queueDate;
       const r = await post<Reservation>('/reservations', body);
       router.push(`/checkout/${r.id}`);
-    } catch (e) { setErr(e instanceof ApiError ? e.message : 'Erro ao reservar.'); reload(); }
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'terms_required') {
+        await refreshAuth();
+        return router.push(`/aceite-termos?proximo=/jogos/${slug}`);
+      }
+      setErr(e instanceof ApiError ? e.message : 'Erro ao reservar.'); reload();
+    }
     finally { setBusy(false); setReserving(null); }
   }
   async function toggleFav() {

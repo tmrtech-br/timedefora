@@ -4,11 +4,22 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { ApiError, get, post } from './api';
 import type { Me } from './types';
 
-const TERMS_EXEMPT_PREFIXES = ['/aceite-termos', '/termos', '/privacidade', '/politica-cancelamento'];
+// Card 655: rotas que continuam livres com aceite pendente: jogo e sessão, reservas e pagamento em andamento,
+// suporte, conta (perfil e exclusão), entrada na conta e os próprios documentos.
+const TERMS_EXEMPT_PREFIXES = [
+  '/aceite-termos', '/termos', '/privacidade', '/politica-cancelamento',
+  '/jogar', '/sessoes', '/minhas-filas', '/checkout', '/pagamentos',
+  '/suporte', '/notificacoes', '/perfil', '/configuracoes', '/conta-excluida',
+  '/entrar', '/mfa', '/verificar-email', '/recuperar-senha', '/redefinir-senha',
+];
 
-function isTermsExempt(pathname: string | null): boolean {
-  if (!pathname) return true;
-  return TERMS_EXEMPT_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(prefix + '/'));
+/** Pelo backend, o aceite pendente só impede reserva nova: o site nunca tira quem está em sessão nem bloqueia o painel da equipe. */
+export function shouldRedirectToTerms(
+  pathname: string | null | undefined,
+  me: Pick<Me, 'terms_pending' | 'active_session' | 'roles'> | null | undefined,
+): boolean {
+  if (!pathname || !me?.terms_pending || me.active_session || me.roles?.some((r) => ['operator', 'admin', 'superadmin'].includes(r))) return false;
+  return !TERMS_EXEMPT_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(prefix + '/'));
 }
 
 // Passado esse tempo sem resposta, quem ainda não é conhecido vira "erro de sessão". A requisição não é
@@ -164,10 +175,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [sessionStatus, refresh]);
   useEffect(() => {
-    if (!loading && me?.terms_pending && !isTermsExempt(pathname)) {
-      router.replace('/aceite-termos');
+    if (!loading && shouldRedirectToTerms(pathname, me)) {
+      router.replace(`/aceite-termos?proximo=${encodeURIComponent(pathname ?? '/')}`);
     }
-  }, [loading, me?.terms_pending, pathname, router]);
+  }, [loading, me, pathname, router]);
   return (
     <AuthCtx.Provider value={{ me, loading, sessionStatus, sessionError, refresh, refreshUser, logout }}>
       {children}

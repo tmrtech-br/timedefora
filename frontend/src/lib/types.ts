@@ -11,6 +11,7 @@ export type Me = {
   is_streamer?: boolean;
   adult_confirmed?: boolean;
   terms_pending?: boolean;
+  active_session?: boolean;
   maintenance_access?: boolean; admin_mfa_required?: boolean;
   permission_overrides?: Record<string, boolean>;
   unread_notifications: number; marketing_opt_in: boolean; created_at: string;

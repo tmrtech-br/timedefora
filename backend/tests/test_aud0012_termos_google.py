@@ -7,7 +7,7 @@ from conftest import at, login, make_user, reserve
 
 
 def _make_google_user(username: str = 'google_user'):
-    user = make_user(username)
+    user = make_user(username, accept_terms=False)
     api = login(user)
     with tx() as conn:
         conn.execute('update users set password_hash=null where id=%s', (user['id'],))
@@ -58,7 +58,7 @@ def test_usuario_google_sem_senha_termos_pendentes_e_aceite(world, freeze):
                order by pd.kind""",
             (user['id'],),
         )
-    assert [r['kind'] for r in rows] == ['privacy', 'terms']
+    assert [r['kind'] for r in rows] == ['cancellation', 'privacy', 'terms']
     assert all(r['context'] == 'signup' for r in rows)
     assert all(r['ip'] for r in rows)
 
@@ -67,32 +67,11 @@ def test_usuario_google_sem_senha_termos_pendentes_e_aceite(world, freeze):
     assert again.status_code == 200
     with tx() as conn:
         count = conn.execute('select count(*) n from policy_acceptances where user_id=%s', (user['id'],)).fetchone()['n']
-    assert count == 2
+    assert count == 3
 
     # Após o aceite, a reserva volta a ser permitida.
     allowed = reserve(api, world, 10)
     assert allowed.status_code == 201, allowed.text
-
-
-def test_usuario_normal_com_senha_nao_fica_pendente(world, freeze):
-    freeze(at(2, 8))
-    user = make_user('usuario_senha')
-    api = login(user)
-
-    assert api.get('/me').json()['terms_pending'] is False
-    assert reserve(api, world, 10).status_code == 201
-
-    # Mesmo vinculando Google depois, conta com senha nunca fica pendente.
-    with tx() as conn:
-        insert(conn, 'linked_accounts', {
-            'user_id': user['id'],
-            'provider': 'google',
-            'link_type': 'oauth',
-            'provider_subject': 'sub-usuario-senha',
-            'provider_email': user['email'],
-            'display_name': user['full_name'],
-        })
-    assert api.get('/me').json()['terms_pending'] is False
 
 
 def test_google_callback_redireciona_usuario_novo_para_aceite_termos(monkeypatch):

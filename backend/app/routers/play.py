@@ -131,7 +131,7 @@ def create_reservation(body: ReservationIn, request: Request, background: Backgr
         blocked = one(conn, 'select booking_blocked_at from users where id=%s', (p.user_id,))
         if blocked and blocked['booking_blocked_at']:   # AUD-0007: chargeback aguardando análise da equipe
             raise AppError(403, 'booking_blocked', 'Novas reservas estão pausadas na sua conta. Fale com o suporte.')
-        if legal.terms_pending(conn, p.user_id):   # AUD-0012: conta Google sem aceite dos termos
+        if legal.terms_pending(conn, p.user_id):   # AUD-0012 / card 655: versão vigente sem aceite
             raise AppError(403, 'terms_required', 'Aceite os Termos de Uso e a Política de Privacidade para continuar.')
         if not legal.adult_confirmed(conn, p.user_id):
             raise AppError(403, 'adult_confirmation_required', 'A contratação é exclusiva para maiores de 18 anos. Confirme sua maioridade na conta antes de reservar.')
