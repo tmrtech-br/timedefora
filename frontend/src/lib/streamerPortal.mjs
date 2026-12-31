@@ -53,6 +53,7 @@ export function portalMenuItems(profile) {
   if (profile === 'streamer') {
     return [
       { id: 'dashboard', label: 'Resumo cupons' },
+      { id: 'retido', label: 'Valor retido' },
       { id: 'recebimento', label: 'Configurações de recebimento' },
       { id: 'suporte', label: 'Suporte' },
     ];
@@ -60,6 +61,7 @@ export function portalMenuItems(profile) {
   return [
     { id: 'dashboard', label: profile === 'dual' ? 'Resumo' : 'Resumo aluguel' },
     { id: 'cadastro', label: 'Cadastro' },
+    { id: 'retido', label: 'Valor retido' },
     { id: 'recebimento', label: 'Configurações de recebimento' },
     { id: 'suporte', label: 'Suporte' },
     { id: 'ajuda', label: 'Ajuda' },

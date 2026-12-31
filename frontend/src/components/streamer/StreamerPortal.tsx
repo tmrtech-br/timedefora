@@ -2,8 +2,9 @@
 
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import { Headphones, Landmark, LifeBuoy, Tag } from 'lucide-react';
+import { Headphones, Hourglass, Landmark, LifeBuoy, Tag } from 'lucide-react';
 import StreamerDashboard from '@/components/streamer/StreamerDashboard';
+import RetainedScreen, { RetainedBanner } from '@/components/RetainedValue';
 import { PayoutSetup } from '@/components/StripeOnboarding';
 import SupportPanel from '@/components/SupportPanel';
 import { portalMenuItems } from '@/lib/streamerPortal.mjs';
@@ -13,6 +14,7 @@ import styles from './StreamerDashboard.module.css';
 
 const STREAMER_ICONS = {
   dashboard: Tag,
+  retido: Hourglass,
   recebimento: Landmark,
   suporte: Headphones,
 } as const;
@@ -110,6 +112,11 @@ export default function StreamerPortal({
         )}
 
         {tab !== 'dashboard' && <h2 className="owner-title">{title}</h2>}
+
+        {tab === 'dashboard' && <RetainedBanner role="streamer" onOpen={() => go('retido')} />}
+        {tab === 'retido' && (
+          <RetainedScreen roles={['streamer']} onGoBanking={() => go('recebimento')} onSupport={() => setSupportOpen(true)} />
+        )}
 
         {tab === 'dashboard' && (
           <StreamerDashboard

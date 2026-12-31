@@ -2,13 +2,14 @@
 
 import Link from 'next/link';
 import { useEffect, useState, useRef } from 'react';
-import { BarChart3, CircleHelp, Headphones, Landmark, LifeBuoy, MonitorSmartphone } from 'lucide-react';
+import { BarChart3, CircleHelp, Headphones, Hourglass, Landmark, LifeBuoy, MonitorSmartphone } from 'lucide-react';
 import { Alert } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
 import OwnerDashboard from '@/components/owner/OwnerDashboard';
 import OwnerConsoles from '@/components/owner/OwnerConsoles';
 import OwnerHelp from '@/components/owner/OwnerHelp';
+import RetainedScreen, { RetainedBanner, type RetainedRole } from '@/components/RetainedValue';
 import { PayoutNotice } from '@/components/owner/PayoutGate';
 import StreamerDashboard from '@/components/streamer/StreamerDashboard';
 import streamerStyles from '@/components/streamer/StreamerDashboard.module.css';
@@ -22,6 +23,7 @@ import { type LinkedStreamerAccess } from '@/lib/useStreamerAccess';
 const MENU_ICONS: Record<PortalTabId, typeof BarChart3> = {
   dashboard: BarChart3,
   cadastro: MonitorSmartphone,
+  retido: Hourglass,
   recebimento: Landmark,
   suporte: Headphones,
   ajuda: CircleHelp,
@@ -84,7 +86,7 @@ export default function OwnerInventory({
         setTab('dashboard');
         setSummaryView('cupons');
       } else {
-        const valid = ['dashboard', 'cadastro', 'recebimento', 'suporte', 'ajuda'] as const;
+        const valid = ['dashboard', 'cadastro', 'retido', 'recebimento', 'suporte', 'ajuda'] as const;
         setTab(valid.includes(h as Tab) ? (h as Tab) : 'dashboard');
       }
     };
@@ -111,6 +113,8 @@ export default function OwnerInventory({
     : null;
   const streamerTermsPending = Boolean(streamerAccess && !streamerAccess.terms?.accepted_at);
   const streamerArchived = Boolean(streamerAccess && streamerAccess.status === 'archived');
+  // Cupons só entram com o aceite em dia: sem ele o servidor recusa a consulta.
+  const retainedRoles: RetainedRole[] = isDual && streamerAccess && !streamerTermsPending ? ['owner', 'streamer'] : ['owner'];
   const showStreamerCheckError = Boolean(!readOnly && streamerError && streamerError.code !== 'email_not_verified');
   const supportSubject = isDual ? (summaryView === 'cupons' ? 'Portal do streamer' : 'Meu portal') : 'Portal do proprietário';
   const supportLabel = isDual ? (summaryView === 'cupons' ? 'Suporte do streamer' : 'Suporte do portal') : 'Suporte do proprietário';
@@ -133,6 +137,10 @@ export default function OwnerInventory({
       )}
       {readOnly && ['cadastro', 'recebimento', 'suporte'].includes(tab) && <ReadOnlyNotice />}
       {tab === 'dashboard' && !readOnly && (!isDual || summaryView === 'console') && <PayoutNotice />}
+      {tab === 'dashboard' && retainedRoles.map((role) => (!isDual || (summaryView === 'cupons') === (role === 'streamer'))
+        && <RetainedBanner key={role} role={role} onOpen={() => go('retido')} />)}
+      {tab === 'retido' && <RetainedScreen roles={retainedRoles} onGoBanking={readOnly ? undefined : () => go('recebimento')}
+        onSupport={readOnly ? undefined : openSupport} />}
       {tab === 'dashboard' && (
         isDual ? (
           <div className="stack">
