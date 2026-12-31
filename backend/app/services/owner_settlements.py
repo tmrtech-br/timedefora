@@ -173,6 +173,17 @@ def _compute_outcome(reservation, session, incidents: list[dict], pending_cancel
     return base, amount, status, hold_reason
 
 
+def kept_by_platform(conn, reservation_id) -> bool:
+    """Card 657: cancelamento automático do jogador antes de qualquer conexão. O que ficou retido é só da
+    plataforma, com ou sem console preparado: não há repasse nem comissão (a divisão é o card 673)."""
+    return bool(conn.execute('''
+        select 1 from cancellation_requests cr
+        where cr.reservation_id=%s and cr.status='approved' and cr.decided_by is null
+          and not exists (select 1 from game_sessions s
+                          where s.reservation_id=cr.reservation_id and s.first_connected_at is not null)
+        limit 1''', (reservation_id,)).fetchall())
+
+
 def refresh(conn, reservation_id, *, refund_refused: bool = False) -> None:
     # Card 499: a comissão do streamer acompanha os mesmos eventos, inclusive em console da plataforma.
     streamer_commissions.refresh(conn, reservation_id, refund_refused=refund_refused)
@@ -232,6 +243,8 @@ def refresh(conn, reservation_id, *, refund_refused: bool = False) -> None:
         # Apuração já elegível só é retida no momento da recusa; recálculos não reavaliam falhas antigas.
         (refund_refused or not previous or previous['status'] != 'eligible')
         and bool(_uncovered_failed_refunds(conn, reservation_id, released_causes)))
+    if reservation.get('status') == 'cancelled' and kept_by_platform(conn, reservation_id):
+        amount, status, hold_reason = 0, 'cancelled', None
     if previous and previous['status'] == status and previous['owner_cents'] == amount and previous.get('hold_reason') == hold_reason:
         owner_payouts.cancel_stale(conn, settlement_id=previous['id'])
         return

@@ -12,7 +12,7 @@ from app.core import timeutil
 from app.core.deps import Principal
 from app.core.errors import AppError
 from app.routers import admin, me, play
-from app.services import ai_assist, ai_chat, auth, legal, owner_payouts, owner_settlements, owners, payments, spectator_authority
+from app.services import ai_assist, ai_chat, auth, legal, owner_payouts, owner_settlements, owners, payments, refund_policy, spectator_authority
 from app.services.settings_store import DEFAULTS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,6 +31,11 @@ def _principal(user_id=None, roles=('client',)):
         mfa_enabled='superadmin' in roles,
         mfa_verified='superadmin' in roles,
     )
+
+
+def _facts(now, cents, starts_at):
+    return refund_policy.Facts({'id': uuid4(), 'amount_cents': cents}, cents,
+                               now - timedelta(days=30), starts_at, False)
 
 
 def test_migration_113_has_five_unpublished_drafts_without_pii_or_minuta():
@@ -206,7 +211,7 @@ def test_cancel_never_auto_denies_short_notice_or_started_session(monkeypatch, r
         'console_id': uuid4(),
         'code': 'RES-001',
         'status': res_status,
-        'starts_at': now + timedelta(minutes=30),  # abaixo de 120 min
+        'starts_at': now - timedelta(minutes=10),  # card 657: depois do início nada é automático
     }
 
     def fake_one(conn, sql, params=()):
@@ -224,6 +229,7 @@ def test_cancel_never_auto_denies_short_notice_or_started_session(monkeypatch, r
     monkeypatch.setattr(play, 'insert', lambda conn, table, data: inserted.append((table, data)) or data)
     monkeypatch.setattr(play, 'audit_event', lambda *a, **k: audited.append((a, k)))
     monkeypatch.setattr(play.owner_settlements, 'refresh', lambda conn, r_id: refreshed.append(r_id))
+    monkeypatch.setattr(play.refund_policy, 'load', lambda conn, r: _facts(now, 3000, r['starts_at']))
     monkeypatch.setattr(timeutil, 'now', lambda: now)
 
     # Arrependimento (art. 49 CDC) aceita motivo vazio (sem exigência de justificativa)
@@ -379,6 +385,7 @@ def test_pre_migration_113_compatibility(monkeypatch):
     monkeypatch.setattr(play, 'insert', lambda conn, table, data: inserted.append(data) or data)
     monkeypatch.setattr(play, 'audit_event', lambda *a, **k: None)
     monkeypatch.setattr(play.owner_settlements, 'refresh', lambda *a: None)
+    monkeypatch.setattr(play.refund_policy, 'load', lambda conn, r: _facts(now, 1000, r['starts_at']))
     monkeypatch.setattr(timeutil, 'now', lambda: now)
     out = play.cancel(rid, play.CancelIn(reason='', request_kind='withdrawal'), BackgroundTasks(), _principal(uid))
     assert out['status'] == 'requested'

@@ -263,13 +263,13 @@ def test_cancelamento_libera_e_antecipa_fila(world, freeze):
     rc = reserve(c, world, 30).json()     # próxima vaga: 09:00
     pay(c, rc['id'])
     assert dt(rc['starts_at']) == at(2, 9, 0)
-    # a cancela com antecedência (≥ 2h? não: 30 min) → vira solicitação
+    # card 657: a comprou há menos de 7 dias → cancela na hora, mesmo a 30 min do início
     r = a.post(f"/reservations/{ra['id']}/cancel", json={'reason': 'imprevisto'})
-    assert r.json()['status'] == 'requested'
-    # b desiste do hold → c NÃO é antecipada antes de now+5min, mas pode ir para 08:00? (slot 08:00–08:30 livre)
+    assert r.json()['status'] == 'cancelled' and r.json()['retained_cents'] == 0
+    # b desiste do hold → com 08:00–09:00 livre, c é antecipada para now+5min
     b.post(f"/reservations/{rb['id']}/cancel", json={'reason': 'desisti'})
     with tx() as conn:
-        assert one(conn, 'select starts_at from reservations where id=%s', (rc['id'],))['starts_at'] == at(2, 9, 0)  # 08:05–08:35 conflita com 08:30
+        assert one(conn, 'select starts_at from reservations where id=%s', (rc['id'],))['starts_at'] == at(2, 8, 5)
 
 
 def test_reserva_por_minuto_usa_janela_e_tarifa_do_servidor(world, freeze):

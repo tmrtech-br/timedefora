@@ -414,14 +414,24 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
     return new_status
 
 
-def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident_id=None, intent_id=None, cancellation_request_id=None):
+def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident_id=None, intent_id=None, cancellation_request_id=None,
+                    claimant_id=None):
     # A inserção do estorno também referencia a reserva por chave estrangeira.
     _lock_payment_reservation(conn, payment_id)
     p = conn.execute('select * from payments where id=%s for update', (payment_id,)).fetchone()
+    # claimant_id: reposição que pede o estorno do pagamento da reserva de origem.
     if cancellation_request_id is not None:
         if not p:
             raise conflict('not_refundable', 'Somente pagamentos aprovados podem ser reembolsados.')
         request = conn.execute("select id from cancellation_requests where id=%s and reservation_id=%s and status='approved'", (cancellation_request_id, p['reservation_id'])).fetchone()
+        if not request:
+            request = conn.execute("""with recursive tree as (
+                    select id from reservations where rescheduled_from=%s
+                    union select r.id from reservations r join tree t on r.rescheduled_from=t.id)
+                select id, reservation_id from cancellation_requests
+                where id=%s and status='approved' and reservation_id in (select id from tree)""",
+                (p['reservation_id'], cancellation_request_id)).fetchone()
+            claimant_id = request['reservation_id'] if request else None
         if not request or p['is_duplicate']:
             raise conflict('invalid_cancellation_refund', 'Pedido de cancelamento incompatível com o pagamento.')
     if intent_id is not None:
@@ -450,10 +460,10 @@ def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident
         union all
         select r.id, r.status, r.resolution_notes from reservations r
         join replacements parent on r.rescheduled_from=parent.id
-    ) select 1 from replacements r where r.status in ('confirmed','active')
+    ) select 1 from replacements r where r.id is distinct from %s::uuid and (r.status in ('confirmed','active')
         or (r.status='completed' and not exists (
-            select 1 from game_sessions s where s.reservation_id=r.id and s.end_reason='failure')) limit 1""",
-                             (p['reservation_id'],)).fetchone()
+            select 1 from game_sessions s where s.reservation_id=r.id and s.end_reason='failure'))) limit 1""",
+                             (p['reservation_id'], claimant_id)).fetchone()
     if allocated and not p['is_duplicate']:
         raise conflict('credit_rescheduled', 'O valor está comprometido com uma reserva remarcada.')
     done = conn.execute("select coalesce(sum(amount_cents),0) s from refunds where payment_id=%s and status in ('requested','processing','completed')",
@@ -473,8 +483,10 @@ def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident
     return rf
 
 
-def create_refund(conn, payment_id, amount_cents: int, reason: str, by_user, *, incident_id=None, intent_id=None, cancellation_request_id=None) -> dict:
-    refund = _request_refund(conn, payment_id, amount_cents, reason, by_user, incident_id=incident_id, intent_id=intent_id, cancellation_request_id=cancellation_request_id)
+def create_refund(conn, payment_id, amount_cents: int, reason: str, by_user, *, incident_id=None, intent_id=None, cancellation_request_id=None,
+                  claimant_id=None) -> dict:
+    refund = _request_refund(conn, payment_id, amount_cents, reason, by_user, incident_id=incident_id, intent_id=intent_id,
+                             cancellation_request_id=cancellation_request_id, claimant_id=claimant_id)
     if refund['status'] in ('completed', 'failed'):
         return refund
     return refund_after_commit(conn, refund)
@@ -517,6 +529,8 @@ def _finish_refund(conn, reservation, p, rf, pid):
             and amount_cents + done == p['amount_cents'] and not p['is_duplicate']):
         current = conn.execute('select * from reservations where id=%s', (reservation['id'],)).fetchone()
         _close_reversed_reservation(conn, current, 'refunded', 'Estorno total do pagamento')
+    if rf.get('incident_id') and not p['is_duplicate']:
+        _close_refunded_replacement(conn, rf['incident_id'])
     if not p.get('is_duplicate'):
         forced_end.sync(conn, reservation['id'], 'refund_completed', by_user)   # rede de segurança; não reinicia o prazo
     owner_settlements.refresh(conn, reservation['id'])
@@ -542,6 +556,19 @@ def _close_reversed_reservation(conn, r, new_status: str, reason: str) -> str:
     scheduling.release_reservation(conn, r, new_status, reason)
     after_commit(conn, lambda: console_power.standby_after_cancel(r['console_id'], r['id']))
     return new_status
+
+
+def _close_refunded_replacement(conn, incident_id) -> None:
+    """Reposição sem crédito restante depois do estorno do incidente deixa de valer."""
+    from . import refund_policy
+    r = conn.execute("""select r.* from reservations r join service_incidents i on i.reservation_id=r.id
+        where i.id=%s and r.rescheduled_from is not null for update of r""", (incident_id,)).fetchone()
+    if not r or refund_policy.balance(conn, r)[1]:
+        return
+    if r['status'] == 'needs_resolution':
+        conn.execute("update reservations set status='refunded' where id=%s", (r['id'],))
+    else:
+        _close_reversed_reservation(conn, r, 'refunded', 'Crédito devolvido por incidente')
 
 
 def _close_rescheduled_reservations(conn, reservation_id, payment_status: str) -> None:

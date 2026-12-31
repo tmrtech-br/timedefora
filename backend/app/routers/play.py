@@ -24,7 +24,7 @@ from ..core.money import scrub_money, scrub_support_money
 from ..core.db import all_, audit_event, get_pool, insert, one, tx
 from ..core.deps import Principal, authorize_staff, client_ip, current_user as authenticated_user, optional_user, verified_user as verified_account
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
-from ..services import agent_incidents, agent_metrics, console_power, direct_test, legal, multiplayer, notifications, owner_settlements, payments, preparation, recovery, scheduling, session_feedback, sessions, settings_store, spectators, stripe_accounts, stripe_gateway, stripe_provider, stripe_statement, support, support_attachments, video_diag_store
+from ..services import agent_incidents, agent_metrics, console_power, direct_test, legal, multiplayer, notifications, owner_settlements, payments, preparation, recovery, refund_policy, scheduling, session_feedback, sessions, settings_store, spectators, stripe_accounts, stripe_gateway, stripe_provider, stripe_statement, support, support_attachments, video_diag_store
 from ..services.payment_providers import verify_mp_signature
 from ..services.payment_config import PaymentConfigError, get_effective_mp_config
 from ..services.settings_store import get_settings, require_enabled
@@ -310,13 +310,20 @@ def get_reservation(rid: uuid.UUID, p: Principal = Depends(current_user)):
         if r['status'] == 'pending_payment' and str(r['user_id']) == p.user_id:
             name = payments.checkout_provider(conn, p.user_id)
             v['checkout_provider'] = {'name': name, 'environment': 'live' if name == 'mercadopago' else 'test'}
-        v['refund_min_minutes'] = int(get_settings(conn)['cancel_full_refund_min_minutes_before'])
+        st = get_settings(conn)
+        v['refund_min_minutes'] = int(st['cancel_full_refund_min_minutes_before'])
+        if str(r['user_id']) == p.user_id and r['status'] in _QUOTED_STATUSES:
+            v['refund_quote'] = refund_policy.quote(conn, r, st).as_dict()
         return v
 
 
 class CancelIn(BaseModel):
     reason: str = Field(default='', max_length=500)
     request_kind: Literal['cancellation', 'withdrawal'] = 'cancellation'
+    expected_refund_cents: int | None = Field(default=None, ge=0)   # valor mostrado antes de confirmar
+
+
+_QUOTED_STATUSES = ('confirmed', 'active', 'completed', 'no_show', 'needs_resolution')
 
 
 @router.post('/reservations/{rid}/cancel')
@@ -327,41 +334,65 @@ def cancel(rid: uuid.UUID, body: CancelIn, background: BackgroundTasks, p: Princ
     elif len(reason) < 3:
         raise unprocessable('validation_error', 'Informe o motivo com pelo menos 3 caracteres.',
                             fields={'reason': 'Informe pelo menos 3 caracteres.'})
+    ended_session_id = None
     with tx() as conn:
-        r = one(conn, 'select * from reservations where id=%s for update', (rid,))
+        r = one(conn, 'select * from reservations where id=%s', (rid,))
         if not r or str(r['user_id']) != p.user_id:
             raise not_found('Reserva não encontrada.')
+        # Reposição: trava junto a origem (dona do pagamento), na ordem canônica.
+        r = (recovery.lock_reservation(conn, r) if r.get('rescheduled_from')
+             else one(conn, 'select * from reservations where id=%s for update', (rid,)))
         if r['status'] == 'pending_payment':
             scheduling.release_reservation(conn, r, 'cancelled', reason, p.user_id)
             background.add_task(console_power.standby_after_cancel, r['console_id'], r['id'])
             return {'status': 'cancelled', 'message': 'Reserva provisória cancelada.'}
-        if r['status'] in ('cancelled', 'expired', 'refunded'):
+        if r['status'] not in _QUOTED_STATUSES:
             raise conflict('not_cancellable', 'Esta reserva já foi cancelada, expirada ou reembolsada.')
         st = get_settings(conn)
-        pay = one(conn, "select * from payments where reservation_id=%s and status='approved' and not is_duplicate order by created_at desc limit 1", (r['id'],))
+        facts = refund_policy.load(conn, r)
+        quote = refund_policy.evaluate(r, facts, timeutil.now(), st)
         has_req_kind = legal.has_column(conn, 'cancellation_requests', 'request_kind')
-        if r['status'] == 'confirmed':
-            minutes_before = (r['starts_at'] - timeutil.now()).total_seconds() / 60
-            if minutes_before >= int(st['cancel_full_refund_min_minutes_before']):
-                scheduling.release_reservation(conn, r, 'cancelled', reason, p.user_id)
-                req_row = {'reservation_id': r['id'], 'user_id': p.user_id, 'reason': reason,
-                           'status': 'approved', 'decided_at': timeutil.now(),
-                           'decision_notes': 'Aprovado automaticamente pela política comercial (antecedência).',
-                           'refund_cents': pay['amount_cents'] if pay else 0}
+        if quote.automatic:
+            # Retenção é definitiva: só vale depois de o jogador ter visto o valor.
+            if (quote.retained_cents and body.expected_refund_cents is None) or (
+                    body.expected_refund_cents is not None and quote.refund_cents < body.expected_refund_cents):
+                raise conflict('refund_changed', 'Confira o valor da devolução antes de confirmar. ' + quote.message)
+            session = one(conn, "select * from game_sessions where reservation_id=%s and status in ('ready','active')", (r['id'],))
+            if session:   # console já preparado: encerra e limpa, como na decisão da equipe
+                # quem cancelou foi o jogador: sem estorno de falha nem aviso de encerramento pela operação
+                sessions.end_session(conn, session, 'admin', automatic_multiplayer_refund=False, notify_player=False)
+                ended_session_id = session['id']
+            scheduling.release_reservation(conn, r, 'cancelled', reason, p.user_id)
+            decision = {'status': 'approved', 'decided_at': timeutil.now(), 'refund_cents': quote.refund_cents,
+                        'decision_notes': 'Aprovado automaticamente pela política comercial. ' + quote.message}
+            cancellation = one(conn, "select id from cancellation_requests where reservation_id=%s and status='requested' for update", (r['id'],))
+            if cancellation:
+                conn.execute('update cancellation_requests set status=%s, decided_at=%s, refund_cents=%s, decision_notes=%s where id=%s',
+                             (*decision.values(), cancellation['id']))
+            else:
+                req_row = {'reservation_id': r['id'], 'user_id': p.user_id, 'reason': reason, **decision}
                 if has_req_kind:
                     req_row['request_kind'] = body.request_kind
                 cancellation = insert(conn, 'cancellation_requests', req_row)
-                if pay:
-                    payments.create_refund(conn, pay['id'], pay['amount_cents'],
-                                           'Direito de arrependimento / cancelamento dentro da política', None,
-                                           cancellation_request_id=cancellation['id'])
+            if quote.refund_cents:
+                payments.create_refund(conn, facts.payment['id'], quote.refund_cents,
+                                       'Direito de arrependimento / cancelamento dentro da política', None,
+                                       cancellation_request_id=cancellation['id'])
+            if ended_session_id:
+                owner_settlements.refresh(conn, r['id'])
+                background.add_task(sessions.dispatch_agent_cleanup, ended_session_id)
+            if quote.retained_cents or not quote.refund_cents:   # o aviso precisa dizer o valor e o que ficou retido
+                notifications.notify(conn, p.user_id, 'cancellation_decided',
+                                     {'codigo': r['code'], 'decisao': 'aprovada', 'observacao': quote.message},
+                                     dedupe=f"cancel:{r['id']}", link='/pagamentos')
+            else:
                 notifications.notify(conn, p.user_id, 'reservation_cancelled', {'codigo': r['code']}, dedupe=f"cancel:{r['id']}", link='/pagamentos')
-                background.add_task(console_power.standby_after_cancel, r['console_id'], r['id'])
-                return {'status': 'cancelled', 'request_kind': body.request_kind,
-                        'message': 'Reserva cancelada e reembolso integral solicitado.'}
-        elif r['status'] not in ('active', 'completed', 'no_show', 'needs_resolution') or not pay:
+            background.add_task(console_power.standby_after_cancel, r['console_id'], r['id'])
+            return {'status': 'cancelled', 'request_kind': body.request_kind, 'refund_cents': quote.refund_cents,
+                    'retained_cents': quote.retained_cents, 'message': 'Reserva cancelada. ' + quote.message}
+        if r['status'] != 'confirmed' and not facts.payment:
             raise conflict('not_cancellable', 'Esta reserva não possui cobrança elegível para cancelamento pelo site. Abra um chamado no suporte.')
-        # Abaixo de 120 minutos, ou com sessão já iniciada/concluída/ausência: nunca negar automaticamente;
+        # Depois do início, sessão usada, ausência ou reserva em resolução: nunca negar automaticamente;
         # registrar pedido pelo mesmo canal da contratação para análise individual preservando o art. 49 do CDC.
         if one(conn, "select 1 from cancellation_requests where reservation_id=%s and status='requested'", (r['id'],)):
             raise conflict('already_requested', 'Já existe uma solicitação em análise.')
@@ -377,6 +408,8 @@ def cancel(rid: uuid.UUID, body: CancelIn, background: BackgroundTasks, p: Princ
             if body.request_kind == 'withdrawal'
             else 'Solicitação registrada. A equipe analisará conforme a política e a legislação aplicável, incluindo o direito de arrependimento quando cabível.'
         )
+        if quote.band == 'manual' and body.request_kind != 'withdrawal':
+            msg += ' Esquecer o horário ou não comparecer não dá direito a devolução.'
         return {'status': 'requested', 'request_kind': body.request_kind, 'message': msg}
 
 
@@ -734,12 +767,19 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
         st_room = settings_store.get_settings(conn) if hasattr(conn, 'execute') else settings_store.DEFAULTS
         v['refund_min_minutes'] = int(st_room.get('cancel_full_refund_min_minutes_before', 120))
         v['within_withdrawal_window'] = bool(r.get('created_at') is not None and (n - r['created_at']) <= timedelta(days=7))
+        if r.get('rescheduled_from') and hasattr(conn, 'execute'):
+            has_approved_payment = bool(recovery._paid(conn, r))   # reposição: o pagamento é da origem
         v['can_request_cancellation'] = (
             not has_active_req and (
                 r['status'] == 'confirmed'
                 or (r['status'] in ('active', 'completed', 'no_show', 'needs_resolution') and has_approved_payment)
             )
         )
+        if v['can_request_cancellation'] and hasattr(conn, 'execute'):
+            facts = refund_policy.load(conn, r)
+            v['refund_quote'] = refund_policy.evaluate(r, facts, n, st_room).as_dict()
+            v['within_withdrawal_window'] = bool(facts.purchased_at
+                                                 and n - facts.purchased_at <= refund_policy.WITHDRAWAL_WINDOW)
     if not ready and not paused_until and r['status'] == 'confirmed' and prep and prep['status'] == 'pending':
         stage = _cached_waiting_room_stage(background, ref, r['id'], prep.get('attempts'))
         if stage is not None:

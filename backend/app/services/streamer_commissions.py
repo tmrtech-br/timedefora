@@ -197,6 +197,8 @@ def refresh(conn, reservation_id, *, refund_refused: bool = False) -> None:
               and bool(os_._uncovered_failed_refunds(conn, root_id, released)))
     share = link['streamer_share_bps']
     amount, status, cause = _outcome(reservation, session, facts, share, released, failed)
+    if reservation.get('status') == 'cancelled' and len(chain) == 1 and os_.kept_by_platform(conn, root_id):
+        amount, status, cause = 0, 'cancelled', None       # card 657: cancelada antes de jogar
     reason = CAUSE_MESSAGES.get(cause)
     if previous and (previous['status'], previous['amount_cents'], previous['hold_reason'],
                      previous['session_id']) == (status, amount, reason, session['id']):

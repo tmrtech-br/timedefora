@@ -33,7 +33,7 @@ const OWNER_BENEFITS = [
 ];
 
 const RULES = [
-  { icon: CalendarClock, text: 'Com pelo menos 120 minutos de antecedência do horário reservado, você cancela em Sessões com reembolso integral automático. Com menos tempo, faça o pedido pela própria reserva ou pelo suporte.' },
+  { icon: CalendarClock, text: 'Antes do início, você cancela em Sessões com devolução automática: reembolso integral em até 7 dias da compra ou com pelo menos 120 minutos de antecedência; fora disso, parcial, com o valor mostrado antes de confirmar. Esquecer o horário ou não comparecer não dá direito a devolução.' },
   { icon: Users, text: 'A contratação é exclusiva para maiores de 18 anos. Um jogador controla cada console por vez; transmissões públicas externas, quando ativas, não concedem controle.' },
   { icon: Wrench, text: 'Atrasos do jogador não estendem o término. Falhas atribuíveis à operação são compensadas conforme a política de reembolso e o Código de Defesa do Consumidor.' },
   { icon: ShieldCheck, text: <>Veja os <Link className="link-purple" href="/termos">Termos de Uso</Link>, a <Link className="link-purple" href="/politica-cancelamento">Política de Cancelamento e Reembolso</Link> e a <Link className="link-purple" href="/privacidade">Política de Privacidade</Link>.</> },

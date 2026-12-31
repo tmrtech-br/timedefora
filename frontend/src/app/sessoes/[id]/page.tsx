@@ -30,6 +30,7 @@ import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 type Room = Reservation & { seconds_to_start: number; can_join: boolean; allocation_policy: string;
   spectator?: SpectatorState;
   can_request_cancellation?: boolean; refund_min_minutes?: number; within_withdrawal_window?: boolean;
+  refund_quote?: { automatic: boolean; refund_cents: number; retained_cents: number; message: string };
   console_ready?: boolean; contract_ends_at?: string; preparation?: { status: string; message: string; issue?: string | null; previous_issue?: string | null; occupied?: boolean; deadline_at?: string | null; retry_at?: string | null; ends_before_release?: boolean; stage?: string | null };
   recovery?: { minutes: number; refund_cents: number } | null };
 
@@ -85,25 +86,31 @@ function Room() {
   async function cancel() {
     if (cancelling) return;
     const isWithdrawal = requestKind === 'withdrawal';
+    const quote = r?.refund_quote;
     const accepted = await confirm({
-      title: isWithdrawal ? 'Solicitar direito de arrependimento (CDC)?' : 'Solicitar cancelamento?',
+      title: quote?.automatic ? 'Cancelar a reserva?' : isWithdrawal ? 'Solicitar direito de arrependimento (CDC)?' : 'Solicitar cancelamento?',
       message: <>
-        {isWithdrawal
+        {quote && (quote.automatic || !isWithdrawal)
+          ? <>Reserva <b>{r?.code}</b>. {quote.message}</>
+          : isWithdrawal
           ? <>Seu pedido de arrependimento (art. 49 do CDC) referente à reserva <b>{r?.code}</b> será registrado para análise sem exigência de justificativa.</>
           : <>A equipe receberá seu pedido de cancelamento referente à reserva <b>{r?.code}</b>.</>}
       </>,
-      confirm: isWithdrawal ? 'Registrar arrependimento' : 'Solicitar cancelamento',
+      confirm: quote?.automatic ? 'Confirmar cancelamento' : isWithdrawal ? 'Registrar arrependimento' : 'Solicitar cancelamento',
       danger: true,
     });
     if (!accepted) return;
     setCancelling(true);
     setCancelError('');
     try {
-      const res = await post<{ message: string }>(`/reservations/${id}/cancel`, { reason: reason.trim(), request_kind: requestKind });
+      const res = await post<{ message: string }>(`/reservations/${id}/cancel`, {
+        reason: reason.trim(), request_kind: requestKind, expected_refund_cents: quote?.automatic ? quote.refund_cents : undefined,
+      });
       setMsg(res.message);
       reload();
     } catch (e) {
       setCancelError(e instanceof ApiError ? e.message : 'Não foi possível registrar a solicitação.');
+      reload();   // o valor mostrado pode ter mudado
     } finally {
       setCancelling(false);
     }
@@ -125,10 +132,11 @@ function Room() {
               Direito de arrependimento (art. 49 CDC)
             </button>
           </div>
+          {r.refund_quote && (r.refund_quote.automatic || requestKind !== 'withdrawal') && <Alert inline kind={r.refund_quote.retained_cents || !r.refund_quote.automatic ? 'warn' : 'info'}>{r.refund_quote.message}</Alert>}
           <p className="small muted" style={{ margin: 0 }}>
             {requestKind === 'withdrawal'
               ? 'O direito de arrependimento (art. 49 do CDC, em até 7 dias) não exige justificativa nem é negado automaticamente por proximidade ou início da sessão.'
-              : `Com pelo menos ${r.refund_min_minutes ?? 120} minutos de antecedência, o reembolso integral é automático. Abaixo disso ou após o início, a equipe analisa preservando os direitos legais aplicáveis.`}
+              : `Antes do início há devolução automática: integral em até 7 dias da compra ou com pelo menos ${r.refund_min_minutes ?? 120} minutos de antecedência; fora disso, parcial. Depois do início não há devolução automática, e esquecer o horário ou não comparecer não dá direito a devolução.`}
           </p>
           <Field
             label={requestKind === 'withdrawal' ? 'Observação (opcional)' : 'Motivo do cancelamento'}
