@@ -385,8 +385,7 @@ def policy(kind: str):
             streamer_terms.promote(conn)
         d = one(conn, 'select id, kind, version, title, body, published_at, requires_legal_review from policy_documents where kind=%s and is_current', (kind,))
         if d and kind == streamer_terms.KIND:
-            frozen = one(conn, 'select frozen_retention_days from policy_documents where id=%s', (d['id'],))
-            d['body'] = streamer_terms.render(conn, {**d, **frozen})
+            d['body'] = streamer_terms.render(conn, d)
         elif d:
             d['body'] = legal.render(conn, d['body'])
     if not d:

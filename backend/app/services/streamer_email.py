@@ -9,7 +9,7 @@ from ..config import settings
 from ..core import timeutil
 from ..core.db import audit_event, insert, one, tx
 from ..core.errors import AppError, conflict, not_found
-from . import email_quota, legal, streamer_arts, streamer_link, streamer_terms, streamers
+from . import email_quota, legal, streamer_arts, streamer_link, streamers
 from .email_provider import send_email
 from .settings_store import get_settings
 
@@ -259,12 +259,10 @@ def send(streamer_id, by_user) -> dict:
             raise conflict('payout_terms_invalid', 'Revise o prazo no termo do streamer.')
         payout_rule = (legal.streamer_payout_rule({**st, 'payout_delay_days': days}) +
                        ' O prazo descrito no termo novo vale para novas vendas após o aceite; vendas anteriores mantêm o prazo original.')
-        retention_rule = legal.streamer_retention_rule(
-            {**st, 'streamer_retained_expiry_days': streamer_terms.effective_retention_days(conn)})
         invite_id, invite_code = (None, None) if streamer['user_id'] else streamer_link.prepare_invite(conn, streamer, by_user)
         streamer = {**streamer, 'is_owner': _already_owner(conn, [streamer['user_id'], streamer['owner_user_id']])}
     code, discount, valid = _texts(coupon)
-    subject, text, body = message(streamer, coupon, payout_rule, invite_code, retention_rule)
+    subject, text, body = message(streamer, coupon, payout_rule, invite_code, legal.STREAMER_RETENTION_RULE)
     archive = streamer_arts.pack(code, discount, valid)
     provider_id = _deliver(streamer, invite_id, subject, text, body,
                            [(f'artes-{code.lower()}.zip', archive, 'application/zip')])

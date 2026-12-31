@@ -118,7 +118,7 @@ def test_confirmation_code_required_without_password(env, monkeypatch):
     assert env['a']['destination_enc'] == 'encrypted-a'
 
 
-def test_access_preserves_pix_and_retention(monkeypatch):
+def test_access_preserves_pix(monkeypatch):
     from app.services import streamer_link, streamer_retention, streamers
     mine = {'id': 'a', 'name': 'Canal', 'status': 'active', 'owner_authorized': False,
             'destination_enc': 'segredo-cifrado', 'destination_masked': '••••aa', 'pix_key_type': 'email'}
@@ -126,12 +126,11 @@ def test_access_preserves_pix_and_retention(monkeypatch):
     monkeypatch.setattr(streamer_link, 'current_terms', lambda conn: {'id': 'terms'})
     monkeypatch.setattr(streamer_link, 'accepted_at', lambda conn, user_id, terms_id: 'data')
     monkeypatch.setattr(streamer_retention, 'has_pix', lambda row: bool(row['destination_enc']))
-    monkeypatch.setattr(streamer_retention, 'at_risk', lambda conn, streamer_id: {'amount_cents': 123})
     monkeypatch.setattr(streamers, 'same_as_owner_pix', lambda conn, user_id, dest: None)
     monkeypatch.setattr(streamer_link.streamer_terms, 'upcoming', lambda conn: None)
     user = SimpleNamespace(user_id='ua', roles={'client'}, is_staff=False)
     result = streamer_link.access(object(), user)
-    assert result['retention'] == {'amount_cents': 123}
+    assert 'retention' not in result          # card 656: não há mais valor com prazo para expirar
     assert result['has_pix'] is True and result['pix_masked'] == '••••aa'
     assert result['pix_key_type'] == 'email' and 'segredo-cifrado' not in str(result)
 

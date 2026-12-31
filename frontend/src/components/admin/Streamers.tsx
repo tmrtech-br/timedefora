@@ -450,7 +450,7 @@ function ExpiredCommissions({ onChanged }: { onChanged: () => void }) {
   if (!expired.data?.items?.length) return null;
   const restore = async (item: Expired['items'][number]) => {
     const reason = await ask({ title: `Devolver comissão de ${money(item.amount_cents)}?`, label: 'Motivo', confirm: 'Devolver',
-      message: `${item.streamer_name} · reserva ${item.reservation_code}. O valor volta a ser devido e o prazo recomeça.` });
+      message: `${item.streamer_name} · reserva ${item.reservation_code}. O valor volta a ficar retido e continua devido; não há prazo de perda.` });
     if (reason) await page.run(async () => {
       await post(`/admin/streamers/commissions/${item.id}/restore`, { reason });
       void expired.reload(); onChanged();

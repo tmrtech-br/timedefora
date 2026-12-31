@@ -551,9 +551,8 @@ def tick() -> dict:
         out['reconciled'] = reconciled
     # Card 597: em thread própria; sem chave de teste do Stripe nada é iniciado.
     _step(out, 'stripe_reconcile', lambda: stripe_gateway.reconcile_in_background() and None)
-    # Card 597 S1b: avisos e expiração da comissão de streamer retida por cadastro incompleto (uma vez por hora).
+    # Cards 604 e 601: entrada em vigor dos Termos do Streamer e aviso da regra de maioridade.
     _step(out, 'streamer_terms_effective', streamer_terms.promote_due)
-    _step(out, 'streamer_retention', streamer_retention.run_due)
     _step(out, 'streamer_terms_notice', streamer_retention.announce_adult_terms)
     # Card 601: apaga candidaturas vencidas (sem confirmação, sem decisão, aprovadas, recusadas e duplicadas).
     _step(out, 'streamer_applications', streamer_applications.purge_due)
