@@ -67,7 +67,7 @@ def frame_from_luma(luma, size: tuple[int, int]) -> Frame:
 
 
 def motion(a: Frame, b: Frame, region: tuple[float, float, float, float] | None = None,
-           *, edges: bool = False, light_text: bool = False) -> float | None:
+           *, edges: bool = False, light_text: bool = False, strokes: bool = False) -> float | None:
     """Diferença média, opcionalmente num recorte proporcional (0 = imagem parada)."""
     if a.image is None or b.image is None or a.image.size != b.image.size:
         return None
@@ -86,11 +86,22 @@ def motion(a: Frame, b: Frame, region: tuple[float, float, float, float] | None 
         # Retorno PS5: arte escura pode mudar sem alterar o texto do título.
         # A máscara inicial precisa conter texto claro e fundo com contraste;
         # menos de 0,1% de pixels claros é ruído, mais de 99% é um recorte claro uniforme.
-        first = first.convert('L').point(lambda value: 255 if value > 170 else 0)
-        second = second.convert('L').point(lambda value: 255 if value > 170 else 0)
-        coverage = ImageStat.Stat(first).mean[0] / 255
-        if not 0.001 <= coverage <= 0.99:
-            return None
+        def mask(image):
+            gray = image.convert('L')
+            bright = gray.point(lambda value: 255 if value > 170 else 0)
+            if not strokes:
+                return bright
+            # Só traço fino (letra): arte clara e lisa do fundo animado passa de 170,
+            # mas some na abertura morfológica e não conta como texto.
+            opened = gray.filter(ImageFilter.MinFilter(5)).filter(ImageFilter.MaxFilter(5))
+            thin = ImageChops.subtract(gray, opened).point(lambda value: 255 if value > 50 else 0)
+            return ImageChops.darker(bright, thin)
+
+        first, second = mask(first), mask(second)
+        # Com strokes, as duas capturas precisam ter título: tela que apagou não é movimento.
+        for checked in (first, second) if strokes else (first,):
+            if not 0.001 <= ImageStat.Stat(checked).mean[0] / 255 <= 0.99:
+                return None
     elif edges:
         # Contornos da seleção/texto, em vez da luminosidade do fundo animado.
         # FIND_EDGES preserva a borda externa; descartá-la evita medir essa luminosidade.

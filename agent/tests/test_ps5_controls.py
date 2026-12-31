@@ -108,7 +108,7 @@ def test_ps5_approves_one_cycle_without_ocr_or_focus_name(monkeypatch, button, b
     runtime._screen_text = lambda image: (_ for _ in ()).throw(AssertionError('não deve ler menu'))
     result = server._test_controls(AgentConfig('', '', '', control_test_button=button), runtime)
     assert result['ok'], result
-    assert state.calls == [button, back]
+    assert state.calls == [button, button, back]
     assert not state.selected
     assert result['data']['observed_profile'] is None
     assert result['data']['button'] == button
@@ -120,19 +120,19 @@ def test_real_idle_tile_animation_does_not_block_focus_proof(monkeypatch):
     runtime, state = setup(monkeypatch, real_idle=True)
     result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
     assert result['ok'], result
-    assert state.calls == ['dpad_right', 'dpad_left']
+    assert state.calls == ['dpad_right', 'dpad_right', 'dpad_left']
 
 
 @pytest.mark.parametrize('returned', [1.22, 0.97, 0.95, 0.94, 2.5])
 def test_ps5_accepts_small_return_residue_from_bench(monkeypatch, returned):
     from consoleagent import media
     runtime, state = setup(monkeypatch)
-    measurements = iter([0.02, 15.1, returned])
+    measurements = bench(0.02, 15.1, returned)
     monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
     result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
     assert result['ok'], result
     assert result['data']['control_result'] == 'passed'
-    assert state.calls == ['dpad_right', 'dpad_left']
+    assert state.calls == ['dpad_right', 'dpad_right', 'dpad_left']
 
 
 @pytest.mark.parametrize('changed,returned', [
@@ -143,13 +143,13 @@ def test_ps5_accepts_small_return_residue_from_bench(monkeypatch, returned):
 def test_ps5_rejects_unproven_return_residue(monkeypatch, changed, returned):
     from consoleagent import media
     runtime, state = setup(monkeypatch)
-    measurements = chain([0.02, changed], repeat(returned))
+    measurements = bench(0.02, changed, *[returned] * 7)
     monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
     result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
     assert not result['ok']
     assert result['data']['control_result'] == 'inconclusive'
     assert result['data']['samples'][0]['return_motion'] == returned
-    assert state.calls == ['dpad_right', 'dpad_left']
+    assert state.calls == ['dpad_right', 'dpad_right', 'dpad_left']
 
 
 @pytest.mark.parametrize('noise,changed,returned,expected_fail', [
@@ -161,23 +161,30 @@ def test_ps5_rejects_insufficient_change_or_return(monkeypatch, noise, changed, 
     from consoleagent import media
     runtime, state = setup(monkeypatch)
     settling_clock(monkeypatch)
-    measurements = chain([noise, changed], repeat(returned))
+    measurements = (bench(noise, changed, *[returned] * 7) if expected_fail == 'nao_voltou'
+                    else chain([noise, changed], repeat(returned)))
     monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
     result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
     assert not result['ok']
     assert result['data']['control_result'] == 'inconclusive'
-    assert state.calls == ['dpad_right', 'dpad_left']
+    assert state.calls == (['dpad_right', 'dpad_right', 'dpad_left'] if expected_fail == 'nao_voltou'
+                           else ['dpad_right', 'dpad_left', 'dpad_left', 'dpad_right'])
 
 
 def test_ps5_high_idle_noise_does_not_fail_alone_and_scales_threshold(monkeypatch):
     from consoleagent import media
     runtime, state = setup(monkeypatch)
-    measurements = iter([0.75, 2.26, 0.2])  # 2.26 > 0.75 * 3 (2.25)
+    measurements = bench(0.75, 2.26, 0.2)  # 2.26 > 0.75 * 3 (2.25)
     monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
     result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
     assert result['ok'], result
     assert result['data']['control_result'] == 'passed'
-    assert state.calls == ['dpad_right', 'dpad_left']
+    assert state.calls == ['dpad_right', 'dpad_right', 'dpad_left']
+
+
+def bench(noise, changed, *returned):
+    """Medidas: ruído, 1º aperto, 2º aperto na ponta (olhado 2x), oposto que anda e volta."""
+    return chain([noise, changed, 0.0, 0.0, 9.0], returned)
 
 
 def settling_clock(monkeypatch):
@@ -203,7 +210,7 @@ def test_ps5_return_ignores_dark_background_but_requires_same_title(monkeypatch,
     original_frame = runtime.link.frame
     def frame():
         capture = original_frame()
-        if state.tick >= 4 and not state.selected:
+        if state.tick >= 7 and not state.selected:
             image = capture.image
             # Preserve light text, change only the dark artwork within the measured crop.
             box = tuple(int(v * image.size[i % 2]) for i, v in enumerate(vision.PS5_CONTROL_REGION))
@@ -222,15 +229,11 @@ def test_ps5_return_ignores_dark_background_but_requires_same_title(monkeypatch,
     result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
     assert result['ok'] is (not different_title), result
     sample = result['data']['samples'][0]
-    assert sample['return_motion_method'] == 'light_text_gt_170'
-    assert state.calls == ['dpad_right', 'dpad_left']
+    assert sample['return_motion_method'] == 'light_text_thin_strokes'
+    assert state.calls == ['dpad_right', 'dpad_right', 'dpad_left']
     assert sample['return_recaptures'] == (6 if different_title else 0)
-    assert measurements[:2] == [{'edges': True}, {'edges': True}]
-    assert measurements[2] == {'edges': False, 'light_text': True}
-    if different_title:
-        assert measurements[3:] == [{'light_text': True}] * 6
-    else:
-        assert measurements[3:] == []
+    assert all(c == {'light_text': True, 'strokes': True} for c in measurements)
+    assert len(measurements) == (12 if different_title else 6)
 
 
 @pytest.mark.parametrize('background', [0, 170, 255])
@@ -248,8 +251,8 @@ def test_ps5_empty_initial_text_mask_never_approves(monkeypatch, background):
     runtime.link.frame = frame
     result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
     assert not result['ok'], result
-    assert result['data']['samples'][0]['return_motion'] is None
-    assert state.calls == ['dpad_right', 'dpad_left']
+    assert 'sem o título' in result['message']
+    assert state.calls == []
 
 
 def test_light_text_motion_threshold_and_missing_text():
@@ -280,7 +283,7 @@ def test_failed_ps5_return_saves_only_measured_crops(monkeypatch, control_logs, 
         frames.append(capture.image.copy())
         return capture
     runtime.link.frame = frame
-    measurements = chain([0.0, 16.89], repeat(4.38))
+    measurements = chain([0.0, 16.89, 0.0, 0.0, 9.0], repeat(4.38))
     monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
     result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
     assert not result['ok']
@@ -289,9 +292,9 @@ def test_failed_ps5_return_saves_only_measured_crops(monkeypatch, control_logs, 
     assert len(folders) == 1
     folder = folders[0]
     assert re.fullmatch(r'control-\d{8}-\d{6}', folder.name)
-    assert {p.name for p in folder.iterdir()} == {'antes.png', 'depois.png', 'volta.png', 'info.json'}
+    assert {p.name for p in folder.iterdir()} == {'antes_repouso.png', 'antes.png', 'depois.png', 'volta.png', 'info.json'}
     box = tuple(int(value * size[i % 2]) for i, value in enumerate(vision.PS5_CONTROL_REGION))
-    for filename, image in [('antes.png', frames[1]), ('depois.png', frames[2]), ('volta.png', frames[-1])]:
+    for filename, image in [('antes_repouso.png', frames[0]), ('antes.png', frames[1]), ('depois.png', frames[2]), ('volta.png', frames[-1])]:
         expected = image.crop(box)
         with Image.open(folder / filename) as saved:
             assert saved.size == expected.size
@@ -300,9 +303,9 @@ def test_failed_ps5_return_saves_only_measured_crops(monkeypatch, control_logs, 
     assert info['noise'] == 0.0
     assert info['changed'] == 16.89
     assert info['returned'] == 4.38
-    assert info['return_motion_method'] == 'light_text_gt_170'
+    assert info['return_motion_method'] == 'light_text_thin_strokes'
     assert info['failed_conditions'] == ['nao_voltou']
-    assert state.calls == ['dpad_right', 'dpad_left']
+    assert state.calls == ['dpad_right', 'dpad_right', 'dpad_left']
 
 
 @pytest.mark.parametrize('platform,returns,responds', [
@@ -349,21 +352,21 @@ def test_control_crop_disk_errors_do_not_change_result(monkeypatch, control_logs
     assert 'novamente' in result['message'].lower()
     assert result['data']['samples'][0]['return_recaptures'] == 6
     assert attempts == [stage]
-    assert state.calls == ['dpad_right', 'dpad_left']
+    assert state.calls == ['dpad_right', 'dpad_right', 'dpad_left', 'dpad_left']
 
 
 def test_ps5_passively_waits_for_return_to_settle(monkeypatch):
     from consoleagent import media
     runtime, state = setup(monkeypatch)
     clock = settling_clock(monkeypatch)
-    measurements = iter([0.25, 16.89, 4.38, 2.5])
+    measurements = bench(0.25, 16.89, 4.38, 2.5)
     monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
     result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
     assert result['ok'], result
     assert [s['return_motion'] for s in result['data']['samples']] == [2.5]
     assert [s['return_recaptures'] for s in result['data']['samples']] == [1]
     assert clock.sleeps.count(0.5) == 1
-    assert state.calls == ['dpad_right', 'dpad_left']
+    assert state.calls == ['dpad_right', 'dpad_right', 'dpad_left']
 
 
 def test_ps5_settling_ignores_sleep_in_unrelated_thread(monkeypatch):
@@ -371,25 +374,25 @@ def test_ps5_settling_ignores_sleep_in_unrelated_thread(monkeypatch):
     settling_clock(monkeypatch)
     original_frame = runtime.link.frame
     def frame():
-        if state.tick == 4:
+        if state.tick == 7:
             worker = threading.Thread(target=lambda: time.sleep(0.5))
             worker.start()
             worker.join()
         return original_frame()
     runtime.link.frame = frame
-    measurements = chain([0.25, 16.89], repeat(4.38))
+    measurements = bench(0.25, 16.89, *[4.38] * 7)
     monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
     result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
     assert not result['ok']
     assert result['data']['samples'][0]['return_recaptures'] == 6
-    assert state.calls == ['dpad_right', 'dpad_left']
+    assert state.calls == ['dpad_right', 'dpad_right', 'dpad_left']
 
 
 def test_ps5_unsettled_return_stops_after_three_seconds(monkeypatch):
     from consoleagent import media
     runtime, state = setup(monkeypatch)
     clock = settling_clock(monkeypatch)
-    measurements = chain([0.25, 16.89], repeat(4.38))
+    measurements = bench(0.25, 16.89, *[4.38] * 7)
     monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
     result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
     assert not result['ok']
@@ -397,9 +400,9 @@ def test_ps5_unsettled_return_stops_after_three_seconds(monkeypatch):
     sample = result['data']['samples'][0]
     assert sample['return_motion'] == 4.38
     assert sample['return_recaptures'] == 6
-    assert sum(clock.sleeps[3:]) == pytest.approx(3.0)
-    assert state.tick == 10
-    assert state.calls == ['dpad_right', 'dpad_left']
+    assert sum(clock.sleeps[5:]) == pytest.approx(3.0)
+    assert state.tick == 13
+    assert state.calls == ['dpad_right', 'dpad_right', 'dpad_left']
 
 
 def test_ps5_return_deadline_includes_recapture_processing(monkeypatch):
@@ -408,17 +411,17 @@ def test_ps5_return_deadline_includes_recapture_processing(monkeypatch):
     clock = settling_clock(monkeypatch)
     original_frame = runtime.link.frame
     def frame():
-        if state.tick >= 4:
+        if state.tick >= 7:
             clock.now += 1.0
         return original_frame()
     runtime.link.frame = frame
-    measurements = chain([0.25, 16.89], repeat(4.38))
+    measurements = bench(0.25, 16.89, *[4.38] * 7)
     monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
     result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
     assert not result['ok']
     assert result['data']['samples'][0]['return_recaptures'] == 2
-    assert clock.now == pytest.approx(5.7)  # 2.7 s originais + prazo de 3 s.
-    assert state.calls == ['dpad_right', 'dpad_left']
+    assert clock.now == pytest.approx(7.5)  # 4.5 s originais + prazo de 3 s.
+    assert state.calls == ['dpad_right', 'dpad_right', 'dpad_left']
 
 
 @pytest.mark.parametrize('failure', ['exception', 'not_ok', 'no_image'])
@@ -428,13 +431,13 @@ def test_ps5_invalid_recapture_is_inconclusive(monkeypatch, failure):
     clock = settling_clock(monkeypatch)
     original_frame = runtime.link.frame
     def frame():
-        if state.tick == 4:
+        if state.tick == 7:
             if failure == 'exception':
                 raise RuntimeError('capture unavailable')
             return Frame(failure != 'not_ok', 'invalid', image=home() if failure == 'not_ok' else None)
         return original_frame()
     runtime.link.frame = frame
-    measurements = iter([0.25, 16.89, 4.38])
+    measurements = bench(0.25, 16.89, 4.38)
     monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
     result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
     assert not result['ok']
@@ -442,7 +445,7 @@ def test_ps5_invalid_recapture_is_inconclusive(monkeypatch, failure):
     assert result['data']['samples'][0]['return_recaptures'] == 1
     assert result['data']['samples'][0]['return_motion'] == (4.38 if failure == 'exception' else None)
     assert clock.sleeps.count(0.5) == 1
-    assert state.calls == ['dpad_right', 'dpad_left']
+    assert state.calls == ['dpad_right', 'dpad_right', 'dpad_left']
 
 
 @pytest.mark.parametrize('returned,approved', [(3.77, True), (3.78, False)])
@@ -475,7 +478,7 @@ def test_ps5_approves_regardless_of_screen_text(monkeypatch):
     result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
     assert result['ok'], result
     assert result['data']['control_result'] == 'passed'
-    assert state.calls == ['dpad_right', 'dpad_left']
+    assert state.calls == ['dpad_right', 'dpad_right', 'dpad_left']
 
 
 @pytest.mark.parametrize('button,back', [('dpad_left', 'dpad_right'), ('dpad_right', 'dpad_left')])
@@ -485,7 +488,9 @@ def test_ps5_requires_proven_movement_and_return(monkeypatch, options, button, b
     result = server._test_controls(AgentConfig('', '', '', control_test_button=button), runtime)
     assert not result['ok']
     assert result['data']['control_result'] == 'inconclusive'
-    assert state.calls == [button, back]
+    assert state.calls == {'responds': [button, back, back, button],  # sem efeito: cada aperto é desfeito
+                            'returns': [button, button, back, back],
+                            'failure': [button, back]}[next(iter(options))]
 
 
 def test_ps4_focus_region_unchanged(monkeypatch):
@@ -502,7 +507,7 @@ def test_ps5_pixel_motion_without_changed_name_approves(monkeypatch):
     result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
     assert result['ok'], result
     assert result['data']['samples'][0]['button_motion'] > 0.5
-    assert state.calls == ['dpad_right', 'dpad_left']
+    assert state.calls == ['dpad_right', 'dpad_right', 'dpad_left']
 
 
 @pytest.mark.parametrize('platform', ['PS3', 'PS4'])
@@ -520,7 +525,7 @@ def test_ps5_ocr_failure_does_not_block_control(monkeypatch):
     monkeypatch.setattr(vision, 'read_text', unavailable)
     result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
     assert result['ok'], result
-    assert state.calls == ['dpad_right', 'dpad_left']
+    assert state.calls == ['dpad_right', 'dpad_right', 'dpad_left']
 
 
 def test_ps5_non_reversible_button_never_receives_input(monkeypatch):
@@ -601,13 +606,13 @@ def test_ps5_ps_button_prompt_before_commands_is_inconclusive(monkeypatch, lines
 @pytest.mark.parametrize('prompt_at', ['after', 'restored'])
 def test_ps5_ps_button_prompt_after_commands_is_inconclusive(monkeypatch, prompt_at):
     runtime, state = setup(monkeypatch)
-    measurements = iter([0.02, 15.1, 0.0])
+    measurements = bench(0.02, 15.1, 0.0)
     monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
     calls = {'n': 0}
 
     def read(image):
         calls['n'] += 1
-        target_call = 2 if prompt_at == 'after' else 3
+        target_call = 2 if prompt_at == 'after' else 4
         if calls['n'] == target_call:
             return ['Pressione o botão PS para usar este controle.']
         return ['Jogos', 'Mídia', 'Boas-vindas']
@@ -618,7 +623,8 @@ def test_ps5_ps_button_prompt_after_commands_is_inconclusive(monkeypatch, prompt
     assert result['state'] == 'streaming'
     assert result['data']['control_result'] == 'inconclusive'
     assert 'botão PS' in result['message']
-    assert state.calls == ['dpad_right', 'dpad_left']
+    assert state.calls == (['dpad_right', 'dpad_left'] if prompt_at == 'after'
+                           else ['dpad_right', 'dpad_right', 'dpad_left'])
 
 
 def test_ps5_ocr_unexpected_error_keeps_current_behavior(monkeypatch):
@@ -627,7 +633,7 @@ def test_ps5_ocr_unexpected_error_keeps_current_behavior(monkeypatch):
     result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
     assert result['ok'], result
     assert result['data']['control_result'] == 'passed'
-    assert state.calls == ['dpad_right', 'dpad_left']
+    assert state.calls == ['dpad_right', 'dpad_right', 'dpad_left']
 
 
 @pytest.mark.parametrize('stage', ['mkdir', 'png', 'json'])
@@ -646,7 +652,164 @@ def test_failed_idle_disk_errors_do_not_change_result(monkeypatch, control_logs,
         monkeypatch.setattr(Path, 'write_text', disk_error)
     result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
     assert not result['ok']
-    assert 'não foi possível capturar a imagem de repouso' in result['message']
+    assert 'tela está escura' in result['message']
     assert result['data']['idle_motion'] is None
     assert attempts == [stage]
+    assert state.calls == []
+
+
+def row(monkeypatch, start, *, size=6, lost=(), titles=None, fail_reads=(), lag_reads=()):
+    """Fileira de títulos com pontas; ``lost`` são os apertos (1, 2, ...) que não chegam."""
+    state = NS(index=start, previous=start, calls=[], reads=0)
+    titles = titles or ['PlayStation Store', 'Boas-vindas', 'Jogo A', 'Jogo B', 'Galeria de midia',
+                        'Biblioteca de jogos']
+
+    def frame():
+        state.reads += 1
+        if state.reads in fail_reads:
+            return Frame(False, 'sem captura')
+        image = Image.new('L', (1280, 720), 20)
+        shown = state.previous if state.reads in lag_reads else state.index
+        ImageDraw.Draw(image).text((240, 170), titles[shown], fill=255)
+        return Frame(True, 'simulado', image=image)
+
+    def press(button, duration):
+        state.calls.append(button)
+        state.previous = state.index
+        if len(state.calls) not in lost:
+            step = -1 if button == 'dpad_left' else 1
+            state.index = max(0, min(size - 1, state.index + step))
+
+    runtime = NS(streaming=True, session_id=None, _target=NS(platform='PS5'), link=NS(frame=frame),
+                 ensure_pad=lambda: NS(press=press))
+    monkeypatch.setattr(vision, 'read_text', lambda image: ['Jogos'])
+    settling_clock(monkeypatch)
+    monkeypatch.setattr(server, 'time', NS(sleep=lambda _: None, monotonic=time.monotonic))
+    return runtime, state
+
+
+LEFT, RIGHT = 'dpad_left', 'dpad_right'
+
+
+@pytest.mark.parametrize('start,calls', [
+    (5, [LEFT, LEFT, RIGHT, RIGHT]),        # Biblioteca de jogos: anda dois e volta dois
+    (1, [LEFT, LEFT, RIGHT]),               # um passo até a ponta: volta só um
+    (0, [LEFT, RIGHT, LEFT, RIGHT, RIGHT, LEFT, LEFT]),  # na ponta: mede para o outro lado
+])
+def test_ps5_two_presses_always_end_on_initial_item(monkeypatch, start, calls):
+    runtime, state = row(monkeypatch, start)
+    result = server._test_controls(AgentConfig('', '', '', control_test_button=LEFT), runtime)
+    assert result['ok'], result
+    assert state.calls == calls
+    assert state.index == start
+
+
+def test_ps5_lost_commands_never_approve(monkeypatch):
+    runtime, state = row(monkeypatch, 5, lost=range(1, 9))
+    result = server._test_controls(AgentConfig('', '', '', control_test_button=LEFT), runtime)
+    assert not result['ok']
+    assert state.calls == [LEFT, RIGHT, RIGHT, LEFT]
+    assert 'mudança suficiente' in result['message']
+    assert 'Biblioteca de jogos' in result['message']
+
+
+def recorded(name):
+    """Recorte real de 30/12 colado de volta na posição medida do quadro 1280x720."""
+    image = Image.new('L', (1280, 720))
+    with Image.open(FIXTURES / 'controls_20261230' / f'{name}.png') as crop:
+        image.paste(crop.convert('L'), (230, 160))
+    return Frame(True, 'recorte real', image=image)
+
+
+def title_motion(first, second):
+    return media.motion(recorded(first), recorded(second), vision.PS5_CONTROL_REGION,
+                        light_text=True, strokes=True)
+
+
+def test_real_animated_background_passes_change_and_return():
+    changed = title_motion('boas_vindas_antes', 'boas_vindas_depois')
+    returned = title_motion('boas_vindas_antes', 'boas_vindas_volta')
+    assert changed > 3.5
+    assert returned <= changed * server.CONTROL_RETURN_MAX_RATIO
+
+
+def test_real_screens_without_title_never_count_as_movement():
+    assert title_motion('tela_escura_antes', 'tela_escura_depois') is None
+    assert title_motion('sem_titulo_antes', 'sem_titulo_depois') < server.PS5_CONTROL_CHANGE_FLOOR
+
+
+def test_real_dark_screen_gets_dark_screen_message_without_input(monkeypatch):
+    runtime, state = row(monkeypatch, 5)
+    runtime.link.frame = lambda: recorded('tela_escura_antes')
+    result = server._test_controls(AgentConfig('', '', '', control_test_button=LEFT), runtime)
+    assert not result['ok']
+    assert 'tela está escura' in result['message']
+    assert state.calls == []
+
+
+# Leituras da fileira: 1 antes, 2 repouso, 3 depois do 1º aperto, 4 depois do 2º.
+SAME_AB = ['PlayStation Store', 'Boas-vindas', 'Jogo A', 'FIFA', 'FIFA', 'Biblioteca de jogos']
+
+
+@pytest.mark.parametrize('start,titles', [
+    (5, ['PlayStation Store', 'Boas-vindas', 'Jogo A', 'FIFA', 'FIFA', 'Biblioteca de jogos']),  # 2º aperto
+    (4, SAME_AB),                                                                                # 1º aperto
+])
+def test_ps5_undetected_move_is_undone(monkeypatch, start, titles):
+    runtime, state = row(monkeypatch, start, titles=titles)
+    server._test_controls(AgentConfig('', '', '', control_test_button=LEFT), runtime)
+    assert state.index == start, state.calls
+
+
+@pytest.mark.parametrize('start,read', [(0, 3), (5, 3), (1, 4), (5, 4)])
+def test_ps5_capture_failure_keeps_initial_item(monkeypatch, start, read):
+    runtime, state = row(monkeypatch, start, fail_reads={read})
+    result = server._test_controls(AgentConfig('', '', '', control_test_button=LEFT), runtime)
+    assert not result['ok']
+    assert state.index == start, state.calls
+
+
+@pytest.mark.parametrize('start', [0, 1, 5])
+def test_ps5_one_late_frame_keeps_initial_item(monkeypatch, start):
+    runtime, state = row(monkeypatch, start, lag_reads={3})
+    result = server._test_controls(AgentConfig('', '', '', control_test_button=LEFT), runtime)
+    assert result['ok'], result
+    assert state.index == start, state.calls
+
+
+def test_ps5_time_budget_stops_new_presses_but_returns(monkeypatch):
+    runtime, state = row(monkeypatch, 5)
+    clock = NS(now=0.0)
+    monkeypatch.setattr(server, 'time', NS(sleep=lambda s: None, monotonic=lambda: clock.now))
+    ensure = runtime.ensure_pad().press
+
+    def slow(button, duration):
+        clock.now += server.CONTROL_TEST_MOVE_BUDGET_SECONDS
+        ensure(button, duration)
+
+    runtime.ensure_pad = lambda: NS(press=slow)
+    server._test_controls(AgentConfig('', '', '', control_test_button=LEFT), runtime)
+    assert state.calls == [LEFT, RIGHT]
+    assert state.index == 5
+
+
+def test_real_art_without_title_still_receives_commands_but_never_approves(monkeypatch):
+    """Limite conhecido (rodada 21:21): a arte passa do mínimo de pixels da máscara."""
+    runtime, state = row(monkeypatch, 5)
+    runtime.link.frame = lambda: recorded('sem_titulo_antes')
+    result = server._test_controls(AgentConfig('', '', '', control_test_button=LEFT), runtime)
+    assert not result['ok']
+    assert state.calls == [LEFT, RIGHT, RIGHT, LEFT]
+    assert 'mudança suficiente' in result['message']
+
+
+def test_ps5_bright_background_hides_title_and_sends_nothing(monkeypatch):
+    """Limite conhecido: fundo muito claro apaga o título; falso reprovado, nunca falso aprovado."""
+    runtime, state = row(monkeypatch, 5)
+    image = Image.new('L', (1280, 720), 230)
+    ImageDraw.Draw(image).text((240, 170), 'Biblioteca de jogos', fill=255)
+    runtime.link.frame = lambda: Frame(True, 'fundo claro', image=image)
+    result = server._test_controls(AgentConfig('', '', '', control_test_button=LEFT), runtime)
+    assert not result['ok']
+    assert 'clara demais' in result['message']
     assert state.calls == []

@@ -367,6 +367,8 @@ function Diagnostics({ consoleId, onValidated, hasPendingConnection = false, pla
     })}</ul>}
     {d?.run?.status === 'cancelled' && !activeRun && <p className="small muted" style={{ margin: 0 }}>Diagnóstico cancelado.</p>}
     {d?.run?.error && !activeRun && <Alert inline kind="error">{d.run.error}</Alert>}
+    {platformCode?.toUpperCase() === 'PS5' && <p className="small muted" style={{ margin: 0 }}>
+      Teste de controles com o PS5 ligado: deixe na tela inicial, selecione <b>Biblioteca de jogos</b> e não mexa no controle físico até terminar.</p>}
     <div className={`row launch-guide${understood ? ' done' : ''}`}>
       <span className="small" id="test-guide-note">{understood ? 'Confirmado: você sabe como deixar o console. Pode testar a conexão.'
         : <>Antes de testar, clique em <b>Como deixar seu console para o teste</b>, leia o passo a passo e confirme que entendeu.</>}</span>

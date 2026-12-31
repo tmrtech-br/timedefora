@@ -1412,6 +1412,7 @@ def _test_video_audio(r: ConsoleRuntime) -> dict:
 PS4_CONTROL_CHANGE_FLOOR = 3.0
 PS5_CONTROL_CHANGE_FLOOR = 0.5
 CONTROL_RETURN_MAX_RATIO = 0.25
+CONTROL_TEST_MOVE_BUDGET_SECONDS = 20.0  # a API espera 45 s pelo teste inteiro
 
 
 def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = None) -> dict:
@@ -1443,8 +1444,14 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
     change_floor = PS5_CONTROL_CHANGE_FLOOR if platform == 'PS5' else PS4_CONTROL_CHANGE_FLOOR
     data = {'control_result': 'inconclusive', 'observed_profile': None,
             'profile_ocr_error': None, 'region': region, 'samples': []}
-    guidance = (f' Deixe o {platform} em uma tela onde a seleção possa ir e voltar, '
-                'não mexa no controle físico e teste novamente.')
+    if platform == 'PS5':
+        guidance = (' Deixe o PS5 na tela inicial, com "Biblioteca de jogos" selecionada, '
+                    'não mexa no controle físico e teste novamente.')
+    else:
+        guidance = (f' Deixe o {platform} em uma tela onde a seleção possa ir e voltar, '
+                    'não mexa no controle físico e teste novamente.')
+    no_title = ('a tela está escura, esmaecida, clara demais ou sem o título de um item selecionado, '
+                'por isso não dá para medir o movimento.')
 
     def inconclusive(reason):
         return _result(False, 'Controle inconclusivo: ' + reason + guidance, 'streaming', data)
@@ -1510,6 +1517,81 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
 
     before = idle = after = restored = None
     noise = changed = returned = None
+
+    def measure(first, second):
+        if platform == 'PS5':
+            return motion(first, second, region, light_text=True, strokes=True)
+        return motion(first, second, region, edges=True)
+
+    def tap(button):
+        pad.press(button, 0.15)
+        time.sleep(0.9)
+
+    def look(previous, threshold):
+        """Captura e mede; sem mudança, olha mais uma vez (tela atrasada) antes de concluir."""
+        for attempt in range(2):
+            capture = r.link.frame()
+            step = measure(previous, capture) if capture.ok and capture.image is not None else None
+            if step is None or step > threshold or attempt:
+                break
+            time.sleep(0.9)
+        return capture, step
+
+    def ps5_move(ref, threshold):
+        """Até 2 apertos para um lado e a volta do que andou; na ponta, tenta o outro lado.
+
+        Aperto sem prova (não detectado ou captura falha) é desfeito na hora com um oposto.
+        Se o oposto mudou a tela, o aperto não tinha andado e a posição é compensada.
+        """
+        nonlocal after, changed, prompted
+        moved = 0
+        for direction, opposite in ((btn, back), (back, btn)):
+            moved, blind = 0, False
+            unproven = None  # imagem anterior ao aperto ainda sem prova de que andou
+            previous = ref
+            try:
+                for _ in range(2):
+                    if time.monotonic() >= move_deadline:
+                        break
+                    unproven = previous
+                    tap(direction)
+                    capture, step = look(previous, threshold)
+                    if step is None:
+                        after, changed, blind = capture, None, True
+                        prompted = prompted or asks_ps_button(capture)  # o aviso cobre o título
+                        break
+                    if previous is ref or step > threshold:
+                        total = step if previous is ref else measure(ref, capture)
+                        if total is not None and (changed is None or total > changed):
+                            after, changed = capture, total
+                    if asks_ps_button(capture):
+                        after, prompted = capture, True
+                        break
+                    if step <= threshold:
+                        break
+                    moved += 1
+                    previous, unproven = capture, None
+            finally:
+                returns = moved
+                if unproven is not None:
+                    if prompted:
+                        returns += 1  # aviso por cima da tela: não há como conferir
+                    else:
+                        tap(opposite)
+                        try:
+                            _, undone = look(unproven, threshold)
+                        except Exception:
+                            undone = None
+                        if undone is not None and undone > threshold:
+                            returns -= 1  # o oposto andou sozinho: o aperto não tinha andado
+                if returns < 0:
+                    tap(direction)
+                for _ in range(returns):
+                    tap(opposite)
+            if moved or blind or prompted:
+                break
+        return moved
+
     try:
         before = r.link.frame()
         if before.image is not None and platform == 'PS4':
@@ -1536,35 +1618,41 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
                 save_failure_evidence([('antes', before)], failed_conditions=['botao_ps'])
                 return inconclusive('a tela está pedindo para pressionar o botão PS para assumir o controle.')
 
+        # Teto para novos apertos: o teste segura a trava do console (as voltas sempre saem).
+        move_deadline = time.monotonic() + CONTROL_TEST_MOVE_BUDGET_SECONDS
         while True:
             time.sleep(0.9)
             idle = r.link.frame()
-            noise = motion(before, idle, region, edges=True) if idle.ok and idle.image is not None else None
+            noise = measure(before, idle) if idle.ok and idle.image is not None else None
             if not idle.ok or idle.image is None or noise is None:
                 data['idle_motion'] = noise
                 log.warning('teste de controle inconclusivo antes do comando (%s): noise=%s idle_ok=%s',
                             platform, noise, bool(idle.ok))
-                save_failure_evidence([('antes', before), ('repouso', idle)],
-                                      noise=noise, failed_conditions=['captura'])
-                return inconclusive('não foi possível capturar a imagem de repouso.')
+                untitled = platform == 'PS5' and idle.ok and idle.image is not None
+                save_failure_evidence([('antes', before), ('repouso', idle)], noise=noise,
+                                      failed_conditions=['sem_titulo' if untitled else 'captura'])
+                return inconclusive(no_title if untitled else 'não foi possível capturar a imagem de repouso.')
 
             ref = idle
             retry_after_ps = False
             for _ in range(1 if platform == 'PS5' else 2):
                 after = restored = None
                 changed = returned = None
-                try:
-                    # Mesmo se captura falhar, o comando oposto é enviado no finally.
-                    pad.press(btn, 0.15)
-                    time.sleep(0.9)
-                    after = r.link.frame()
-                    changed = motion(ref, after, region, edges=True) if after.ok and after.image is not None else None
-                finally:
-                    pad.press(back, 0.15)
-                    time.sleep(0.9)
+                steps, prompted = None, False
+                if platform == 'PS5':
+                    steps = ps5_move(ref, max(change_floor, noise * 3))
+                else:
+                    try:
+                        # Mesmo se captura falhar, o comando oposto é enviado no finally.
+                        pad.press(btn, 0.15)
+                        time.sleep(0.9)
+                        after = r.link.frame()
+                        changed = measure(ref, after) if after.ok and after.image is not None else None
+                    finally:
+                        pad.press(back, 0.15)
+                        time.sleep(0.9)
                 restored = r.link.frame()
-                returned = (motion(ref, restored, region, edges=platform != 'PS5', light_text=platform == 'PS5')
-                            if restored.ok and restored.image is not None else None)
+                returned = measure(ref, restored) if restored.ok and restored.image is not None else None
                 sample = {'idle_motion': noise, 'button_motion': changed, 'return_motion': returned}
                 data['samples'].append(sample)
                 moved_ok = (after.ok and after.image is not None
@@ -1573,12 +1661,13 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
                              and returned is not None and changed is not None
                              and returned <= changed * CONTROL_RETURN_MAX_RATIO)
                 if platform == 'PS5':
-                    sample['return_motion_method'] = 'light_text_gt_170'
+                    sample['steps'] = steps
+                    sample['return_motion_method'] = 'light_text_thin_strokes'
                     sample['return_recaptures'] = 0
                     deadline = time.monotonic() + 3.0
                     # Apenas observar o redesenho da tela; nunca reenviar comandos.
                     for _ in range(6):
-                        if return_ok or not restored.ok or restored.image is None or returned is None or changed is None:
+                        if return_ok or not restored.ok or restored.image is None or changed is None:
                             break
                         remaining = deadline - time.monotonic()
                         if remaining <= 0:
@@ -1586,14 +1675,13 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
                         time.sleep(min(0.5, remaining))
                         sample['return_recaptures'] += 1
                         restored = r.link.frame()
-                        returned = (motion(ref, restored, region, light_text=True)
-                                    if restored.ok and restored.image is not None else None)
+                        returned = measure(ref, restored) if restored.ok and restored.image is not None else None
                         sample['return_motion'] = returned
                         return_ok = (restored.ok and restored.image is not None
                                      and returned is not None
                                      and returned <= changed * CONTROL_RETURN_MAX_RATIO)
 
-                if asks_ps_button(after) or asks_ps_button(restored):
+                if prompted or asks_ps_button(after) or asks_ps_button(restored):
                     if asks_ps_button(restored) and try_dismiss_ps_prompt():
                         recheck = r.link.frame()
                         if not recheck.ok or recheck.image is None:
@@ -1622,15 +1710,21 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
                         failed.append('captura_volta')
                     elif changed is not None and returned > changed * CONTROL_RETURN_MAX_RATIO:
                         failed.append('nao_voltou')
-                    extra = {'return_motion_method': sample['return_motion_method']} if platform == 'PS5' else None
-                    save_failure_evidence([('antes', ref), ('depois', after), ('volta', restored)],
+                    extra = ({'return_motion_method': sample['return_motion_method'], 'steps': steps}
+                             if platform == 'PS5' else None)
+                    save_failure_evidence([('antes_repouso', before), ('antes', ref), ('depois', after),
+                                           ('volta', restored)],
                                           noise=noise, changed=changed, returned=returned,
                                           failed_conditions=failed, extra=extra)
                     if 'captura_depois' in failed or 'captura_volta' in failed:
+                        broken = after if 'captura_depois' in failed else restored
+                        if platform == 'PS5' and broken is not None and broken.image is not None:
+                            return inconclusive(no_title)
                         return inconclusive('não foi possível capturar ou medir o movimento na tela.')
                     if 'sem_mudanca' in failed:
                         return inconclusive('não foi detectada mudança suficiente na imagem após o comando.')
-                    return inconclusive('a imagem não retornou ao estado inicial após o comando contrário.')
+                    return inconclusive('a imagem não retornou ao estado inicial após o comando contrário '
+                                        '(a seleção pode ter ficado em outro item).')
 
                 ref = restored
             if not retry_after_ps:

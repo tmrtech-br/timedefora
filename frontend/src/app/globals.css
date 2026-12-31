@@ -1714,20 +1714,18 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .csg-ps5-tab.active { color: #fff; border-bottom-color: #6cb8ff; }
 .csg-ps5-status { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .csg-ps5-status .csg-profile { padding-inline: 8px; }
-.csg-ps5-tiles { display: grid; grid-template-columns: 1.7fr repeat(6, minmax(0, 1fr)); gap: 6px; align-items: end; }
-.csg-welcome { aspect-ratio: auto; height: 100%; min-height: 92px; grid-template-rows: 1fr auto; gap: 4px; padding: 8px 4px 0; border-radius: 12px;
-  border: 2px solid #7ec4ff; box-shadow: 0 0 0 3px rgba(108, 184, 255, .25), 0 0 22px rgba(47, 141, 255, .55);
-  background: linear-gradient(160deg, #1d57c9, #1b2468); animation: csg-ps5-focus 2.2s ease-in-out infinite; }
-.csg-welcome span { width: 100%; text-align: center; font-size: 10.5px; font-weight: 600; padding: 4px 3px; background: rgba(0, 0, 0, .35); white-space: nowrap; }
+.csg-ps5-row { display: flex; align-items: center; gap: 8px; min-width: 0; color: #fff; }
+.csg-ps5-row b { font-size: 13px; align-self: flex-end; padding-bottom: 6px; min-width: 0; }
+.csg-ps5-app, .csg-ps5-selected { flex: 0 0 auto; display: grid; place-content: center; justify-items: center; border-radius: 11px; }
+.csg-ps5-app { width: 44px; height: 44px; align-self: flex-start; background: rgba(255, 255, 255, .08); color: #6cb8ff; }
+.csg-ps5-selected { width: 74px; height: 74px; border: 2px solid #e9efff; background: rgba(255, 255, 255, .06);
+  box-shadow: 0 0 0 3px rgba(108, 184, 255, .25), 0 0 22px rgba(47, 141, 255, .55); animation: csg-ps5-focus 2.2s ease-in-out infinite; }
 @keyframes csg-ps5-focus { 50% { box-shadow: 0 0 0 4px rgba(108, 184, 255, .38), 0 0 28px rgba(47, 141, 255, .82); } }
-.csg-ps5 .csg-tile { border-radius: 11px; }
-.csg-ps5 .csg-feed-title { border-left-color: #6cb8ff; }
-.csg-ps5-widgets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding-bottom: 12px; }
-.csg-ps5-widgets > div { display: flex; flex-direction: column; gap: 4px; padding: 8px; border-radius: 10px;
-  background: rgba(255, 255, 255, .06); border: 1px solid rgba(126, 196, 255, .14); min-width: 0; }
-.csg-ps5-whead { display: flex; align-items: center; gap: 5px; font-size: 10px; color: #a9c8ff; }
-.csg-ps5-widgets p { margin: 0; font-size: 10px; color: #e8eefc; line-height: 1.25; overflow-wrap: anywhere; }
-.csg-ps5-widgets i { display: block; height: 26px; border-radius: 6px; margin-top: auto; }
+.csg-ps5-storage { font-size: 11px; color: #e8eefc; }
+.csg-ps5-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.csg-ps5-grid span { aspect-ratio: 1; display: grid; place-items: center; border-radius: 6px; color: #fff; background: linear-gradient(150deg, #27407f, #1b2468); }
+.csg-ps5-grid span:nth-child(2n) { background: linear-gradient(150deg, #3a4466, #1b1f35); }
+.csg-ps5-grid span.icon { background: rgba(255, 255, 255, .08); border: 1px solid rgba(126, 196, 255, .14); }
 .csg-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; counter-reset: none; }
 .csg-steps li { display: flex; gap: 12px; align-items: flex-start; padding: 11px 12px; border-radius: 12px; border: 1px solid var(--line2); background: #15112b;
   animation: owner-rise .4s ease both; }
@@ -1737,15 +1735,11 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .csg-steps li p { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
 @media (max-width: 560px) {
   .csg-tabs { grid-template-columns: 1fr; }
-  .csg-ps5-tiles { grid-template-columns: 2.1fr repeat(4, minmax(0, 1fr)); gap: 5px; }
-  .csg-ps5-extra { display: none; }
-  .csg-ps5-widgets { grid-template-columns: 1fr; }
   .csg-ps5-topbar { font-size: 11px; }
-  .csg-ps5-status .csg-profile { border-inline: 0; padding-inline: 0; }
   .csg-confirm .btn { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .owner-registration-summary section, .owner-test-block, .owner-test-grid li, .csg-scene, .csg-steps li, .csg-news, .csg-welcome, .csg-pulse, .csg-rest-title span { animation: none; }
+  .owner-registration-summary section, .owner-test-block, .owner-test-grid li, .csg-scene, .csg-steps li, .csg-news, .csg-ps5-selected, .csg-pulse, .csg-rest-title span { animation: none; }
 }
 
 /* Detectar jogo: guia obrigatório antes de reconhecer */
