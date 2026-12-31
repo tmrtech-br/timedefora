@@ -293,7 +293,7 @@ def enroll_locked(conn, console_id, reason):
     if not 10 <= len(reason) <= 500:
         raise ValueError('Informe justificativa de 10 a 500 caracteres')
     conn.execute('select pg_advisory_xact_lock(680205)')
-    aliases = conn.execute('''select id,physical_device_id from consoles
+    aliases = conn.execute('''select id,physical_device_id,owner_user_id from consoles
         where physical_device_id=(select physical_device_id from consoles where id=%s)
         order by id for update''', (console_id,)).fetchall()
     selected = next((row for row in aliases if row['id'] == console_id), None)

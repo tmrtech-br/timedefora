@@ -20,7 +20,7 @@ SENDING_LEASE = timedelta(minutes=5)   # prazo da reserva 'sending' antes de a e
 # Eventos cujo e-mail é transacional essencial (não depende de preferência opcional).
 ESSENTIAL_EMAIL = {'payout_delay_changed', 'verify_email', 'email_change', 'password_reset', 'password_changed', 'payout_destination_changed', 'payout_destination_confirmation', 'payment_approved', 'stripe_onboarding_code', 'stripe_account_status', 'stripe_money_alert', 'stripe_payout_summary', 'streamer_access', 'streamer_retention', 'streamer_terms',
                    'payment_rejected', 'hold_expired', 'turn_soon_5', 'turn_ready', 'reservation_cancelled',
-                   'refund_completed', 'needs_resolution', 'multiplayer_resolution', 'console_failure', 'schedule_changed', 'new_login',
+                   'refund_completed', 'needs_resolution', 'multiplayer_resolution', 'multiplayer_free_cancelled', 'multiplayer_preparation_failed', 'console_failure', 'schedule_changed', 'new_login',
                    'console_not_ready', 'staff_incident', 'owner_sale_completed', 'owner_interest', 'owner_enrolled', 'profile_adequacy_expired',
                    'owner_profile_interrupted', 'staff_profile_interrupted',
                    'profile_rejected', 'wrong_game_ended'}
@@ -154,6 +154,14 @@ def _paragraph_notice(subject: str, paragraphs: list[str], label: str, *, text_p
 
 
 def _template(conn, code: str, channel: str) -> dict | None:
+    if code == 'multiplayer_preparation_failed' and channel in ('email', 'in_app'):
+        return _paragraph_notice('Reserva multiplayer indisponível', [
+            'O console da reserva {codigo} não ficou pronto. Seu tempo não foi consumido.',
+            'A equipe foi avisada e vai tratar a resolução da reserva.'], 'Ver minhas sessões')
+    if code == 'multiplayer_free_cancelled' and channel in ('email', 'in_app'):
+        return _paragraph_notice('Reserva multiplayer cancelada', [
+            'O segundo controle da reserva {codigo} não pôde ser preparado e a reserva foi cancelada.',
+            'Nada foi cobrado. Nossa equipe vai tratar o atendimento manualmente.'], 'Ver minhas sessões')
     if code == 'multiplayer_resolution' and channel in ('email', 'in_app'):
         return _paragraph_notice('Reserva multiplayer indisponível', [
             'A conta do segundo jogador da reserva {codigo} está indisponível.',

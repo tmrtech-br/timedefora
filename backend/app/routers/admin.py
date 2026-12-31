@@ -181,11 +181,28 @@ def overview(month: str | None = Query(None, pattern=r'^\d{4}-\d{2}$'), view: Li
         prev_first = (first - timedelta(days=1)).replace(day=1)
         prev = one(conn, f'''select coalesce(sum(amount_cents),0) revenue_cents from payments pm
                             where {scope} and status='approved' and approved_at >= %s and approved_at < %s''', (prev_first, first))
+        player_counts = one(conn, f'''select
+            (select count(*) from game_sessions s join reservations r on r.id=s.reservation_id
+             where s.status in ('ready','active') and r.player_count=1) solo_active,
+            (select count(*) from game_sessions s join reservations r on r.id=s.reservation_id
+             where s.status in ('ready','active') and r.player_count=2) multiplayer_active,
+            (select count(*) from game_sessions s join reservations r on r.id=s.reservation_id
+             where s.contract_starts_at >= %s and s.contract_starts_at < %s and r.player_count=1 and {reservation_scope}) solo_month,
+            (select count(*) from game_sessions s join reservations r on r.id=s.reservation_id
+             where s.contract_starts_at >= %s and s.contract_starts_at < %s and r.player_count=2 and {reservation_scope}) multiplayer_month,
+            (select coalesce(sum(pm.amount_cents),0) from payments pm join reservations r on r.id=pm.reservation_id
+             where {scope} and pm.status='approved' and pm.approved_at >= %s and pm.approved_at < %s and r.player_count=1) solo_revenue_month,
+            (select coalesce(sum(pm.amount_cents),0) from payments pm join reservations r on r.id=pm.reservation_id
+             where {scope} and pm.status='approved' and pm.approved_at >= %s and pm.approved_at < %s and r.player_count=2) multiplayer_revenue_month''',
+            (first, end, first, end, first, end, first, end))
+        k.update(player_counts)
     # Card 503 (A2): sem acesso ao Financeiro, os valores em dinheiro nem saem da API.
     money_visible = _money_visible(p)
     if not money_visible:
         k.pop('revenue_today', None)
         k.pop('revenue_month', None)
+        k.pop('solo_revenue_month', None)
+        k.pop('multiplayer_revenue_month', None)
         for row in [*top, *daily]:
             row.pop('revenue_cents', None)
     return {'kpis': jsonable(k), 'utilization_month': jsonable(util), 'top_games_month': jsonable(top), 'alerts': _scrub(p, jsonable(alerts)),
@@ -1271,7 +1288,6 @@ class ReleaseConsoleIn(BaseModel):
 def enroll_multiplayer_gate(cid: uuid.UUID, body: ReleaseConsoleIn, p: Principal = Depends(SUPER)):
     from ..services import mel0049_gate
     with tx(p.user_id) as conn:
-        _deny_owner_console(cid, conn)
         ref = console_ref(conn, cid)
         if (ref.platform_code != 'PS5' or ref.method != 'remote_play_native'
                 or ref.settings.get('network_route') != 'internet_psn'
@@ -2747,7 +2763,7 @@ def admin_reschedule(rid: uuid.UUID, body: RescheduleIn, background: BackgroundT
 @router.get('/sessions')
 def admin_sessions(active_only: bool = True, p: Principal = Depends(OPERATOR)):
     q = '''select s.id, s.reservation_id, s.status, s.contract_starts_at, s.contract_ends_at, s.first_connected_at, s.input_device, s.adapter_method,
-                  s.end_reason, s.seconds_used, u.username, g.title, c.name console_name, r.code
+                  s.end_reason, s.seconds_used, s.guest_joined_at, r.player_count, u.username, g.title, c.name console_name, r.code
            from game_sessions s join users u on u.id=s.user_id join reservations r on r.id=s.reservation_id
            join games g on g.id=r.game_id join consoles c on c.id=s.console_id'''
     with tx() as conn:

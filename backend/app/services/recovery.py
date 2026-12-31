@@ -292,3 +292,49 @@ def refund(conn, user, r: dict) -> dict:
     conn.execute("update reservations set resolution_notes=%s where id=%s",
                  (f"Estorno de {timeutil.money(el['refund_cents'])} solicitado.", r['id']))
     return rf
+
+
+def refund_multiplayer_failure(conn, r: dict) -> dict | None:
+    """Solicita uma vez o saldo de recuperação após falha da plataforma no segundo assento."""
+    original = r
+    try:
+        with conn.transaction():
+            r = lock_reservation(conn, r)
+            if not r or r.get('player_count', 1) != 2:
+                return None
+            if (r.get('status') == 'needs_resolution' and r.get('total_cents') == 0
+                    and r.get('coupon_id') is not None and not r.get('rescheduled_from')
+                    and not conn.execute('select 1 from payments where reservation_id=%s and amount_cents>0 limit 1',
+                                         (r['id'],)).fetchone()
+                    and not conn.execute('select 1 from game_sessions where reservation_id=%s limit 1',
+                                         (r['id'],)).fetchone()):
+                from . import preparation
+                reason = 'O segundo controle não pôde ser preparado; nada foi cobrado. Atendimento manual necessário.'
+                scheduling.release_reservation(conn, r, 'cancelled', reason)
+                notifications.notify(conn, str(r['user_id']), 'multiplayer_free_cancelled', {'codigo': r['code']},
+                                     dedupe=f"multiplayer-free-cancelled:{r['id']}", link='/sessoes')
+                preparation.notify_staff(conn, 'staff_incident', {
+                    'incidente': 'Reserva multiplayer gratuita não atendida',
+                    'detalhe': f"Reserva {r['code']}: nada cobrado; tratamento manual pendente."},
+                    dedupe=f"multiplayer-free-resolution:{r['id']}", link='/admin/reservas')
+                audit_event(conn, 'reservation.multiplayer_resolution', 'reservations', r['id'],
+                            details={'outcome': 'free_cancelled_manual'})
+                return {'status': 'free_cancelled'}
+            if r.get('multiplayer_resolution_required'):
+                return None
+            el = eligibility(conn, r)
+            if not el or not el['payment_id'] or el['refund_cents'] <= 0:
+                return None
+            conn.execute('update reservations set resolution_notes=%s where id=%s',
+                         (f"Estorno de {timeutil.money(el['refund_cents'])} solicitado automaticamente.", r['id']))
+            return payments.create_refund(conn, el['payment_id'], el['refund_cents'],
+                                          'Falha da plataforma no multiplayer: estorno automático.', None)
+    except Exception:
+        import logging
+        from . import preparation
+        logging.getLogger(__name__).exception('Falha ao pedir estorno multiplayer automático.')
+        preparation.notify_staff(conn, 'staff_incident', {
+            'incidente': 'Estorno automático não saiu',
+            'detalhe': f"Reserva {original.get('code', original['id'])}: verificar estorno multiplayer manual."},
+            dedupe=f"multiplayer-refund:{original['id']}", link='/admin/reservas')
+        return None

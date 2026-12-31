@@ -50,6 +50,8 @@ def test_ending_during_media_wait_preserves_only_eligible_recovery(monkeypatch, 
             pass
         elif query.startswith('select r.code, g.title'):
             result.fetchone.return_value = {'code': 'RES', 'title': 'Jogo'}
+        elif query.startswith('select * from reservations'):
+            result.fetchone.return_value = reservation
         elif query.startswith('select * from game_sessions'):
             result.fetchone.return_value = session if reason == 'failure' or session['uncredited_seconds'] else None
         elif query.startswith('select * from payments'):

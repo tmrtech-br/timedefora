@@ -29,6 +29,19 @@ env:
   LINT_CMD: npm run lint
   FRONTEND_TEST_CMD: npm test
   BUILD_CMD: npm run build
+  # PostgreSQL 16 do próprio runner (ubuntu-24.04), sem baixar imagem: o limite de download do registro
+  # derrubava o CI. Cluster descartável, sem fsync como no teste local (scripts/ci_local.py);
+  # "postgres/postgres" não é credencial real. Uso: start_pg <porta> <banco>.
+  PG_START_FN: |
+    start_pg() {
+      local bin=/usr/lib/postgresql/16/bin data="$RUNNER_TEMP/pg-$1"
+      "$bin/initdb" -D "$data" -U postgres --pwfile=<(echo postgres) --auth-local=trust \
+        --auth-host=scram-sha-256 --encoding=UTF8 --locale=en_US.UTF-8
+      "$bin/pg_ctl" -D "$data" -l "$data.log" -w start -o "-p $1 -c listen_addresses=localhost \
+        -c unix_socket_directories=$RUNNER_TEMP -c timezone=UTC -c log_timezone=UTC \
+        -c fsync=off -c synchronous_commit=off -c full_page_writes=off" || { cat "$data.log"; return 1; }
+      "$bin/createdb" -h "$RUNNER_TEMP" -p "$1" -U postgres "$2"
+    }
 
 jobs:
   installer-windows:
@@ -81,7 +94,7 @@ jobs:
     needs: changes
     # Se o filtro falhar ou for pulado, roda (saída vazia != 'false').
     if: ${{ !cancelled() && needs.changes.outputs.python != 'false' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       PYTHONPATH: backend:agent
@@ -90,24 +103,6 @@ jobs:
       DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55492/bug261_test
       BUG261_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55492/bug261_test
       PAYMENT_PROVIDER: simulated
-    services:
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: bug261_test
-        ports: ['55492:5432']
-        options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
-      # Autoridade distribuida de espectadores (MEL-0133): banco exclusivo, no mesmo job para não pagar outro runner.
-      postgres_espectador:
-        image: public.ecr.aws/docker/library/postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: mel0133_ci_test
-        ports: ['55439:5432']
-        options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -117,14 +112,13 @@ jobs:
           cache-dependency-path: |
             backend/requirements-dev.txt
             agent/requirements.txt
-      # Banco descartável do job: sem fsync, como no teste local (scripts/ci_local.py). Não muda o que é testado.
-      - name: PostgreSQL descartavel sem fsync
+      # O segundo é a autoridade distribuída de espectadores (MEL-0133): banco exclusivo, no mesmo job
+      # para não pagar outro runner.
+      - name: PostgreSQL descartavel no runner
         run: |
-          for id in ${{ job.services.postgres.id }} ${{ job.services.postgres_espectador.id }}; do
-            docker exec "$id" psql -U postgres -v ON_ERROR_STOP=1 \
-              -c 'ALTER SYSTEM SET fsync = off' -c 'ALTER SYSTEM SET synchronous_commit = off' \
-              -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()'
-          done
+          eval "$PG_START_FN"
+          start_pg 55492 bug261_test
+          start_pg 55439 mel0133_ci_test
       - name: Instalar referencia independente FEC
         run: sudo apt-get update && sudo apt-get install -y libjerasure-dev
       - run: eval "$INSTALL_CMD"
@@ -147,23 +141,14 @@ jobs:
     name: Testes de integração
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.python != 'false' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # A rodada leva ~10 min; o padrão do Actions (6 h) deixaria um travamento prender o PR.
     timeout-minutes: 30
-    services:
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: locaplay_test
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
     env:
       PYTHONPATH: backend:agent
       # Banco descartável do próprio job; não é credencial real.
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/locaplay_test
-      # Os testes comparam horários no fuso da operação; o PostgreSQL do serviço vem em UTC.
+      # Os testes comparam horários no fuso da operação; o PostgreSQL do job roda em UTC.
       PGTZ: America/Fortaleza
     steps:
       - uses: actions/checkout@v4
@@ -174,14 +159,10 @@ jobs:
           cache-dependency-path: |
             backend/requirements-dev.txt
             agent/requirements.txt
-      # Banco descartável do job: sem fsync, como no teste local (scripts/ci_local.py). Não muda o que é testado.
-      - name: PostgreSQL descartavel sem fsync
+      - name: PostgreSQL descartavel no runner
         run: |
-          for id in ${{ job.services.postgres.id }}; do
-            docker exec "$id" psql -U postgres -v ON_ERROR_STOP=1 \
-              -c 'ALTER SYSTEM SET fsync = off' -c 'ALTER SYSTEM SET synchronous_commit = off' \
-              -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()'
-          done
+          eval "$PG_START_FN"
+          start_pg 5432 locaplay_test
       - run: eval "$INSTALL_CMD"
       - run: eval "$INTEGRATION_CMD"
       - uses: actions/upload-artifact@v4
