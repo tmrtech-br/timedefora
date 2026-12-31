@@ -1,4 +1,4 @@
-Este termo regula a parceria de divulgação por cupom entre você ('Streamer') e a plataforma Time de Fora, operada por [PREENCHER: razão social ou nome completo], [PREENCHER: CNPJ ou CPF], com endereço em [PREENCHER: endereço completo] ('Plataforma'). O aceite é registrado com a sua conta, a versão deste texto, data, hora e IP. Dúvidas: suporte@timedefora.com.br. A parceria é exclusiva para pessoas com 18 anos ou mais.
+Este termo regula a parceria de divulgação por cupom entre você ('Streamer') e a plataforma Time de Fora, operada por {empresa}{empresa_documento}{empresa_endereco} ('Plataforma'). O aceite é registrado com a sua conta, a versão deste texto, data, hora e IP. Dúvidas: suporte@timedefora.com.br. A parceria é exclusiva para pessoas com 18 anos ou mais.
 
 ## 1. Quando a comissão é devida
 
@@ -66,7 +66,7 @@ Este prazo se aplica a novas vendas após o aceite deste termo. O envio é feito
 
 10.1. Usamos seu nome, e-mail, canais informados, chave Pix (guardada cifrada), cupons, vendas, comissões, repasses e os registros de aceite (data, hora e IP) para operar a parceria, pagar, prevenir fraude e cumprir obrigações legais. Os dados de pagamento podem ser tratados pelo intermediador de pagamento (Mercado Pago e/ou Stripe). Você não recebe dados que identifiquem os jogadores.
 
-10.2. Encarregado de dados: [PREENCHER: nome], privacidade@timedefora.com.br. Para exercer seus direitos ou tirar dúvidas, escreva para esse e-mail ou use o suporte do site.
+10.2. Contato do encarregado de dados: {encarregado_lgpd}. Para exercer seus direitos ou tirar dúvidas, escreva para {email_privacidade} ou use o suporte do site.
 
 ## 11. Vigência, alteração e encerramento
 

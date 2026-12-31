@@ -1,6 +1,6 @@
 ## Comissão e repasse ao proprietário
 
-1. A comissão da Plataforma é de 30% sobre o preço da sessão, antes de cupom de desconto de parceiro. O proprietário recebe 70% do preço da sessão realizada sem incidente.
+1. A comissão da Plataforma é de {parcela_plataforma} sobre o preço da sessão, antes de cupom de desconto de parceiro. O proprietário recebe {parcela_proprietario} do preço da sessão realizada sem incidente.
 
 2. Para vendas realizadas após o aceite deste termo, o repasse é liberado {prazo_repasse_novo}. O envio é feito no repasse semanal de {dia_repasse_stripe}, às {hora_repasse_stripe}h (horário de Brasília), pelo intermediador ativo ou por Pix à chave cadastrada no portal.
 

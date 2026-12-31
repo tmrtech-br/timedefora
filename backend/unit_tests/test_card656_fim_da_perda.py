@@ -1,5 +1,6 @@
 """Card 656: a comissão retida não expira; os textos dos termos não prometem perda, correção nem juros."""
 from pathlib import Path
+import re
 
 import pytest
 
@@ -36,6 +37,15 @@ def test_texto_registra_o_prazo_de_repasse_da_venda(monkeypatch, kind, version, 
     assert clause in frozen and payout_deadline._accepted_days(frozen, owner=field) == 7
 
 
-def test_termo_do_streamer_mantem_maioridade_e_lacunas_do_juridico():
+def test_termo_do_streamer_mantem_maioridade_e_pode_ser_publicado():
     assert streamer_retention.ADULT_CLAUSE in STREAMER
-    assert legal.unresolved_markers(STREAMER) == ['[PREENCHER'] and legal.unresolved_markers(OWNER) == []
+    assert legal.unresolved_markers(STREAMER) == [] and legal.unresolved_markers(OWNER) == []
+    assert '{empresa}{empresa_documento}{empresa_endereco}' in STREAMER and '{encarregado_lgpd}' in STREAMER
+
+
+@pytest.mark.parametrize('owner_bps,owner,platform', [(3000, '30%', '70%'), (4550, '45,50%', '54,50%')])
+def test_clausula_do_proprietario_segue_o_parametro_da_divisao(owner_bps, owner, platform):
+    assert not re.search(r'\d+\s*%', OWNER)          # nenhum percentual fixo no texto
+    text = legal.render_from_settings({**SETTINGS, 'owner_share_bps': owner_bps}, OWNER)
+    assert f'O proprietário recebe {owner} do preço' in text
+    assert f'A comissão da Plataforma é de {platform} sobre' in text and '{parcela' not in text
