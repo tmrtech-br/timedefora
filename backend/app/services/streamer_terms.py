@@ -17,7 +17,13 @@ EVENT = 'streamer_terms'
 DAYS_KEY = 'streamer_terms_notice_days'
 RETENTION_KEY = 'streamer_retained_expiry_days'
 LOCK_ID = 604001        # serializa publicar, reagendar e entrar em vigor
+MIN_NOTICE_DAYS = 30    # card 652: prazo prometido na cláusula 10 dos termos
 LINKED = "streamers s join users u on u.id=s.user_id and u.status<>'deleted'"
+
+
+def notice_days(conn) -> int:
+    """Valor gravado antes do card 652 pode estar abaixo do mínimo: o prometido prevalece."""
+    return max(MIN_NOTICE_DAYS, int(get_settings(conn)[DAYS_KEY]))
 
 
 def lock(conn) -> None:
@@ -140,7 +146,7 @@ def publish(conn, policy_id, by_user, *, immediate: bool = False, reason: str = 
             scheduled_for=null, immediate_reason=%s, frozen_retention_days=null where id=%s returning *''',
                   (now, now, reason, policy_id))
     else:
-        days = int(get_settings(conn)[DAYS_KEY])
+        days = notice_days(conn)
         # `published_at` preenchido desde o anúncio: a versão anunciada não pode mais ser editada.
         doc = one(conn, """update policy_documents set published_at=%s, announced_at=%s, scheduled_for=%s,
             immediate_reason=null, frozen_retention_days=null,
@@ -196,6 +202,6 @@ def overview(conn) -> dict:
         from streamer_terms_notices n join users u on u.id=n.user_id where n.policy_id=%s
         order by n.notified_at, u.username''', (doc['id'],))
     linked = one(conn, f'select count(distinct s.user_id) n from {LINKED}')['n']
-    return {'current': current, 'notice_days': int(get_settings(conn)[DAYS_KEY]), 'linked': linked,
+    return {'current': current, 'notice_days': notice_days(conn), 'linked': linked,
             'scheduled': doc and {k: doc[k] for k in ('id', 'version', 'title', 'announced_at', 'scheduled_for')},
             'notified': notified}
