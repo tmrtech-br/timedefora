@@ -1,0 +1,15 @@
+.rows { list-style: none; margin: 0; padding: 0; }
+.rows li { text-align: left; display: flex; gap: 12px; align-items: center; min-height: 44px; padding: 9px 0; border-bottom: 1px solid var(--line2); }
+.rows li:last-child { border-bottom: 0; }
+.rows svg { flex: none; color: var(--dim); }
+.label { flex: 1 1 auto; min-width: 0; color: var(--muted); }
+.label small { display: block; font-size: 12px; }
+.rows li > b { flex: 0 1 auto; max-width: 58%; text-align: right; font-weight: 600; overflow-wrap: anywhere; }
+.rows .back svg, .rows .back b, .rows .done svg { color: #8ff0b9; }
+.rows .kept svg, .rows .kept b { color: #ffd98a; }
+.rows .now svg { color: var(--cyan); }
+.rows .mine svg { color: var(--purple); }
+.title .label { color: var(--text); font-weight: 700; }
+@media print {
+  .rows svg, .rows .back svg, .rows .back b, .rows .done svg, .rows .kept svg, .rows .kept b, .rows .now svg, .rows .mine svg { color: #111; }
+}

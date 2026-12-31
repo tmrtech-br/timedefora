@@ -8,6 +8,7 @@ import { downloadReportPdf } from '@/lib/reportPdf';
 import { DataTable } from '@/components/admin/common';
 import DateFilter from '@/components/DateFilter';
 import { MyPayouts } from '@/components/owner/MyPayouts';
+import RefundSales from '@/components/RefundSales';
 import { BarList, Donut, Gauge, KpiCard, moneyAxis, SERIES, STATUS_TONE, TrendChart, VizCard } from '@/components/admin/charts';
 
 type Row = { code: string; status: string; minutes: number; total_cents: number; starts_at: string; game: string; console: string; day: string;
@@ -150,5 +151,6 @@ export default function OwnerDashboard() {
                 : <span className="small muted">— {noEarning(r.status)}</span>
           )]]} /></div>
     <MyPayouts title="Meus repasses do aluguel" />
+    <RefundSales kind="owner" />
   </section>;
 }

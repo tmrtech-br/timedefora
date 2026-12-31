@@ -1,5 +1,6 @@
 'use client';
 
+import RefundSales from '@/components/RefundSales';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import {
@@ -833,6 +834,7 @@ export default function StreamerDashboard({
           Retido não é perdido: sai assim que o motivo for resolvido (por exemplo, conta Stripe ativa ou incidente decidido).
         </p>
       </section>
+      <RefundSales kind="streamer" />
     </section>
   );
 }
