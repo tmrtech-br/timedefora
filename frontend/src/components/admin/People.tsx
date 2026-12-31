@@ -600,9 +600,9 @@ function StreamerTermsVigencia({ reloadKey, busy, onPublishNow }: { reloadKey: u
 
 export function Settings() {
   const pol = useApi<R[]>('/admin/policies');
-  const [p, setP] = useState({ kind: 'cancellation', version: '', title: '', body: '', publish: false, requires_legal_review: true, immediate: false, reason: '' });
+  const [p, setP] = useState({ kind: 'cancellation', version: '', title: '', body: '', publish: false, requires_legal_review: true, immediate: false, reason: '', change_summary: '' });
   const streamerPublish = p.kind === 'streamer_terms' && p.publish;
-  const [editing, setEditing] = useState<{ id: string; kind: string; version: string; title: string; body: string; requires_legal_review: boolean } | null>(null);
+  const [editing, setEditing] = useState<{ id: string; kind: string; version: string; title: string; body: string; requires_legal_review: boolean; change_summary: string } | null>(null);
   const { run, msg, busy } = useAction();
   const [confirmPub, pubDialog] = useConfirm();
   const [sending, setSending] = useState('');   // 'create', 'edit' ou o id em publicação
@@ -611,6 +611,8 @@ export function Settings() {
     try { await request(); } finally { setSending(''); }
   }, ok);
   const isConnVersion = (v: unknown) => String(v || '').startsWith('MEL-0015-');
+  // Card 655: sem a coluna no servidor (migração 152 e reinício), o resumo se perderia: o campo não aparece.
+  const hasSummary = !!pol.data?.some((r) => 'change_summary' in r);
   return (
     <div className="stack">
       <AdminHeader eyebrow="Sistema" title="Políticas" subtitle="Termos de uso, privacidade, cancelamento e proprietários. Rascunhos em revisão podem ser editados e só podem ser publicados após revisão jurídica e preenchimento do fornecedor nos Parâmetros." />
@@ -624,6 +626,7 @@ export function Settings() {
           <Field label="Título"><input maxLength={200} value={p.title} onChange={(e) => setP({ ...p, title: e.target.value })} /></Field>
         </div>
         <Field label="Texto"><textarea maxLength={50000} style={{ minHeight: 108 }} value={p.body} onChange={(e) => setP({ ...p, body: e.target.value })} /></Field>
+        {hasSummary && <Field label="O que mudou (opcional)" hint="Uma linha por item. Aparece em destaque no novo aceite e no histórico público."><textarea maxLength={2000} style={{ minHeight: 72 }} value={p.change_summary} onChange={(e) => setP({ ...p, change_summary: e.target.value })} /></Field>}
         <div className="row" style={{ gap: 16, flexWrap: 'wrap' }}>
           <Switch checked={p.requires_legal_review} onChange={(v) => setP({ ...p, requires_legal_review: v, publish: v ? false : p.publish })} label="Pendente de revisão jurídica" />
           <Switch checked={p.publish} disabled={p.requires_legal_review || isConnVersion(p.version)} onChange={(v) => setP({ ...p, publish: v })} label="Publicar imediatamente como vigente" />
@@ -636,7 +639,7 @@ export function Settings() {
           </div>
         )}
         <div className="row">
-          <BusyButton busy={sending === 'create'} busyLabel={p.publish ? 'Publicando…' : 'Salvando…'} className="btn primary" disabled={busy || (streamerPublish && p.immediate && p.reason.trim().length < 3)} onClick={() => send('create', async () => { await post('/admin/policies', { ...p, immediate: streamerPublish && p.immediate }); setP({ ...p, version: '', title: '', body: '', immediate: false, reason: '' }); pol.reload(); }, !p.publish ? 'Rascunho salvo.' : streamerPublish && !p.immediate ? 'Nova versão agendada e streamers avisados.' : 'Nova versão publicada.')}>
+          <BusyButton busy={sending === 'create'} busyLabel={p.publish ? 'Publicando…' : 'Salvando…'} className="btn primary" disabled={busy || (streamerPublish && p.immediate && p.reason.trim().length < 3)} onClick={() => send('create', async () => { await post('/admin/policies', { ...p, immediate: streamerPublish && p.immediate }); setP({ ...p, version: '', title: '', body: '', immediate: false, reason: '', change_summary: '' }); pol.reload(); }, !p.publish ? 'Rascunho salvo.' : streamerPublish && !p.immediate ? 'Nova versão agendada e streamers avisados.' : 'Nova versão publicada.')}>
             {p.publish ? 'Publicar nova versão' : 'Salvar rascunho'}
           </BusyButton>
         </div>
@@ -674,6 +677,7 @@ export function Settings() {
                     title: String(r.title || ''),
                     body: String(r.body || ''),
                     requires_legal_review: Boolean(r.requires_legal_review),
+                    change_summary: String(r.change_summary || ''),
                   })}>Editar rascunho</button>
                 )}
                 {canPublish && (
@@ -701,6 +705,7 @@ export function Settings() {
             </p>
             <Field label="Título"><input maxLength={200} value={editing.title} onChange={(e) => setEditing({ ...editing, title: e.target.value })} /></Field>
             <Field label="Texto"><textarea maxLength={50000} style={{ minHeight: 240 }} value={editing.body} onChange={(e) => setEditing({ ...editing, body: e.target.value })} /></Field>
+            {hasSummary && <Field label="O que mudou (opcional)" hint="Uma linha por item."><textarea maxLength={2000} style={{ minHeight: 72 }} value={editing.change_summary} onChange={(e) => setEditing({ ...editing, change_summary: e.target.value })} /></Field>}
             <Switch checked={editing.requires_legal_review} onChange={(v) => setEditing({ ...editing, requires_legal_review: v })} label="Ainda exige revisão jurídica (bloqueia publicação/ativação)" />
             <div className="row">
               <BusyButton busy={sending === 'edit'} busyLabel="Salvando…" className="btn primary" disabled={busy} onClick={() => send('edit', async () => {
@@ -708,6 +713,7 @@ export function Settings() {
                   title: editing.title,
                   body: editing.body,
                   requires_legal_review: editing.requires_legal_review,
+                  change_summary: editing.change_summary,
                 });
                 setEditing(null);
                 pol.reload();

@@ -11,6 +11,8 @@ export type Me = {
   is_streamer?: boolean;
   adult_confirmed?: boolean;
   terms_pending?: boolean;
+  terms_update?: boolean;
+  terms_changes?: string[];
   active_session?: boolean;
   owner_interest_at?: string | null;
   maintenance_access?: boolean; admin_mfa_required?: boolean;

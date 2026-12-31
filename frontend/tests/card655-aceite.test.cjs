@@ -69,3 +69,12 @@ test('recusa do servidor leva ao aceite; o redirecionamento reconsulta a sessao 
   assert.match(auth, /encodeURIComponent\(pathname \+ search\)\}\$\{hash\}/);
   assert.match(read('app/jogos/[slug]/page.tsx'), /terms_required[\s\S]{0,120}\/aceite-termos\?proximo=/);
 });
+
+test('historico publico: aberto sem aceite, no rodape e com os cinco documentos; o que mudou aparece no aceite', () => {
+  assert.equal(shouldRedirectToTerms('/historico-termos', pending), false);
+  assert.match(read('components/AppShell.tsx'), /href="\/historico-termos"/);
+  const historico = read('components/PolicyHistory.tsx');
+  for (const kind of ['terms', 'privacy', 'cancellation', 'owner_terms', 'streamer_terms']) assert.ok(historico.includes(`['${kind}',`), kind);
+  assert.match(historico, /Versão antiga: não vale mais/);
+  assert.match(read('app/aceite-termos/page.tsx'), /O que mudou[\s\S]{0,120}terms_changes\.map/);
+});

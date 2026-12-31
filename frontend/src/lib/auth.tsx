@@ -7,7 +7,7 @@ import type { Me } from './types';
 // Card 655: sem o aceite, só ficam abertos o próprio aceite, os documentos, o suporte, a entrada na conta e a
 // tela de jogo (a sessão em andamento nunca é derrubada; quem recusa começar uma nova é o servidor).
 const TERMS_FREE_PREFIXES = [
-  '/aceite-termos', '/termos', '/privacidade', '/politica-cancelamento',
+  '/aceite-termos', '/termos', '/privacidade', '/politica-cancelamento', '/historico-termos',
   '/jogar', '/suporte', '/conta-excluida',
   '/entrar', '/mfa', '/verificar-email', '/recuperar-senha', '/redefinir-senha',
 ];

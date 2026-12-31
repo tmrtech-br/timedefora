@@ -71,6 +71,8 @@ def promote(conn) -> str | None:
         conn.execute('update policy_documents set is_current=false where kind=%s and is_current', (KIND,))
         conn.execute("""update policy_documents set is_current=true, published_at=scheduled_for, scheduled_for=null,
                         frozen_retention_days=null where id=%s""", (doc['id'],))
+        current = one(conn, 'select * from policy_documents where id=%s', (doc['id'],))
+        legal.archive_current(conn, KIND, render(conn, current))
         audit_event(conn, 'streamer.terms_effective', 'policy_documents', doc['id'],
                     details={'version': doc['version']})
     _set_actor(conn, actor['id'] or '', actor['ip'] or '')
@@ -144,6 +146,7 @@ def publish(conn, policy_id, by_user, *, immediate: bool = False, reason: str = 
             announced_at=case when scheduled_for is null then %s else announced_at end,
             scheduled_for=null, immediate_reason=%s, frozen_retention_days=null where id=%s returning *''',
                   (now, now, reason, policy_id))
+        legal.archive_current(conn, KIND, render(conn, doc))
     else:
         days = notice_days(conn)
         # `published_at` preenchido desde o anúncio: a versão anunciada não pode mais ser editada.

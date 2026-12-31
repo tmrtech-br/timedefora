@@ -4,7 +4,7 @@ import json
 import re
 from psycopg.types.json import Jsonb
 from ..core import timeutil
-from ..core.db import insert, one
+from ..core.db import all_, insert, one
 from ..core.errors import AppError, conflict
 from .owner_payouts import PAYOUT_DELAY
 from .settings_store import get_settings
@@ -400,3 +400,29 @@ def accept_current_terms(conn, user_id: str, ip: str | None, context: str = 'sig
                      (user_id, doc['id']))
         if not exists:
             record_acceptance(conn, user_id, doc, context, ip, extra=extra)
+
+
+def archive_current(conn, kind: str, body: str | None = None) -> None:
+    """Card 655: guarda o texto da versão que acabou de entrar em vigor, como é exibido (migração 152)."""
+    if not has_column(conn, 'policy_documents', 'archived_body'):
+        return
+    doc = one(conn, 'select id, body from policy_documents where kind=%s and is_current and archived_body is null', (kind,))
+    if doc:
+        conn.execute('update policy_documents set archived_body=%s where id=%s',
+                     (body if body is not None else render(conn, doc['body']), doc['id']))
+
+
+def pending_changes(conn, user_id: str) -> tuple[bool, list[str]]:
+    """Card 655: quem já tinha aceitado uma versão anterior vê o que mudou nas que faltam aceitar."""
+    accepted_before = one(conn, """select 1 from policy_acceptances a join policy_documents d on d.id=a.policy_id
+                                   where a.user_id=%s and d.kind in ('terms','privacy') limit 1""", (user_id,))
+    if not accepted_before:
+        return False, []
+    rows = all_(conn, """select d.kind, to_jsonb(d)->>'change_summary' summary from policy_documents d
+                         where d.is_current and d.kind in ('terms','privacy','cancellation')
+                           and not exists (select 1 from policy_acceptances a where a.user_id=%s and a.policy_id=d.id)
+                         order by array_position(array['terms','cancellation','privacy'], d.kind)""", (user_id,))
+    if not any(row['kind'] != 'cancellation' for row in rows):   # falta só a maioridade: nada mudou
+        return False, []
+    lines = [line.strip().lstrip('-•').strip() for row in rows for line in (row['summary'] or '').splitlines()]
+    return True, [line for line in lines if line]

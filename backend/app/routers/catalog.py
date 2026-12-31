@@ -393,3 +393,49 @@ def policy(kind: str):
     if not d:
         raise not_found('Política não encontrada.')
     return jsonable(d)
+
+
+HISTORY_KINDS = ('terms', 'privacy', 'cancellation', 'owner_terms', 'streamer_terms')
+
+
+def _history(conn, kind: str) -> list[dict]:
+    """Card 655: versões oficiais que já valeram, da mais nova para a mais antiga, com o período de cada uma."""
+    if kind not in HISTORY_KINDS:
+        raise not_found('Política não encontrada.')
+    if kind == streamer_terms.KIND:
+        streamer_terms.promote(conn)
+    # to_jsonb: antes da migração 152 as colunas não existem e só a vigente aparece.
+    rows = all_(conn, """select d.id, d.kind, d.version, d.title, d.body, d.published_at, d.is_current,
+            to_jsonb(d)->>'change_summary' change_summary, to_jsonb(d)->>'archived_body' archived_body
+        from policy_documents d
+        where d.kind=%s and d.published_at is not null and d.scheduled_for is null and d.superseded_at is null
+          and d.version not like 'MEL-0015-%%'
+        order by d.is_current desc, d.published_at desc""", (kind,))
+    until = None
+    for row in rows:
+        row['valid_until'], until = until, row['published_at']
+    return [row for row in rows if row['is_current'] or row['archived_body'] is not None]
+
+
+@router.get('/policies/{kind}/versions')
+def policy_versions(kind: str):
+    with tx() as conn:
+        rows = _history(conn, kind)
+    return jsonable([{'version': r['version'], 'title': r['title'], 'valid_from': r['published_at'],
+                      'valid_until': r['valid_until'], 'is_current': r['is_current'],
+                      'changes': [line.strip().lstrip('-•').strip() for line in (r['change_summary'] or '').splitlines()
+                                  if line.strip()]} for r in rows])
+
+
+@router.get('/policies/{kind}/versions/{version}')
+def policy_version(kind: str, version: str):
+    with tx() as conn:
+        row = next((r for r in _history(conn, kind) if r['version'] == version), None)
+        if not row:
+            raise not_found('Versão não encontrada.')
+        if row['is_current']:   # a vigente é a mesma da página do documento
+            body = streamer_terms.render(conn, row) if kind == streamer_terms.KIND else legal.render(conn, row['body'])
+        else:
+            body = row['archived_body']
+    return jsonable({'version': row['version'], 'title': row['title'], 'body': legal.redact_cpf(body),
+                     'valid_from': row['published_at'], 'valid_until': row['valid_until'], 'is_current': row['is_current']})
