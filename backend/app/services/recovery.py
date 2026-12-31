@@ -292,3 +292,18 @@ def refund(conn, user, r: dict) -> dict:
     conn.execute("update reservations set resolution_notes=%s where id=%s",
                  (f"Estorno de {timeutil.money(el['refund_cents'])} solicitado.", r['id']))
     return rf
+
+
+def refund_multiplayer_failure(conn, r: dict) -> dict | None:
+    """Solicita uma vez o saldo de recuperação após falha da plataforma no segundo assento."""
+    r = lock_reservation(conn, r)
+    if not r or r.get('player_count', 1) != 2 or r.get('multiplayer_resolution_required'):
+        return None
+    el = eligibility(conn, r)
+    if not el or not el['payment_id'] or el['refund_cents'] <= 0:
+        return None
+    rf = payments.create_refund(conn, el['payment_id'], el['refund_cents'],
+                                'Falha da plataforma no multiplayer: estorno automático.', None)
+    conn.execute('update reservations set resolution_notes=%s where id=%s',
+                 (f"Estorno de {timeutil.money(el['refund_cents'])} solicitado automaticamente.", r['id']))
+    return rf

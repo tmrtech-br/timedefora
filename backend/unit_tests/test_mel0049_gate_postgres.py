@@ -170,6 +170,39 @@ def test_enroll_rejects_owner_on_another_alias(postgres):
         assert conn.execute('select count(*) as n from multiplayer_session_gates').fetchone()['n'] == 0
 
 
+def test_multiplayer_refund_serializes_duplicate_requests(postgres, monkeypatch):
+    from app.services import recovery
+    psycopg, dsn = postgres
+    reservation, payment = uuid4(), uuid4()
+    with psycopg.connect(dsn) as conn:
+        conn.execute('''create table reservations (id uuid primary key, player_count int, status text,
+            minutes int, resolution_notes text, multiplayer_resolution_required boolean default false,
+            rescheduled_from uuid)''')
+        conn.execute('''create table payments (id uuid primary key, reservation_id uuid, status text,
+            is_duplicate boolean, amount_cents integer, approved_at timestamptz)''')
+        conn.execute('create table refunds (payment_id uuid, status text, amount_cents integer)')
+        conn.execute('''create table game_sessions (reservation_id uuid, status text, end_reason text,
+            seconds_used integer, uncredited_seconds integer)''')
+        conn.execute("insert into reservations values (%s,2,'completed',30,null,false,null)", (reservation,))
+        conn.execute("insert into payments values (%s,%s,'approved',false,18000,now())", (payment, reservation))
+        conn.execute("insert into game_sessions values (%s,'ended','failure',600,0)", (reservation,))
+    def refund(conn, payment_id, amount, *args):
+        conn.execute("insert into refunds values (%s,'requested',%s)", (payment_id, amount))
+        return {'amount_cents': amount}
+    monkeypatch.setattr(recovery.payments, 'create_refund', refund)
+    barrier = threading.Barrier(2)
+    def attempt():
+        with psycopg.connect(dsn, row_factory=psycopg.rows.dict_row) as conn:
+            r = conn.execute('select * from reservations where id=%s', (reservation,)).fetchone()
+            barrier.wait(timeout=5)
+            return recovery.refund_multiplayer_failure(conn, r)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        results = [f.result(timeout=10) for f in (pool.submit(attempt), pool.submit(attempt))]
+    assert sum(result is not None for result in results) == 1
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute('select count(*),sum(amount_cents) from refunds').fetchone() == (1, 12000)
+
+
 def test_sale_lock_serializes_gate_transition_across_aliases(postgres):
     psycopg, dsn = postgres
     console, alias, physical = uuid4(), uuid4(), uuid4()

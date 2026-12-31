@@ -742,6 +742,9 @@ def _fail(conn, r: dict, p: dict, message: str, *, completed_attempt=False) -> N
                  (n, CLOUD_PAUSED + '%', n, message[:500], inc['id'], CLOUD_PAUSED + '%', n, p['id']))
     conn.execute("""update reservations set status='needs_resolution', resolution_notes=%s where id=%s and status='confirmed'""",
                  (public_message(message) + ' Seu tempo não foi consumido: a equipe vai remarcar ou reembolsar a reserva.', r['id']))
+    if r.get('player_count', 1) == 2:
+        from . import recovery
+        recovery.refund_multiplayer_failure(conn, r)
     scheduling.recompute_queue(conn, r['console_id'])
     notifications.notify(conn, str(r['user_id']), 'console_not_ready',
                          {'jogo': info.get('title', ''), 'codigo': r['code'], 'console': info.get('console_name', '')},

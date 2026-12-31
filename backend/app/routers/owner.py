@@ -702,13 +702,16 @@ def delete_availability(console_id: UUID, body: DeleteIn, p: Principal = Depends
 def dashboard(p: Principal = Depends(enrolled_owner)):
     with tx() as conn:
         totals = one(conn, '''
-            select count(*) sessions, coalesce(sum(s.seconds_used),0) seconds_used,
+            select count(*) sessions, count(*) filter (where r.player_count=1) solo_sessions,
+                   count(*) filter (where r.player_count=2) multiplayer_sessions,
+                   count(*) filter (where r.player_count=2 and s.guest_joined_at is not null) multiplayer_used,
+                   coalesce(sum(s.seconds_used),0) seconds_used,
                    coalesce(sum(r.minutes),0) rented_minutes
             from game_sessions s join reservations r on r.id=s.reservation_id
             where r.owner_user_id=%s and s.status='ended' and s.first_connected_at is not null
         ''', (p.user_id,))
         history = all_(conn, '''
-            select s.id, s.ended_at, s.seconds_used, c.name
+            select s.id, s.ended_at, s.seconds_used, s.guest_joined_at, r.player_count, c.name
             from game_sessions s join consoles c on c.id=s.console_id
             join reservations r on r.id=s.reservation_id
             where r.owner_user_id=%s and s.status='ended' and s.first_connected_at is not null
