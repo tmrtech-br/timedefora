@@ -25,7 +25,7 @@ def v21():
 
 
 def _sellable_owner(world):
-    owner = make_user('dono_v21', roles=('client', 'owner'))
+    owner = make_user('dono_v21', roles=('client', 'owner'), accept_terms=False)
     with tx() as conn:
         conn.execute('update consoles set owner_user_id=%s where id=%s', (owner['id'], world['console']['id']))
         conn.execute("insert into owner_console_rates(console_id,min_minutes,max_minutes,rate_unit,rate_cents) values (%s,10,60,'minute',100)",
@@ -179,7 +179,7 @@ def test_v21_ativacao_entre_validacao_python_e_insert_sql(world, freeze, v21, mo
 def test_v21_aceite_antigo_na_fronteira_sql_desfaz_concessao_de_papel(world, freeze, v21, monkeypatch):
     from app.services import owners
     freeze(v21 - timedelta(seconds=1))
-    user = make_user('aceite_insert_v21')
+    user = make_user('aceite_insert_v21', accept_terms=False)
     api = login(user)
     body = enrollment_payload(api.get('/owner/program-terms').json())
     original = owners.one

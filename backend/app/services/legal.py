@@ -341,20 +341,17 @@ def adult_confirmed(conn, user_id: str) -> bool:
 
 
 def terms_pending(conn, user_id: str) -> bool:
-    """True somente se a conta for Google sem senha e não tiver aceite das versões vigentes de termos/privacidade ou declaração 18+."""
-    google_only = conn.execute(
+    """True se a conta não excluída não aceitou as versões vigentes de termos/privacidade ou não declarou ter 18+.
+    Card 655: vale para contas com senha e Google. Quem é da equipe só é cobrado ao reservar (o site não redireciona)."""
+    user = conn.execute(
         """select to_jsonb(u) ? 'adult_confirmed_at' as has_adult_col,
                   to_jsonb(u)->>'adult_confirmed_at' as adult_confirmed_at
-           from users u
-           join linked_accounts l on l.user_id=u.id
-           where u.id=%s and u.password_hash is null and u.deleted_at is null
-             and l.provider='google' and l.unlinked_at is null
-           limit 1""",
+           from users u where u.id=%s and u.deleted_at is null""",
         (user_id,),
     ).fetchone()
-    if not google_only:
+    if not user:
         return False
-    if google_only.get('has_adult_col', True) and google_only.get('adult_confirmed_at') is None:
+    if user.get('has_adult_col', True) and user.get('adult_confirmed_at') is None:
         return True
     missing = conn.execute(
         """select 1 from policy_documents pd
@@ -377,10 +374,19 @@ def terms_pending(conn, user_id: str) -> bool:
     return missing is not None
 
 
+def shown_documents_outdated(conn, shown: dict[str, str]) -> bool:
+    """True se algum documento vigente difere do que a tela mostrou (versão ou texto renderizado)."""
+    for kind in ('terms', 'privacy', 'cancellation'):
+        doc = one(conn, 'select id, version, title, body from policy_documents where kind=%s and is_current', (kind,))
+        if doc and shown.get(kind) != document_hash(doc['id'], doc['version'], doc['title'], render(conn, doc['body'])):
+            return True
+    return False
+
+
 def accept_current_terms(conn, user_id: str, ip: str | None, context: str = 'signup',
                          *, extra: dict | None = None) -> None:
-    """Grava aceite idempotente das versões vigentes de termos e privacidade, congelando texto e hash."""
-    for kind in ('terms', 'privacy'):
+    """Grava aceite idempotente das versões vigentes de termos, privacidade e cancelamento, congelando texto e hash."""
+    for kind in ('terms', 'privacy', 'cancellation'):
         doc = one(conn, 'select id, version, title, body from policy_documents where kind=%s and is_current', (kind,))
         if not doc:
             continue

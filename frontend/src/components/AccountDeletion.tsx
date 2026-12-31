@@ -10,7 +10,8 @@ import { BusyButton } from '@/components/busy/Busy';
 type Eligibility = { eligible: boolean; impediments: Impediment[]; has_password: boolean;
   mfa_required: boolean; retention_notice: string; protocol: string | null; owned_consoles?: string[] };
 
-export default function AccountDeletion({ onDefinePassword }: { onDefinePassword: () => void }) {
+export default function AccountDeletion({ onDefinePassword, closeLabel = 'Voltar ao perfil' }:
+  { onDefinePassword: () => void; closeLabel?: string }) {
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<Eligibility | null>(null);
   const [busy, setBusy] = useState(false);
@@ -79,7 +80,7 @@ export default function AccountDeletion({ onDefinePassword }: { onDefinePassword
             </BusyButton>
           </>}
         </>}
-        <button type="button" className="btn" disabled={busy} onClick={close}>Voltar ao perfil</button>
+        <button type="button" className="btn" disabled={busy} onClick={close}>{closeLabel}</button>
       </form>
     </Modal>}
   </section>;

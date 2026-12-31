@@ -369,7 +369,7 @@ export function DetailModal({ id, version, accounts, onChanged, onCoupon, onEdit
       {s.test_mixed && <Alert inline kind="warn">Há comissão real e de teste liberadas juntas, e o registro é recusado. Para pagar a real, tire o ID do streamer de TEST_PAYOUT_IDS no servidor.</Alert>}
       {s.access && <p className="small">Acesso: <b>{accessLabel(s)[0]}</b>{s.invite_expires_at ? ` · código vale até ${dateTime(s.invite_expires_at)}` : ''}{detailAlreadyOwner ? ' · já é proprietário' : s.owner_authorized ? ' · autorizado a cadastrar consoles' : ''}</p>}
       {awaitingSetup(s) && <Alert inline kind="warn">Aguardando definição de comissão e cupom. O convite só pode ser enviado depois: edite o cadastro (comissão maior que zero), cadastre o cupom e então envie o e-mail ou gere o código.</Alert>}
-      {s.owner_interest_at && <Alert inline kind="info">Tem interesse em alugar o console (registrado em {dateTime(s.owner_interest_at)}). Nada foi liberado.</Alert>}
+      {s.owner_interest_at && <Alert inline kind="info">Tem interesse em alugar o console (registrado em {dateTime(s.owner_interest_at)}). A pessoa pode concluir a adesão sozinha pelo portal.</Alert>}
       {s.payout_blocked && <Alert inline kind="warn">Vínculo desfeito: o repasse por Pix está bloqueado até um novo vínculo ou até a chave ser cadastrada de novo.</Alert>}
       <p className="small">{s.email_sent_at ? `Boas-vindas enviadas em ${dateTime(s.email_sent_at)}${s.email_sent_by_username ? ` por ${s.email_sent_by_username}` : ''}` : 'Boas-vindas ainda não enviadas'}</p>
       <div className={styles.header}><h3>Dados do cadastro</h3>

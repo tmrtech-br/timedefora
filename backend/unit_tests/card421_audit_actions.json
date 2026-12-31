@@ -250,6 +250,7 @@
     "support.owner_terms_read": 3,
     "support.ticket_hidden_by_user": 3,
     "user.adult_confirmed": 3,
+    "user.terms_accepted": 3,
     "user.booking_blocked": 7,
     "user.booking_unblocked": 7,
     "user.deleted": 7,

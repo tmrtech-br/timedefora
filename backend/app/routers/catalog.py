@@ -388,6 +388,8 @@ def policy(kind: str):
             d['body'] = streamer_terms.render(conn, d)
         elif d:
             d['body'] = legal.render(conn, d['body'])
+        if d:   # card 655: a tela de aceite devolve este hash para provar o que mostrou
+            d['text_hash'] = legal.document_hash(d['id'], d['version'], d['title'], d['body'])
     if not d:
         raise not_found('Política não encontrada.')
     return jsonable(d)

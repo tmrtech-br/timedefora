@@ -234,6 +234,14 @@ def _ensure_user(
                 "INSERT INTO role_assignments(user_id, role_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
                 (u["id"], role_row["id"]),
             )
+    # Card 655: conta de QA já aceitou os termos vigentes; sem isso o site redireciona para o aceite.
+    conn.execute("UPDATE users SET adult_confirmed_at=COALESCE(adult_confirmed_at, %s) WHERE id=%s", (timeutil.now(), u["id"]))
+    conn.execute(
+        "INSERT INTO policy_acceptances(user_id, policy_id, context, ip) "
+        "SELECT %s, d.id, 'signup', '127.0.0.1' FROM policy_documents d WHERE d.kind IN ('terms','privacy') AND d.is_current "
+        "AND NOT EXISTS (SELECT 1 FROM policy_acceptances a WHERE a.user_id=%s AND a.policy_id=d.id)",
+        (u["id"], u["id"]),
+    )
     return u
 
 

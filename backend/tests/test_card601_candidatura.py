@@ -299,7 +299,7 @@ def test_nova_politica_cobre_candidatos_sem_exigir_novo_aceite(world):
     assert 'As aprovadas são apagadas 6 meses após a aprovação' in body
     table = body[body.index('## 6.'):body.index('## 7.')]
     assert '| Candidaturas de streamer |' in table and table.index('| Candidaturas') > table.index('| Logs operacionais')
-    user = make_user('google601')
+    user = make_user('google601', accept_terms=False)
     with tx() as conn:
         conn.execute('update users set password_hash=null, adult_confirmed_at=now() where id=%s', (user['id'],))
         conn.execute("insert into linked_accounts(user_id, provider, provider_subject, link_type) values (%s,'google','g601','oauth')",
@@ -536,7 +536,7 @@ def test_exclusao_do_titular_alcanca_variantes_do_mesmo_email(world):
 
 
 def test_aceite_anterior_a_versao_que_pedia_novo_aceite_nao_vale(world):
-    user = make_user('google601b')
+    user = make_user('google601b', accept_terms=False)
     with tx() as conn:
         conn.execute('update users set password_hash=null, adult_confirmed_at=now() where id=%s', (user['id'],))
         conn.execute("insert into linked_accounts(user_id, provider, provider_subject, link_type) values (%s,'google','g601b','oauth')",
