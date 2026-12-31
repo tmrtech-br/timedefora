@@ -1,6 +1,7 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { installMockApi, makeUserSession } from './fixtures/mockApi';
 import { continueOwnerRegistration } from './helpers/ownerActions';
+import { payoutReady } from './helpers/payout';
 
 /** Largura depois que a reserva do rótulo e a fonte já entraram no layout. Medir antes disso oscila (125 e 133). */
 async function settledWidth(button: Locator) {
@@ -45,6 +46,7 @@ test('salvar preço: o botão gira até a resposta', async ({ page }) => {
     await route.fulfill({ json: data[key] });
     return true;
   });
+  await payoutReady(page);
   await page.goto('/proprietario#cadastro');
   await continueOwnerRegistration(page);
   await page.getByLabel('Preço (R$)').fill('2,00');

@@ -1,5 +1,6 @@
 import { continueOwnerRegistration } from './helpers/ownerActions';
 import { expect, test, type Page } from '@playwright/test';
+import { payoutReady } from './helpers/payout';
 
 /** Cards 386/387: assistente de vínculo PSN (Conta Sony > PlayStation App > Consultar PS5), com o servidor simulado. */
 const ID = 'acc-386';
@@ -184,6 +185,7 @@ for (const [name, state, blocked] of [
   test(`proprietário: perfil do console ${name}`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await ownerMock(page, state);
+    await payoutReady(page);
     await page.goto('/proprietario#cadastro');
     await continueOwnerRegistration(page);
     await page.getByRole('button', { name: /Configurações de uso/ }).first().click();

@@ -1,5 +1,6 @@
 import { continueOwnerRegistration } from './helpers/ownerActions';
 import { expect, test, type Page } from '@playwright/test';
+import { payoutReady } from './helpers/payout';
 
 const consoleId = '11111111-1111-1111-1111-111111111111';
 const accountId = '22222222-2222-2222-2222-222222222222';
@@ -20,6 +21,7 @@ async function setup(page: Page, platform: 'PS5' | 'PS4') {
     if (path === `/api/owner/consoles/${consoleId}/profile`) return route.fulfill({ json: { profile: null, version: 0, requirement_enabled: true, deadline: null, expired_at: null } });
     return route.fulfill({ status: 200, json: [] });
   });
+  await payoutReady(page);
   await page.goto('/proprietario#cadastro');
   await continueOwnerRegistration(page);
 }

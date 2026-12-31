@@ -1,5 +1,6 @@
 import { continueOwnerRegistration } from './helpers/ownerActions';
 import { expect, test, type Page } from '@playwright/test';
+import { payoutReady } from './helpers/payout';
 
 const MESSAGE = 'A duração mínima é de 10 minutos.';
 
@@ -76,6 +77,7 @@ test('cadastro do proprietário: mínimo nove não envia, dez salva', async ({ p
     }
     return reply([]);
   });
+  await payoutReady(page);
   await page.goto('/proprietario#cadastro');
   await continueOwnerRegistration(page);
   await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: /Preço/ }).click();

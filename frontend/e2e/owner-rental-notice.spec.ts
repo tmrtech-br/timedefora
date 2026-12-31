@@ -1,5 +1,6 @@
 import { continueOwnerRegistration } from './helpers/ownerActions';
 import { expect, test, type Page } from '@playwright/test';
+import { payoutReady } from './helpers/payout';
 
 const CONSOLE_ID = '11111111-1111-1111-1111-111111111111';
 const NOTICE = 'Este console é só para aluguel nos horários vendidos. Não use o console nesses horários.';
@@ -107,6 +108,7 @@ for (const viewport of [
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
     await mockOwnerPortal(page);
 
+    await payoutReady(page);
     await page.goto('/proprietario#cadastro');
     await continueOwnerRegistration(page);
 
@@ -210,6 +212,7 @@ test('termos do proprietário exigem check de uso exclusivo para aluguel sem alt
     return route.fulfill({ status: 200, json: [] });
   });
 
+  await payoutReady(page);
   await page.goto('/proprietario');
   await expect(page.getByRole('heading', { name: 'Termos do Proprietário - Aluguel de Console' })).toBeVisible();
 

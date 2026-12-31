@@ -1,5 +1,6 @@
 import { continueOwnerRegistration } from './helpers/ownerActions';
 import { expect, test, type Page } from '@playwright/test';
+import { payoutReady } from './helpers/payout';
 
 const CONSOLE_ID = 'console-bug0055';
 const ACK_KEY = `timedefora:console-guide:/owner/consoles/${CONSOLE_ID}`;
@@ -115,6 +116,7 @@ async function mockOwnerDetectFlow(page: Page) {
 }
 
 async function openDetectStep(page: Page) {
+  await payoutReady(page);
   await page.goto('/proprietario#cadastro');
   await continueOwnerRegistration(page);
   await page.getByRole('button', { name: /Detectar jogo/ }).first().click();

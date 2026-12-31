@@ -1,5 +1,6 @@
 import { continueOwnerRegistration } from './helpers/ownerActions';
 import { expect, test } from '@playwright/test';
+import { payoutReady } from './helpers/payout';
 
 for (const published of [false, true]) {
   test(`teste aprovado é obrigatório para avançar, inclusive com rascunho e publicação=${published}`, async ({ page }) => {
@@ -28,6 +29,7 @@ for (const published of [false, true]) {
       if (path === `${prefix}/launch-scripts`) return reply({ games: [], buttons: [] });
       return reply([]);
     });
+    await payoutReady(page);
     await page.goto('/proprietario#cadastro');
     await continueOwnerRegistration(page);
     const tabs = page.getByRole('navigation', { name: 'Etapas do cadastro' });
@@ -143,6 +145,9 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
   let payoutKind: 'pix' | 'bank' = 'bank';
   let publishPosts = 0;
 
+  // Card 676: com a conta bancária antiga a janela do recebimento abre ao entrar em Cadastro.
+  const closePayoutDialog = () => page.getByRole('dialog', { name: 'Configure o recebimento primeiro' })
+    .getByRole('button', { name: 'Fechar' }).click();
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname;
     const reply = (json: unknown) => route.fulfill({ json });
@@ -179,6 +184,7 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
   });
 
   await page.goto('/proprietario#cadastro');
+  await closePayoutDialog();
   await continueOwnerRegistration(page);
   const review = page.locator('#validacao');
   await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: 'Teste de conexão com o console' }).click();
@@ -209,6 +215,7 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
   await expect(page.getByText('Aguardando aprovação', { exact: true })).toBeVisible();
   reviewStatus = 'rejected';
   await page.reload();
+  await closePayoutDialog();
   await page.getByRole('button', { name: /^Ações de / }).first().click();
   await page.getByRole('menuitem', { name: 'Ver motivo', exact: true }).click();
   const rejection = page.getByRole('dialog', { name: 'Motivo da reprovação' });
@@ -217,6 +224,7 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
   reviewStatus = 'approved';
   validated = true;
   await page.reload();
+  await closePayoutDialog();
   await continueOwnerRegistration(page);
   await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: 'Detectar jogo' }).click();
   await expect(page.getByText(/Jogos ocultos ao cliente por falta de reconhecimento aprovado: Jogo sem reconhecimento/)).toBeVisible();
@@ -281,6 +289,7 @@ test('Ajuda abre uma conversa com o suporte na mesma página', async ({ page }) 
     if (path === '/api/support/tickets/ticket') return reply({ ...ticket, messages: [{ id: 'message', body: message, created_at: new Date().toISOString() }] });
     return reply([]);
   });
+  await payoutReady(page);
   await page.goto('/proprietario#ajuda');
   await page.getByRole('button', { name: 'Falar com o suporte' }).click();
   const chat = page.getByRole('dialog', { name: 'Suporte do proprietário' });
@@ -384,6 +393,7 @@ test('card 512: controle aprovado com conexão que não encerrou mostra o aviso'
     return reply([]);
   });
 
+  await payoutReady(page);
   await page.goto('/proprietario#cadastro');
   await continueOwnerRegistration(page);
   await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: 'Teste de conexão com o console' }).click();

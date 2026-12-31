@@ -3,6 +3,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { installMockApi, makeUserSession } from './fixtures/mockApi';
 import { continueOwnerRegistration } from './helpers/ownerActions';
+import { payoutReady } from './helpers/payout';
 
 const consoleRow = { id: 'c1', code: 'PS5-1', name: 'PS5 da sala', platform_code: 'PS5', status: 'offline', review_status: 'draft', is_published: false, model: '', serial_number: null, owner_notes: '', pending: {} };
 
@@ -26,6 +27,7 @@ async function open(page: Page, hash: string, consoles: unknown[] = [consoleRow]
     await route.fulfill({ json: data[key]() });
     return true;
   });
+  await payoutReady(page);
   await page.goto(`/proprietario#${hash}`);
 }
 

@@ -1,5 +1,6 @@
 import { continueOwnerRegistration } from './helpers/ownerActions';
 import { expect, test, type Page } from '@playwright/test';
+import { payoutReady } from './helpers/payout';
 
 const consoleId = '11111111-1111-1111-1111-111111111111';
 const accountId = '22222222-2222-2222-2222-222222222222';
@@ -53,6 +54,7 @@ async function setup(page: Page, admin = false, initial: typeof profile | null =
     await page.goto('/admin/aprovacoes');
     await page.getByRole('button', { name: 'Recarregar fila de perfis' }).click();
   } else {
+    await payoutReady(page);
     await page.goto('/proprietario#cadastro');
     await continueOwnerRegistration(page);
   }

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { payoutReady } from './helpers/payout';
 
 function isoOffset(minutes: number) {
   return new Date(Date.now() + minutes * 60_000).toISOString();
@@ -137,6 +138,7 @@ test.describe('Resumo de console — RegistrationSummary e ConsoleSummary (propr
       return route.fulfill({ json: [] });
     });
 
+    await payoutReady(page);
     await page.goto('/proprietario#cadastro');
     await expect(page.getByText('Nenhum console cadastrado.')).toBeVisible();
 
@@ -201,6 +203,7 @@ test.describe('Resumo de console — RegistrationSummary e ConsoleSummary (propr
       return route.fulfill({ json: [] });
     });
 
+    await payoutReady(page);
     await page.goto('/proprietario#cadastro');
     await expect(page.getByText('Falha ao consultar consoles.')).toBeVisible();
 

@@ -1,58 +1,76 @@
 'use client';
 
-import { Alert, ErrorBox, Loading } from '@/components/ui';
+import { useId } from 'react';
+import { Landmark, TriangleAlert } from 'lucide-react';
+import { Alert, ModalShell } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
+import styles from './PayoutGate.module.css';
 
 /** Card 676: console novo só com o recebimento configurado (o servidor recusa com `payout_setup_required`). */
-const TITLE = 'Antes de cadastrar o console, configure seu recebimento';
 
-function usePayoutSetup() {
-  const pix = useApi<{ kind?: string } | null>('/owner/payout-destination');
-  const stripe = useApi<{ enabled: boolean; status: string | null }>('/me/stripe-account');
-  const hasPix = pix.data?.kind === 'pix';
-  // O Stripe só entra na conta quando está habilitado para ela.
-  const stripeListed = Boolean(stripe.data?.enabled);
-  const stripeActive = stripe.data?.status === 'active';
-  const items = [
-    { name: 'Pix', done: hasPix, state: hasPix ? 'cadastrado' : 'falta cadastrar', href: '#recebimento', action: 'Cadastrar chave Pix' },
-    ...(stripeListed ? [{ name: 'Stripe', done: stripeActive,
-      state: stripeActive ? 'ativo' : stripe.data?.status === 'restricted' ? 'pendente' : 'falta concluir',
-      href: '/recebimentos', action: 'Abrir cadastro Stripe' }] : []),
+/** `enabled` falso (visão da equipe) não consulta nada. */
+export function usePayoutSetup(enabled = true) {
+  const pix = useApi<{ kind?: string } | null>(enabled ? '/owner/payout-destination' : null);
+  const stripe = useApi<{ enabled: boolean; status: string | null }>(enabled ? '/me/stripe-account' : null);
+  const restricted = stripe.data?.status === 'restricted';
+  // O Stripe só é pedido quando está habilitado para a conta.
+  const stripeMissing = Boolean(stripe.data?.enabled) && stripe.data?.status !== 'active';
+  const pixMissing = pix.data?.kind !== 'pix';
+  const missing = [
+    ...(pixMissing ? [{ name: 'Chave Pix', status: 'Falta', text: 'É a chave que recebe o dinheiro do aluguel.' }] : []),
+    ...(stripeMissing ? [{ name: 'Cadastro no Stripe', status: restricted ? 'Pendente' : 'Falta',
+      text: 'Cadastro extra pedido para a sua conta. Não substitui a chave Pix.' }] : []),
   ];
+  const loading = pix.loading || stripe.loading;
+  const error = pix.error ?? stripe.error;
   return {
-    items,
-    ready: items.every((item) => item.done),
-    loading: pix.loading || stripe.loading,
-    error: pix.error ?? stripe.error,
+    missing,
+    hint: pixMissing && stripeMissing ? 'Falta a chave Pix e o cadastro no Stripe.'
+      : pixMissing ? 'Falta cadastrar a chave Pix.' : 'Falta concluir o cadastro no Stripe.',
+    loading,
+    error,
+    ready: enabled && !loading && !error && !missing.length,
     reload: () => { void pix.reload(); void stripe.reload(); },
   };
 }
 
-/** No lugar do formulário do console novo enquanto faltar algo. */
-export function PayoutGate({ children }: { children: React.ReactNode }) {
-  const { items, ready, loading, error, reload } = usePayoutSetup();
-  if (error) return <ErrorBox error={error} onRetry={reload} />;
-  if (loading) return <Loading />;
-  if (ready) return <>{children}</>;
-  return <Alert inline kind="warn">
-    <div className="stack" style={{ gap: 8 }}>
-      <b>{TITLE}</b>
-      <ul className="stack" style={{ gap: 8, margin: 0, padding: 0, listStyle: 'none' }}>
-        {items.map((item) => <li key={item.name} className="row" style={{ gap: 8, alignItems: 'center' }}>
-          <span><b>{item.name}:</b> {item.state}</span>
-          {!item.done && <a className="btn sm" href={item.href}>{item.action}</a>}
-        </li>)}
-      </ul>
-      <div className="row"><a className="btn primary" href="#recebimento">Ir para Configurações de recebimento</a></div>
+export type PayoutSetupState = ReturnType<typeof usePayoutSetup>;
+
+/** Aberta ao entrar em Cadastro enquanto faltar algo. */
+export function PayoutModal({ missing, onClose, onAccept }: {
+  missing: PayoutSetupState['missing']; onClose: () => void; onAccept: () => void;
+}) {
+  const reasonId = useId();
+  return <ModalShell title="Configure o recebimento primeiro" onClose={onClose} closeButtonClassName={`sm ${styles.close}`}
+    allowEscape describedBy={reasonId}>
+    <div className={styles.intro}>
+      <div className={styles.cols}>
+        <section className={styles.col}>
+          <span className={styles.icon} aria-hidden="true"><Landmark size={22} /></span>
+          <h3>Por que é obrigatório</h3>
+          <p id={reasonId}>Você só recebe se o recebimento estiver configurado. Sem isso, não temos para onde enviar o
+            dinheiro do aluguel. Por isso o cadastro de console só abre depois.</p>
+        </section>
+        <section className={`${styles.col} ${styles.warn}`}>
+          <span className={styles.icon} aria-hidden="true"><TriangleAlert size={22} /></span>
+          <h3>O que falta</h3>
+          <ul className={styles.missing}>
+            {missing.map((item) => <li key={item.name}>
+              <span className="pill amber">{item.status}</span><b>{item.name}</b><span>{item.text}</span>
+            </li>)}
+          </ul>
+        </section>
+      </div>
+      <div className={styles.foot}><button type="button" className="btn primary" onClick={onAccept}>Entendi</button></div>
     </div>
-  </Alert>;
+  </ModalShell>;
 }
 
-/** Aviso curto no portal (Resumo e lista de cadastros). */
+/** Aviso curto no Resumo do portal. */
 export function PayoutNotice() {
   const { ready, loading, error } = usePayoutSetup();
   if (loading || error || ready) return null;
   return <Alert inline kind="warn">
-    <span>{TITLE}. <a className="link-purple" href="#recebimento">Ir para Configurações de recebimento</a></span>
+    <span>Antes de cadastrar o console, configure seu recebimento. <a className="link-purple" href="#recebimento">Ir para Configurações de recebimento</a></span>
   </Alert>;
 }
