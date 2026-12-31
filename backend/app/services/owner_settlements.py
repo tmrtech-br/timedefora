@@ -153,7 +153,7 @@ def _compute_outcome(reservation, session, incidents: list[dict], pending_cancel
     elif not base or (total and refunded >= total):
         status, amount = 'cancelled', 0
     elif (not incidents
-          and session['end_reason'] in ('failure', 'admin', 'no_show')
+          and session['end_reason'] in ('failure', 'admin')
           and 'session_end_review' not in released_causes):
         status = 'held'
     elif not has_payment:
@@ -366,7 +366,7 @@ def _evaluate_review_state(st: dict, reservation: dict, session: dict | None,
         cause, fallback_reason = 'missing_payment', MISSING_PAYMENT_HOLD_REASON
     elif (not incidents
           and session
-          and session['end_reason'] in ('failure', 'admin', 'no_show')
+          and session['end_reason'] in ('failure', 'admin')
           and 'session_end_review' not in released_causes):
         cause, fallback_reason = 'session_end_review', SESSION_END_HOLD_REASON
     elif origin == 'check':

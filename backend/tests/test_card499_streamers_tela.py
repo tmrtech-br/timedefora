@@ -121,7 +121,7 @@ def test_tempo_esgotado_sem_um_segundo_nao_conta_como_entrega(world, freeze):
     with tx() as conn:
         sessions.end_session(conn, one(conn, 'select * from game_sessions where reservation_id=%s', (new,)), 'no_show')
     st = _commission(rid)
-    assert (st['amount_cents'], st['status']) == (0, 'cancelled')
+    assert (st['amount_cents'], st['status']) == (150, 'eligible')
 
 
 # ---------------------------------------------------------------- e-mail e artes

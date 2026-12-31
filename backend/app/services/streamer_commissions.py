@@ -1,7 +1,7 @@
 """Card 499: comissão do streamer sobre sessões compradas com o cupom dele.
 
 Regras: percentual sobre o preço cheio (o desconto e as taxas do provedor saem da parte da plataforma), liberada
-24 h depois da sessão concluída sem problema. Ausência zera; reembolso reduz na proporção devolvida (cancelamento
+24 h depois da sessão concluída sem problema. Ausência paga metade; reembolso reduz na proporção devolvida (cancelamento
 aprovado segue o dinheiro: sem devolução, comissão cheia); chargeback ou estorno feito no provedor retém para revisão.
 Há uma comissão por venda, guardada na reserva original e apurada na última sessão da cadeia de remarcações.
 """
@@ -76,7 +76,7 @@ def _replacement_state(conn, root_id, chain: list) -> str | None:
         return 'awaiting'
     if leaf['status'] != 'no_show':
         return 'undelivered'
-    # Ausência só zera quando nada foi entregue antes: sem devolução, a comissão segue o dinheiro.
+    # Ausência reduz a comissão quando nada foi entregue antes: sem devolução, a comissão segue o dinheiro.
     return None if _delivered_session(conn, chain) else 'no_show'
 
 
@@ -129,8 +129,10 @@ def _outcome(reservation, session, facts: dict, share_bps: int, released: set[st
         amount = _incident_cap(amount, reservation['price_cents'], share_bps,
                                [i for i in incidents if i['reservation_id'] == session['reservation_id']])
     no_show = replacement == 'no_show' or (replacement is None and session['end_reason'] == 'no_show')
-    if (no_show or (total and refunded >= total)
-            or any(i['resolved_at'] and i['owner_fault'] == 'renter' for i in incidents)):
+    if no_show:
+        amount = (amount + 1) // 2  # metade da comissão apurada, com meio centavo para cima
+    if (total and refunded >= total) or any(
+            i['resolved_at'] and i['owner_fault'] == 'renter' for i in incidents):
         return 0, 'cancelled', None
     cause = None
     if replacement == 'awaiting':
