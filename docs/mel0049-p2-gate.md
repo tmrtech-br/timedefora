@@ -6,6 +6,8 @@ Por padrão o intervalo após fechamento é 10 segundos e o intervalo para uma �
 
 Em `retry_wait` o aparelho fica fora da venda até o preparo existente ou a recuperação explícita tentar novamente após o intervalo; a liberação manual não encurta essa espera. A liberação manual de `opening`, `active` ou `guest_active` exige ausência de sessão e de concessão aberta em todos os cadastros do aparelho, mesmo se a concessão estiver expirada. O dono autorizou a exceção ao card 396 somente para superadmin recuperar ou liberar a trava em console de proprietário, com justificativa e auditoria; o cadastro da trava continua vedado nesse console.
 
+Em `blocked`, a operação `recover` é recusada: é necessário `release` administrativo auditado, após verificar ausência de sessão e concessão em todos os cadastros do aparelho. A vedação de cadastro em aparelho de proprietário também considera todos os aliases físicos, inclusive quando o cadastro escolhido não tem proprietário.
+
 Esta regra foi aprovada pelo dono em 30/12/2026, segundo o coordenador, e substitui a orientação mais conservadora do rascunho que não permitia liberação automática sem confirmação remota observável. Os testes de bancada de 30/12 mostram aceitação de aberturas após espera, mas não mostram confirmação remota de fechamento. A evidência não garante que um intervalo específico nunca falhará.
 
 A configuração local `mel0049_gate_enabled` começa desligada. A migração 150 cria o armazenamento, protege a identidade física e classifica a auditoria; não cadastra aparelhos, altera allowlist, liga o segundo assento ou libera vendas. Não aplicar migração nem ativar o recurso sem autorização e procedimento de implantação. Não há reconexão adicional de A no fim.

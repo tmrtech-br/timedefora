@@ -293,12 +293,14 @@ def enroll_locked(conn, console_id, reason):
     if not 10 <= len(reason) <= 500:
         raise ValueError('Informe justificativa de 10 a 500 caracteres')
     conn.execute('select pg_advisory_xact_lock(680205)')
-    aliases = conn.execute('''select id,physical_device_id from consoles
+    aliases = conn.execute('''select id,physical_device_id,owner_user_id from consoles
         where physical_device_id=(select physical_device_id from consoles where id=%s)
         order by id for update''', (console_id,)).fetchall()
     selected = next((row for row in aliases if row['id'] == console_id), None)
     if not selected:
         raise conflict('gate_console_invalid', 'Identidade física indisponível.')
+    if any(row.get('owner_user_id') is not None for row in aliases):
+        raise conflict('gate_owner_console', 'A trava não pode ser cadastrada em aparelho de proprietário.')
     ids = [row['id'] for row in aliases]
     if conn.execute("""select 1 from game_sessions where console_id=any(%s)
                        and status in ('ready','active') limit 1""", (ids,)).fetchone():
