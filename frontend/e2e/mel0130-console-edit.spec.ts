@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import path from 'node:path';
+import { payoutReady } from './helpers/payout';
 
 // MEL-0130: nova tela de editar/cadastrar console (admin e proprietário). Tudo mockado: sem backend, sem produção.
 const OUT = path.resolve(__dirname, '../../output');
@@ -100,6 +101,7 @@ for (const [name, width, height] of [['tablet', 820, 1100], ['mobile', 390, 844]
 test('proprietário: mesma apresentação, sem ação exclusiva do admin', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mock(page, 'owner');
+  await payoutReady(page);
   await page.goto('/proprietario#cadastro');
   await page.getByRole('button', { name: /^Ações de / }).first().click();
   await page.getByRole('menuitem', { name: 'Editar', exact: true }).click();
@@ -121,6 +123,7 @@ for (const [name, width, height] of [['tablet', 820, 1100], ['celular', 390, 844
   test(`proprietário ${name}: navegação por abas troca de etapa sem rolagem lateral`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await mock(page, 'owner');
+    await payoutReady(page);
     await page.goto('/proprietario#cadastro');
     await page.getByRole('button', { name: /^Ações de / }).first().click();
   await page.getByRole('menuitem', { name: 'Editar', exact: true }).click();
@@ -138,6 +141,7 @@ for (const [name, width, height] of [['tablet', 820, 1100], ['celular', 390, 844
 test('textos de orientação de plataforma e rodapé acessível', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mock(page, 'owner');
+  await payoutReady(page);
   await page.goto('/proprietario#cadastro');
   await page.getByRole('button', { name: /Novo cadastro/i }).click();
   await expect(page.getByText('No momento aceitamos apenas PlayStation 5 (PS5).')).toBeVisible();
@@ -167,6 +171,7 @@ test('admin desktop: rodapé fica visível na base do modal sem rolar a página'
 test('proprietário 320px: sem conteúdo cortado nas bordas', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 700 });
   await mock(page, 'owner');
+  await payoutReady(page);
   await page.goto('/proprietario#cadastro');
   await page.getByRole('button', { name: /^Ações de / }).first().click();
   await page.getByRole('menuitem', { name: 'Editar', exact: true }).click();

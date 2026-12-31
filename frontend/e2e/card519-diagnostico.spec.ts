@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { continueOwnerRegistration } from './helpers/ownerActions';
+import { payoutReady } from './helpers/payout';
 
 /** Card 519: a janela do diagnóstico em etapas (proprietário). */
 async function setup(page: Page) {
@@ -22,6 +23,7 @@ async function setup(page: Page) {
   });
   // Card 525: o teste de conexão é a etapa 9; o rascunho já abre nela (no celular o menu de etapas é outro).
   await page.addInitScript(() => window.localStorage.setItem('lp-owner-registration:owner', JSON.stringify({ console: { version: 2, split: true, step: 8, furthest: 6, fields: {} } })));
+  await payoutReady(page);
   await page.goto('/proprietario#cadastro');
   await continueOwnerRegistration(page);
   const review = page.locator('#validacao');

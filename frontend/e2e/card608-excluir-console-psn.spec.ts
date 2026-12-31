@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { installMockApi, makeUserSession } from './fixtures/mockApi';
+import { payoutReady } from './helpers/payout';
 
 const CAPTURES = process.env.CARD608_CAPTURES_DIR || '';
 
@@ -44,6 +45,7 @@ for (const [size, width, height] of [['390', 390, 844], ['1440', 1440, 900]] as 
   test(`Card 608 (${size}): uma confirmação exclui o console e depois a conta PSN`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     const deletes = await setup(page);
+    await payoutReady(page);
     await page.goto('/proprietario#cadastro');
     await page.getByRole('button', { name: 'Excluir o console PS5 da sala' }).click();
     const dialog = page.getByRole('dialog', { name: 'Excluir o console PS5 da sala?' });
@@ -58,6 +60,7 @@ for (const [size, width, height] of [['390', 390, 844], ['1440', 1440, 900]] as 
   test(`Card 608 (${size}): conta que sobra tem atalho; pendências do perfil têm botão`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await setup(page);
+    await payoutReady(page);
     await page.goto('/proprietario#cadastro');
     await page.getByRole('button', { name: 'Excluir o console PS5 da sala' }).click();
     const dialog = page.getByRole('dialog', { name: 'Excluir o console PS5 da sala?' });
@@ -84,6 +87,7 @@ test('Card 608: conta sem uso aparece no menu do console', async ({ page }) => {
     { id: 'a1', label: 'Teste', online_id: 'DonoPS5', status: 'linked', agent_id: 'ag' },
     { id: 'a2', label: 'Antiga', online_id: null, status: 'pending', agent_id: 'ag' },
     { id: 'b1', label: 'Conta B', online_id: null, status: 'linked', agent_id: 'ag', multiplayer_guest: true }] }));
+  await payoutReady(page);
   await page.goto('/proprietario#cadastro');
   await page.getByRole('button', { name: 'Ações de PS5 da sala' }).click();
   await expect(page.getByRole('menuitem', { name: 'Excluir conta PSN Antiga' })).toBeVisible();

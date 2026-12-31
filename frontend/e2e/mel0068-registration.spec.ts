@@ -1,5 +1,6 @@
 import { continueOwnerRegistration } from './helpers/ownerActions';
 import { expect, test, type Page } from '@playwright/test';
+import { payoutReady } from './helpers/payout';
 
 async function setup(page: Page, owner: boolean, enabled: unknown = true, submitted = false, legacyPortForward = false, chiakiPsn = false, featureDelay = 0) {
   const saved: Record<string, unknown>[] = [];
@@ -54,6 +55,7 @@ async function setup(page: Page, owner: boolean, enabled: unknown = true, submit
     if (path.endsWith('/console')) return reply(record());
     return reply([]);
   });
+  await payoutReady(page);
   await page.goto(owner ? '/proprietario#cadastro' : '/admin/consoles');
   if (owner) await continueOwnerRegistration(page);
   else {

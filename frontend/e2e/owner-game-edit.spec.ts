@@ -1,5 +1,6 @@
 import { continueOwnerRegistration } from './helpers/ownerActions';
 import { expect, test, type Page } from '@playwright/test';
+import { payoutReady } from './helpers/payout';
 
 const CONSOLE_ID = '11111111-1111-1111-1111-111111111111';
 const GAME_ID = '22222222-2222-2222-2222-222222222222';
@@ -123,6 +124,7 @@ async function setupOwnerEdit(page: Page, featuredRank: number | null) {
     return route.fulfill({ json: [] });
   });
 
+  await payoutReady(page);
   await page.goto('/proprietario#cadastro');
   await continueOwnerRegistration(page);
   await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: 'Jogos vinculados' }).click();

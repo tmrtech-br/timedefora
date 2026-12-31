@@ -1,5 +1,6 @@
 import { continueOwnerRegistration } from './helpers/ownerActions';
 import { expect, test } from '@playwright/test';
+import { payoutReady } from './helpers/payout';
 
 test('proprietário cadastra e conecta a conta PSN pelo console sem agente', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -59,6 +60,7 @@ test('proprietário cadastra e conecta a conta PSN pelo console sem agente', asy
     return route.fulfill({ json: [] });
   });
 
+  await payoutReady(page);
   await page.goto('/proprietario#cadastro');
   await continueOwnerRegistration(page);
   const consoleCard = page.locator('.card').filter({ has: page.getByRole('heading', { name: 'Conta PSN do console' }) });
