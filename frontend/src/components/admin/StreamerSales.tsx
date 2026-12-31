@@ -111,7 +111,7 @@ export default function StreamerSales() {
         <p className="small">Amplie o período ou troque a origem dos dados entre pagamentos reais e teste.</p></div>
       : <>
         <div className={`viz-kpis ${styles.kpis}`}>
-          <KpiCard label="Vendas com cupom" value={String(t.sales_count)} icon={Ticket} tone={SERIES[3]} 
+          <KpiCard label="Vendas com cupom" value={String(t.sales_count)} icon={Ticket} tone={SERIES[3]}
             hint={[plural(t.streamers_count, 'streamer com venda', 'streamers com venda'),
               ...(t.refunded_count ? [plural(t.refunded_count, 'estornada fora da conta', 'estornadas fora da conta')] : [])].join(' · ')} />
           {seesMoney && <>
