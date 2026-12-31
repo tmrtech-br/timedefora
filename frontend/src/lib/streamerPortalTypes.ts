@@ -1,6 +1,6 @@
 export type OriginKey = 'real' | 'teste' | 'indefinida';
 export type PortalProfile = 'staff' | 'owner' | 'streamer' | 'dual' | 'none';
-export type PortalTabId = 'dashboard' | 'cadastro' | 'recebimento' | 'suporte' | 'ajuda';
+export type PortalTabId = 'dashboard' | 'cadastro' | 'retido' | 'recebimento' | 'suporte' | 'ajuda';
 export type PeriodPreset = '30d' | 'this_month' | 'last_month' | 'all' | 'custom';
 export type SaleSituation = 'enviada' | 'liberada' | 'retida' | 'cancelada';
 

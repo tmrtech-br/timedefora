@@ -12,6 +12,9 @@ import PreparationLoading from '@/components/PreparationLoading';
 import { useConfirm } from '@/components/admin/common';
 import InputTester from '@/components/InputTester';
 import RecoveryPanel from '@/components/RecoveryPanel';
+import CancelSummary from '@/components/CancelSummary';
+import RefundList from '@/components/RefundList';
+import { cancelAmounts, type RefundQuote } from '@/lib/refunds';
 import NetworkTest from '@/components/NetworkTest';
 import type { PublicStreamChannel } from '@/components/PublicStream';
 import SpectatorVideo, { type SpectatorHandle, type SpectatorState } from '@/components/SpectatorVideo';
@@ -19,7 +22,7 @@ import { useFeatures } from '@/lib/features';
 import QueueList from '@/components/QueueList';
 import StatusPanel from '@/components/StatusPanel';
 import RequireAuth from '@/components/RequireAuth';
-import { Alert, ErrorBox, Field, PageHeader, Skeleton, StatusPill } from '@/components/ui';
+import { Alert, ErrorBox, Field, PageHeader, Skeleton, StatusPill, ModalShell } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
 import { nextPollMs } from '@/lib/pollBackoff';
 import { useApi, useServerClock } from '@/lib/hooks';
@@ -30,7 +33,7 @@ import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 type Room = Reservation & { seconds_to_start: number; can_join: boolean; allocation_policy: string;
   spectator?: SpectatorState;
   can_request_cancellation?: boolean; refund_min_minutes?: number; within_withdrawal_window?: boolean;
-  refund_quote?: { automatic: boolean; refund_cents: number; retained_cents: number; message: string };
+  refund_quote?: RefundQuote;
   console_ready?: boolean; contract_ends_at?: string; preparation?: { status: string; message: string; issue?: string | null; previous_issue?: string | null; occupied?: boolean; deadline_at?: string | null; retry_at?: string | null; ends_before_release?: boolean; stage?: string | null };
   recovery?: { minutes: number; refund_cents: number } | null };
 
@@ -64,7 +67,8 @@ function Room() {
   const [savingBroadcast, setSavingBroadcast] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState('');
-  const [confirm, confirmation] = useConfirm();
+  const [asking, setAsking] = useState(false);
+  const [understood, setUnderstood] = useState(false);
   useEffect(() => { if (!kbAllowed && device === 'keyboard_mouse') setDevice('gamepad'); }, [kbAllowed, device]);
   const ended = r && !r.recovery && ['completed', 'no_show', 'cancelled', 'expired', 'needs_resolution', 'refunded'].includes(r.status);
   const publicStreamsEnabled = features?.public_streams_enabled !== false;
@@ -83,23 +87,15 @@ function Room() {
   // Card 506: fora dos ramos e sempre na mesma posição, para não desmontar antes do mínimo de 500 ms.
   const loading = <BusyOverlay active={!r} level={2} backOnCancel title="Sua reserva" message="Carregando os dados da reserva…" />;
   if (!r) return <>{loading}<Skeleton h={300} /></>;
+  // Retenção é definitiva: com parte retida, o botão só libera depois do "Entendi".
+  const quote = r.refund_quote;
+  const retained = quote?.automatic ? quote.retained_cents : 0;
+  const amounts = cancelAmounts(r);
+  const isWithdrawal = requestKind === 'withdrawal';
+  const showQuote = !!quote && (quote.automatic || !isWithdrawal);
   async function cancel() {
     if (cancelling) return;
-    const isWithdrawal = requestKind === 'withdrawal';
-    const quote = r?.refund_quote;
-    const accepted = await confirm({
-      title: quote?.automatic ? 'Cancelar a reserva?' : isWithdrawal ? 'Solicitar direito de arrependimento (CDC)?' : 'Solicitar cancelamento?',
-      message: <>
-        {quote && (quote.automatic || !isWithdrawal)
-          ? <>Reserva <b>{r?.code}</b>. {quote.message}</>
-          : isWithdrawal
-          ? <>Seu pedido de arrependimento (art. 49 do CDC) referente à reserva <b>{r?.code}</b> será registrado para análise sem exigência de justificativa.</>
-          : <>A equipe receberá seu pedido de cancelamento referente à reserva <b>{r?.code}</b>.</>}
-      </>,
-      confirm: quote?.automatic ? 'Confirmar cancelamento' : isWithdrawal ? 'Registrar arrependimento' : 'Solicitar cancelamento',
-      danger: true,
-    });
-    if (!accepted) return;
+    setAsking(false);
     setCancelling(true);
     setCancelError('');
     try {
@@ -116,6 +112,30 @@ function Room() {
     }
   }
   const canRequest = Boolean(r.can_request_cancellation ?? (r.status === 'confirmed' && !r.cancellation_request));
+  const askTitle = quote?.automatic ? 'Cancelar a reserva?' : isWithdrawal ? 'Solicitar direito de arrependimento (CDC)?' : 'Solicitar cancelamento?';
+  const confirmation = asking && <ModalShell title={askTitle} onClose={() => setAsking(false)} allowEscape showCloseButton={false}>
+    <div className="stack">
+      {quote && <CancelSummary reservation={r} />}
+      <p style={{ margin: 0 }}>{showQuote
+        ? <>Reserva <b>{r.code}</b>. {quote.message}{quote.refund_cents > 0 && ' A devolução vai pelo mesmo meio usado na compra, em até 5 dias úteis, sem desconto de taxa.'}</>
+        : isWithdrawal
+          ? <>Seu pedido de arrependimento (art. 49 do CDC) referente à reserva <b>{r.code}</b> será registrado para análise sem exigência de justificativa.</>
+          : <>A equipe receberá seu pedido de cancelamento referente à reserva <b>{r.code}</b>.</>}</p>
+      {!quote?.automatic && <p style={{ margin: 0 }}>A análise leva até 5 dias úteis. Até a resposta, nenhum valor é devolvido.</p>}
+      {retained > 0 && <p style={{ margin: 0 }}>O valor retido não volta, mesmo que outra pessoa use o horário.</p>}
+      {retained > 0 && amounts && <label className="row" style={{ alignItems: 'flex-start', flexWrap: 'nowrap', minHeight: 44 }}>
+        <input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} />
+        <span>Entendi que recebo {moneyWithCents(amounts.back)} e perco {moneyWithCents(amounts.kept)}.</span>
+      </label>}
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <button type="button" className="btn" data-autofocus onClick={() => setAsking(false)}>Manter minha reserva</button>
+        <button type="button" className="btn danger" disabled={retained > 0 && !understood} onClick={cancel}>
+          {retained > 0 && amounts?.back ? `Cancelar e receber ${moneyWithCents(amounts.back)}`
+            : quote?.automatic ? 'Confirmar cancelamento' : isWithdrawal ? 'Registrar arrependimento' : 'Solicitar cancelamento'}
+        </button>
+      </div>
+    </div>
+  </ModalShell>;
   const cancelSection = (canRequest || !!r.cancellation_request || !!msg) ? (
     <div className="waiting-cancel-footer">
       {canRequest && (
@@ -132,7 +152,10 @@ function Room() {
               Direito de arrependimento (art. 49 CDC)
             </button>
           </div>
-          {r.refund_quote && (r.refund_quote.automatic || requestKind !== 'withdrawal') && <Alert inline kind={r.refund_quote.retained_cents || !r.refund_quote.automatic ? 'warn' : 'info'}>{r.refund_quote.message}</Alert>}
+          {showQuote && <>
+            <Alert inline kind={quote.retained_cents || !quote.automatic ? 'warn' : 'info'}>{quote.message}</Alert>
+          </>}
+          {quote && <CancelSummary reservation={r} />}
           <p className="small muted" style={{ margin: 0 }}>
             {requestKind === 'withdrawal'
               ? 'O direito de arrependimento (art. 49 do CDC, em até 7 dias) não exige justificativa nem é negado automaticamente por proximidade ou início da sessão.'
@@ -145,7 +168,7 @@ function Room() {
             <input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
           </Field>
           {cancelError && <Alert inline kind="error">{cancelError}</Alert>}
-          <BusyButton className="btn danger" busy={cancelling} busyLabel="Enviando…" disabled={cancelling || (requestKind === 'cancellation' && reason.trim().length < 3)} onClick={cancel}>
+          <BusyButton className="btn danger" busy={cancelling} busyLabel="Enviando…" disabled={cancelling || (requestKind === 'cancellation' && reason.trim().length < 3)} onClick={() => { setUnderstood(false); setAsking(true); }}>
             {requestKind === 'withdrawal' ? 'Registrar arrependimento (CDC)' : 'Solicitar cancelamento'}
           </BusyButton>
         </div>
@@ -172,6 +195,7 @@ function Room() {
       {r.cancellation_request.decision_notes && <p>{r.cancellation_request.decision_notes}</p>}
     </StatusPanel>}
     {canRequest && <section className="card small">{cancelSection}</section>}
+    <RefundList reservationId={r.id} />
     {confirmation}
     <div className="row"><Link className="btn" href="/sessoes">Voltar para sessões</Link><Link className="btn" href="/sessoes/historico">Histórico de sessões</Link>
       <Link className="btn primary" href={`/jogos/${r.game.slug}`}>{r.status === 'completed' ? 'Jogar de novo' : 'Reservar de novo'}</Link></div>
@@ -259,7 +283,7 @@ function Room() {
           <button type="button" className="btn sm" onClick={reload}>Tentar de novo</button></Alert>)}
       {r.resolution_notes && <Alert inline kind="warn">{r.resolution_notes}</Alert>}
       {r.preparation?.status === 'failed' && r.preparation.message && <Alert inline kind="warn">{r.preparation.message}</Alert>}
-      {r.recovery && <RecoveryPanel reservationId={r.id} gameTitle={r.game.title} />}
+      {r.recovery && <RecoveryPanel reservationId={r.id} gameTitle={r.game.title} totalMinutes={r.minutes} paidCents={r.total_cents} />}
       {/* Card 510: só enquanto o tempo contratado não conta (antes do horário ou console em preparo). */}
       <ControllerNotice key={r.id} controlsLink={features?.controls_menu_enabled === true}
         open={Boolean(features) && kbAllowed && r.status === 'confirmed' && !r.recovery && !prepExpired && (startIn > 0 || !r.console_ready)} />

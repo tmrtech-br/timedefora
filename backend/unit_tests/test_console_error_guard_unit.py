@@ -428,3 +428,26 @@ def test_inconclusive_can_credit_confirmed_closed_history_without_opening_new_pa
     reconnect.apply_console_status('s', data, NOW)
     credit.assert_called_once_with(conn, session, history, NOW)
     apply.assert_not_called()
+
+@pytest.mark.parametrize('seconds', [40, None, -1, True, '0'])
+def test_guest_recovery_requires_zero_console_error_seconds(seconds):
+    from app.services.console_error_guard import billing_status
+    data = {'session_id': 's', 'session_active': True, 'streaming': True,
+            'guest_seat_state': 'active', 'seconds_without_video': 0,
+            'console_error': {'result': 'inconclusivo', 'seconds': seconds}}
+    assert billing_status(data, 's', multiplayer=True, guest_recovery=True) is None
+
+
+def test_recovery_worker_logs_location_without_exception_message(monkeypatch, caplog):
+    from contextlib import nullcontext
+    from app.services import console_reconnect as reconnect, preparation
+    conn = Mock()
+    conn.execute.return_value.fetchall.return_value = [{'id': 's'}]
+    monkeypatch.setattr(reconnect, 'tx', lambda: nullcontext(conn))
+    def fail(*args, **kwargs):
+        raise ValueError('segredo privado')
+    monkeypatch.setattr(reconnect, 'lock_session', fail)
+    monkeypatch.setattr(preparation, 'notify_staff', Mock())
+    assert reconnect.resolve_console_outages(NOW)
+    assert 'test_console_error_guard_unit.py' in caplog.text
+    assert 'segredo privado' not in caplog.text

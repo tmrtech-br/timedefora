@@ -303,7 +303,8 @@ def _minimize(conn, u: dict, did):
         disconnect_reason='account_deleted',ip=null,user_agent=null
         where session_id in(select id from game_sessions where user_id=%s)''', (now, uid))
     for table in ('email_verification_codes', 'password_reset_tokens', 'oauth_states', 'mfa_recovery_codes',
-                  'mfa_factors', 'linked_accounts', 'favorites', 'notification_preferences', 'owner_payout_destinations'):
+                  'mfa_factors', 'linked_accounts', 'favorites', 'notification_preferences', 'owner_payout_destinations',
+                  'retained_values'):
         conn.execute(f'delete from {table} where user_id=%s', (uid,))
     conn.execute('delete from ps_app_link_authorizations where actor_user_id=%s', (uid,))
     stripe_accounts.forget(conn, uid)   # card 597

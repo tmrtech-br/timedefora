@@ -18,7 +18,7 @@ from .core.db import close_pool, get_pool, insert, tx
 from .core.db_egress import observed
 from .diagnostic_worker import DiagnosticWorker
 from .gamebridge import AdapterError, get_adapter
-from .services import agent_incidents, console_power, console_profiles, forced_end, maintenance, notifications, operational_leases, owner_payouts, payments, preparation, scheduling, sessions, streamer_applications, streamer_retention, streamer_terms, stripe_gateway, support_attachments
+from .services import agent_incidents, console_power, console_profiles, forced_end, maintenance, notifications, operational_leases, owner_payouts, payments, preparation, retained_values, scheduling, sessions, streamer_applications, streamer_retention, streamer_terms, stripe_gateway, support_attachments
 from .services.consoles import console_ref
 from .services.settings_store import get_settings, use_worker_settings_cache
 from .services.console_reconnect import ConsoleStatusWorker, defer_time_up, lock_session
@@ -568,6 +568,8 @@ def tick() -> dict:
     # Cards 604 e 601: entrada em vigor dos Termos do Streamer e aviso da regra de maioridade.
     _step(out, 'streamer_terms_effective', streamer_terms.promote_due)
     _step(out, 'streamer_terms_notice', streamer_retention.announce_adult_terms)
+    # Card 656: avisos de valor retido aos 30, 180 e 335 dias (no máximo uma vez por hora).
+    _step(out, 'retained_values', retained_values.run_due)
     # Card 601: apaga candidaturas vencidas (sem confirmação, sem decisão, aprovadas, recusadas e duplicadas).
     _step(out, 'streamer_applications', streamer_applications.purge_due)
     # Card 601: confirmações de e-mail que ficaram sem envio (cota ou falha).

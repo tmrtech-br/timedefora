@@ -632,7 +632,8 @@ def resolve_console_outages(n):
                              s['console_observed_at'])
                     sessions.end_session(conn, s, 'failure')
         except Exception as error:
-            log.error('Falha ao resolver queda (%s); demais sessões continuam.', type(error).__name__)
+            from .worker_isolation import error_location
+            log.error('Falha ao resolver queda (%s em %s); demais sessões continuam.', type(error).__name__, error_location(error))
             try:
                 from . import preparation
                 with tx() as conn:
@@ -641,7 +642,7 @@ def resolve_console_outages(n):
                         'detalhe': f"Verificar sessão {row['id']}; a recuperação será repetida."},
                         dedupe=f"outage-worker:{row['id']}", link='/admin/sessoes')
             except Exception as error:
-                log.error('Não foi possível registrar alerta de recuperação (%s).', type(error).__name__)
+                log.error('Não foi possível registrar alerta de recuperação (%s em %s).', type(error).__name__, error_location(error))
     return bool(rows)
 
 

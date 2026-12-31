@@ -264,6 +264,9 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .btn.block { width: 100%; }
 .recovery-panel { min-width: 0; overflow-wrap: anywhere; text-align: center; }
 .recovery-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.recovery-block { flex: 1 1 100%; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.recovery-block h3 { margin: 0; }
+.recovery-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .recovery-panel .btn { width: auto; max-width: 100%; min-width: 0; height: auto; min-height: 34px; padding: 6px 14px; font-size: 13px; justify-content: center; text-align: center; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
 .recovery-panel .btn svg { flex-shrink: 0; }
 .recovery-panel .btn > span { min-width: 0; overflow-wrap: anywhere; }
@@ -1968,3 +1971,13 @@ body > .toaster { --notice-top: max(calc(var(--header-h) + 12px + env(safe-area-
 .streamer-form .streamer-auth { display: flex; flex-direction: column; gap: 6px; }
 .streamer-form .streamer-auth-label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .streamer-form .streamer-auth-note { margin: 0; line-height: 1.35; }
+
+/* Card 657: comprovante impresso sai só com o conteúdo, em texto escuro sobre branco. */
+@media print {
+  :root { color-scheme: light; --bg: #fff; --bg2: #fff; --panel: #fff; --panel2: #fff; --line: #999; --line2: #999;
+    --text: #111; --muted: #333; --dim: #444; --purple: #111; --violet: #111; --cyan: #111; --green: #111; --red: #111; --amber: #111; }
+  .topbar, .sidebar, footer, .no-print, .test-mode { display: none !important; }
+  .shell { display: block; }
+  body, .card, .pill { background: #fff !important; color: #111 !important; box-shadow: none !important; }
+  h1, h2, h3 { color: #111 !important; text-shadow: none !important; }
+}

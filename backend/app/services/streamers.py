@@ -96,6 +96,11 @@ def _pix_of(token: str | None) -> str | None:
     return json.loads(security.decrypt(token)).get('pix_key') if token else None
 
 
+def _pix_of_valid(token: str | None) -> bool:
+    from ..routers.owner import _pix_key_ok
+    return bool(_pix_key_ok(_safe_pix_of(token, context='retained')))
+
+
 def _safe_pix_of(token: str | None, *, context: str) -> str | None:
     """Descriptografa destino Pix sem derrubar a requisição nem vazar dados/PII em caso de registro ilegível."""
     if not token:
