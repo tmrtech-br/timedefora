@@ -7,6 +7,8 @@ from app.core.db import all_, one, tx
 from app.core import timeutil
 from app.services import legal
 from conftest import Api, accept_payload, admin_api, at, login, make_user, pay, reserve
+from test_card422_direct_sale import agent, finish, refunds_of, waiting_session  # noqa: F401
+from test_turn import cloud  # noqa: F401
 
 @pytest.fixture(autouse=True)
 def _restore_policies():
@@ -166,3 +168,15 @@ def test_aceite_exige_sessao_e_token_csrf(world):
     body = accept_payload(api)
     assert Api().post('/me/accept-terms', json=body).status_code == 401
     assert api.c.post('/api/me/accept-terms', json=body).status_code == 403
+
+
+def test_entrada_recusada_por_aceite_nao_marca_tentativa_nem_estorna(world, freeze, agent):
+    """Venda direta: a recusa por falta de aceite não é falha nossa."""
+    api, rid, sid = waiting_session(world, freeze, agent)
+    _publish('terms', '655.9')
+    refused = api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
+    assert refused.status_code == 403 and refused.json()['code'] == 'terms_required'
+    with tx() as conn:
+        assert one(conn, 'select direct_join_attempt_at from reservations where id=%s', (rid,))['direct_join_attempt_at'] is None
+    assert finish(sid, 'no_show') == 'no_show'
+    assert refunds_of(rid) == []
