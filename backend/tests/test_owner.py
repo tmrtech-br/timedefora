@@ -3,7 +3,7 @@ from uuid import uuid4
 import pytest
 
 from app.core.db import tx
-from conftest import enrollment_payload, admin_api, login, make_user
+from conftest import add_pix, enrollment_payload, admin_api, login, make_user
 
 
 def test_owner_invitation_acceptance_and_inventory(world):
