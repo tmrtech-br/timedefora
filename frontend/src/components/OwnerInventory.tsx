@@ -9,14 +9,14 @@ import { useAuth } from '@/lib/auth';
 import OwnerDashboard from '@/components/owner/OwnerDashboard';
 import OwnerConsoles from '@/components/owner/OwnerConsoles';
 import OwnerHelp from '@/components/owner/OwnerHelp';
-import RetainedScreen, { RetainedBanner, type RetainedRole } from '@/components/RetainedValue';
+import RetainedScreen, { RetainedBanner, useRetained, type RetainedRole } from '@/components/RetainedValue';
 import { PayoutNotice } from '@/components/owner/PayoutGate';
 import StreamerDashboard from '@/components/streamer/StreamerDashboard';
 import streamerStyles from '@/components/streamer/StreamerDashboard.module.css';
 import { PayoutSetup } from '@/components/StripeOnboarding';
 import SupportPanel from '@/components/SupportPanel';
 import type { OwnerConsole, PsnAccount } from '@/components/owner/shared';
-import { portalMenuItems } from '@/lib/streamerPortal.mjs';
+import { portalMenuItems, visibleMenuItems } from '@/lib/streamerPortal.mjs';
 import type { PortalTabId } from '@/lib/streamerPortalTypes';
 import { type LinkedStreamerAccess } from '@/lib/useStreamerAccess';
 
@@ -57,7 +57,12 @@ export default function OwnerInventory({
   const [supportOpen, setSupportOpen] = useState(false);
   const { me } = useAuth();
   const isDual = !readOnly && isStreamer;
-  const menuItems = portalMenuItems(isDual ? 'dual' : 'owner').map((item) => ({
+  // Cupons só entram com o aceite em dia: sem ele o servidor recusa a consulta.
+  const ownerRetained = useRetained('owner');
+  const couponRetained = useRetained(isDual && streamerAccess?.terms?.accepted_at ? 'streamer' : null);
+  const retained = [{ role: 'owner' as RetainedRole, data: ownerRetained }, { role: 'streamer' as RetainedRole, data: couponRetained }]
+    .flatMap(({ role, data }) => data ? [{ role, data }] : []);
+  const menuItems = visibleMenuItems(portalMenuItems(isDual ? 'dual' : 'owner'), retained.length > 0).map((item) => ({
     ...item,
     icon: MENU_ICONS[item.id],
   }));
@@ -95,13 +100,15 @@ export default function OwnerInventory({
     return () => window.removeEventListener('hashchange', fromHash);
   }, [isDual]);
   const go = (id: Tab) => { setTab(id); try { window.history.replaceState(null, '', `#${id}`); } catch { /* */ } };
-  const title = menuItems.find((m) => m.id === tab)?.label;
+  // O link do e-mail (#retido) espera a resposta; sem o recurso, fica no Resumo.
+  const shown: Tab = tab === 'retido' && !retained.length ? 'dashboard' : tab;
+  const title = menuItems.find((m) => m.id === shown)?.label;
   // Card 503 (O11): no celular as abas ficam numa linha só; a aberta aparece sem precisar rolar.
   const menu = useRef<HTMLElement>(null);
   useEffect(() => {
     const box = menu.current, on = box?.querySelector('[aria-current]');
     if (box && on) box.scrollLeft += on.getBoundingClientRect().left - box.getBoundingClientRect().left - (box.clientWidth - on.clientWidth) / 2;
-  }, [tab]);
+  }, [shown, menuItems.length]);
 
   const streamerPix = streamerAccess
     ? {
@@ -113,19 +120,17 @@ export default function OwnerInventory({
     : null;
   const streamerTermsPending = Boolean(streamerAccess && !streamerAccess.terms?.accepted_at);
   const streamerArchived = Boolean(streamerAccess && streamerAccess.status === 'archived');
-  // Cupons só entram com o aceite em dia: sem ele o servidor recusa a consulta.
-  const retainedRoles: RetainedRole[] = isDual && streamerAccess && !streamerTermsPending ? ['owner', 'streamer'] : ['owner'];
   const showStreamerCheckError = Boolean(!readOnly && streamerError && streamerError.code !== 'email_not_verified');
   const supportSubject = isDual ? (summaryView === 'cupons' ? 'Portal do streamer' : 'Meu portal') : 'Portal do proprietário';
   const supportLabel = isDual ? (summaryView === 'cupons' ? 'Suporte do streamer' : 'Suporte do portal') : 'Suporte do proprietário';
 
   return <div className="admin-grid owner-portal">
     <nav ref={menu} className="admin-nav" aria-label={isDual ? 'Menu do portal' : 'Menu do proprietário'}>
-      {menuItems.map((m) => <a key={m.id} href={`#${m.id}`} className={tab === m.id ? 'on' : ''} aria-current={tab === m.id ? 'page' : undefined}
+      {menuItems.map((m) => <a key={m.id} href={`#${m.id}`} className={shown === m.id ? 'on' : ''} aria-current={shown === m.id ? 'page' : undefined}
         onClick={(e) => { e.preventDefault(); go(m.id); }}><m.icon size={16} aria-hidden />{m.label}</a>)}
     </nav>
     <div className="stack">
-      {tab !== 'dashboard' && <h2 className="owner-title">{title}</h2>}
+      {shown !== 'dashboard' && <h2 className="owner-title">{title}</h2>}
       {consoles.error && <Alert inline kind="error">{consoles.error.message}</Alert>}
       {showStreamerCheckError && (
         <Alert inline kind="warn">
@@ -135,13 +140,13 @@ export default function OwnerInventory({
           </span>
         </Alert>
       )}
-      {readOnly && ['cadastro', 'recebimento', 'suporte'].includes(tab) && <ReadOnlyNotice />}
-      {tab === 'dashboard' && !readOnly && (!isDual || summaryView === 'console') && <PayoutNotice />}
-      {tab === 'dashboard' && retainedRoles.map((role) => (!isDual || (summaryView === 'cupons') === (role === 'streamer'))
-        && <RetainedBanner key={role} role={role} onOpen={() => go('retido')} />)}
-      {tab === 'retido' && <RetainedScreen roles={retainedRoles} onGoBanking={readOnly ? undefined : () => go('recebimento')}
+      {readOnly && ['cadastro', 'recebimento', 'suporte'].includes(shown) && <ReadOnlyNotice />}
+      {shown === 'dashboard' && !readOnly && (!isDual || summaryView === 'console') && <PayoutNotice />}
+      {shown === 'dashboard' && retained.map(({ role, data }) => (!isDual || (summaryView === 'cupons') === (role === 'streamer'))
+        && <RetainedBanner key={role} data={data} onOpen={() => go('retido')} />)}
+      {shown === 'retido' && <RetainedScreen roles={retained.map((r) => r.role)} onGoBanking={readOnly ? undefined : () => go('recebimento')}
         onSupport={readOnly ? undefined : openSupport} />}
-      {tab === 'dashboard' && (
+      {shown === 'dashboard' && (
         isDual ? (
           <div className="stack">
             <div className={streamerStyles.dualSwitchBar}>
@@ -186,9 +191,9 @@ export default function OwnerInventory({
           <OwnerDashboard />
         )
       )}
-      {tab === 'cadastro' && me && <OwnerConsoles key={me.id} ownerId={me.id} consoles={consoles.data} accounts={accounts.data}
+      {shown === 'cadastro' && me && <OwnerConsoles key={me.id} ownerId={me.id} consoles={consoles.data} accounts={accounts.data}
         reload={consoles.reload} reloadAccounts={accounts.reload} onSupport={openSupport} readOnly={readOnly} />}
-      {tab === 'recebimento' && (
+      {shown === 'recebimento' && (
         <Payments
           readOnly={readOnly}
           profile={isDual ? 'dual' : 'owner'}
@@ -200,8 +205,8 @@ export default function OwnerInventory({
           onGoSummary={() => go('dashboard')}
         />
       )}
-      {tab === 'suporte' && <Support onSupport={openSupport} readOnly={readOnly} isDual={isDual} />}
-      {tab === 'ajuda' && <OwnerHelp onSupport={readOnly ? undefined : openSupport} />}
+      {shown === 'suporte' && <Support onSupport={openSupport} readOnly={readOnly} isDual={isDual} />}
+      {shown === 'ajuda' && <OwnerHelp onSupport={readOnly ? undefined : openSupport} />}
     </div>
     {!readOnly && (
       <SupportPanel

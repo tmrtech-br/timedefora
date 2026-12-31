@@ -68,6 +68,16 @@ export function portalMenuItems(profile) {
   ];
 }
 
+/** Card 656: a API antiga não tem a rota; só vale a resposta completa. */
+export function isRetainedData(data) {
+  return Boolean(data && data.totais && Array.isArray(data.itens));
+}
+
+/** Card 656: o item "Valor retido" só existe quando a API informa o recurso. */
+export function visibleMenuItems(items, hasRetained) {
+  return hasRetained ? items : items.filter((item) => item.id !== 'retido');
+}
+
 /**
  * Returns the single sidebar entry for the user's portal (or "Alugue seu console" for regular players).
  * When `streamerPending` is true for a non-owner client, returns null so "Alugue seu console" does not flicker.

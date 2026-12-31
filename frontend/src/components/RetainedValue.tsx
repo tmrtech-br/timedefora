@@ -6,12 +6,13 @@ import { DataTable } from '@/components/admin/common';
 import { KpiCard, SERIES, STATUS_TONE } from '@/components/admin/charts';
 import { moneyWithCents as money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
+import { isRetainedData } from '@/lib/streamerPortal.mjs';
 import styles from './RetainedValue.module.css';
 
 export type RetainedRole = 'owner' | 'streamer';
 type Item = { codigo: string; sessao: string; jogo: string; referencia: string | null; valor_centavos: number;
   situacao: 'credito' | 'analise' | 'liberado'; desde: string | null; garantido_ate: string | null };
-type Retained = {
+export type Retained = {
   situacao: 'vazio' | 'valor' | 'd30' | 'd180' | 'd335' | 'apos' | 'analise' | 'reclamado';
   hoje: string;
   totais: { credito: number; analise: number; liberado: number };
@@ -57,10 +58,14 @@ function Notice({ data, short, action }: { data: Retained; short?: boolean; acti
   );
 }
 
+/** `null` enquanto carrega, com erro ou numa API sem o recurso: aí o portal não mostra item nem faixa. */
+export function useRetained(role: RetainedRole | null): Retained | null {
+  const { data } = useApi<Retained>(role && `/${role}/retained`);
+  return isRetainedData(data) ? data : null;
+}
+
 /** Faixa no Resumo: só aparece quando há valor parado ou recém-liberado. */
-export function RetainedBanner({ role, onOpen }: { role: RetainedRole; onOpen: () => void }) {
-  const { data } = useApi<Retained>(`/${role}/retained`);
-  if (!data || !Array.isArray(data.itens)) return null;
+export function RetainedBanner({ data, onOpen }: { data: Retained; onOpen: () => void }) {
   return <Notice data={data} short action={{ label: 'Ver valor retido', onClick: onOpen }} />;
 }
 
