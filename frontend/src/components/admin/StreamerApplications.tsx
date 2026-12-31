@@ -13,11 +13,14 @@ import { REASONS, REJECTION_REASONS_PATH, canManageRejectionReasons, type Reason
 import styles from './StreamerApplications.module.css';
 
 type Status = 'new' | 'review' | 'approved' | 'rejected' | 'duplicate';
+type Conflict = { kind: 'streamer' | 'application'; id: string; name: string; by: string };
 export type Application = {
   id: string; name: string; email: string; channel_url: string; platforms: string[]; audience: string; whatsapp: string;
   message: string; status: Status; created_at: string; terms_version: string; terms_accepted_at: string;
   rejection_reason: string | null; rejection_email_at: string | null; streamer_id: string | null;
   owner_interest_at: string | null; owner_match_labels?: string[]; duplicate_auto: boolean; duplicates?: number; email_confirmed_at: string | null;
+  // Card 614. API antiga não devolve: a tela não afirma nada sobre o conflito.
+  conflict?: Conflict | null; reopen_expired?: boolean;
 };
 type Detail = Omit<Application, 'duplicates'> & {
   duplicates: { id: string; name: string; email: string; channel_url: string; created_at: string }[];
@@ -32,6 +35,8 @@ const BASE = '/admin/streamers/applications';
 const statusOf = (status: Status) => FILTERS.find(([s]) => s === status)!;
 const ONE: Record<Status, string> = { new: 'Nova', review: 'Em análise', approved: 'Aprovada', rejected: 'Recusada', duplicate: 'Duplicada' };
 const platformNames = (codes: string[]) => codes.map((c) => labelOf(PLATFORMS, c)).join(', ');
+const orphan = (r: Pick<Application, 'status' | 'streamer_id' | 'conflict'>) => r.status === 'approved' && !r.streamer_id && r.conflict !== undefined;
+const conflictWith = (c: Conflict) => `${c.kind === 'streamer' ? 'Streamer' : 'Candidatura em aberto de'} “${c.name}” (mesmo ${c.by})`;
 const yesNo = (value: boolean) => <span style={{ whiteSpace: 'nowrap' }}>{value ? 'Sim' : 'Não'}</span>;
 
 function ApproveModal({ row, onDone, onClose }: { row: Detail; onDone: (message: string) => void; onClose: () => void }) {
@@ -39,6 +44,7 @@ function ApproveModal({ row, onDone, onClose }: { row: Detail; onDone: (message:
   const [needsCheck, setNeedsCheck] = useState(Boolean(row.owner_match_labels?.length));
   const [checked, setChecked] = useState(false);
   const { run, msg, busy } = useAction();
+  const again = row.status === 'approved';
   const approve = () => run(async () => {
     need(name.trim().length >= 2, 'Informe o nome do cadastro.');
     need(!needsCheck || checked, 'Marque que conferiu a coincidência para aprovar.');
@@ -50,10 +56,10 @@ function ApproveModal({ row, onDone, onClose }: { row: Detail; onDone: (message:
       throw cause;
     }
   });
-  return <Modal compact title="Aprovar candidatura" onClose={onClose}>
+  return <Modal compact title={again ? 'Criar novo cadastro' : 'Aprovar candidatura'} onClose={onClose}>
     <form className="stack" onSubmit={(e) => { e.preventDefault(); void approve(); }}>
       {msg}
-      <p className="small">Aprovar cria o cadastro de streamer. Nenhum e-mail sai agora: o convite para <b>{row.email}</b> só pode ser enviado depois que você definir a comissão e o cupom na aba Parceiros. Aprovar não torna a pessoa proprietária.</p>
+      <p className="small">{again ? 'Cria um novo cadastro de streamer a partir desta candidatura.' : 'Aprovar cria o cadastro de streamer.'} Nenhum e-mail sai agora: o convite para <b>{row.email}</b> só pode ser enviado depois que você definir a comissão e o cupom na aba Parceiros. Aprovar não torna a pessoa proprietária.</p>
       <Alert inline kind="warn">O e-mail foi confirmado, mas a posse do canal não é verificada: confira no canal se ele é mesmo desta pessoa.
         {row.duplicates.length > 0 && ` Há ${row.duplicates.length === 1 ? 'outra candidatura' : `outras ${row.duplicates.length} candidaturas`} com o mesmo e-mail ou canal: compare antes de aprovar.`}</Alert>
       <Field label="Nome do cadastro" required><input maxLength={60} value={name} onChange={(e) => setName(maskName(e.target.value))} /></Field>
@@ -61,7 +67,7 @@ function ApproveModal({ row, onDone, onClose }: { row: Detail; onDone: (message:
         <Alert inline kind="warn">{row.owner_match_labels?.length ? `Coincidência com proprietário de console (${row.owner_match_labels.join(', ')}). O cupom não vale em console próprio.` : 'Esta candidatura pede conferência pela regra de parceria.'}</Alert>
         <Switch label="Conferi a coincidência e quero aprovar mesmo assim" checked={checked} onChange={setChecked} />
       </>}
-      <BusyButton type="submit" className="btn primary" busy={busy} busyLabel="Aprovando…" disabled={busy}>Aprovar: cria o cadastro</BusyButton>
+      <BusyButton type="submit" className="btn primary" busy={busy} busyLabel={again ? 'Criando…' : 'Aprovando…'} disabled={busy}>{again ? 'Criar novo cadastro' : 'Aprovar: cria o cadastro'}</BusyButton>
       <p className="small muted">O convite sai depois de definir comissão e cupom.</p>
     </form>
   </Modal>;
@@ -127,9 +133,14 @@ function ApplicationDetail({ id, rows, onOpen, onStreamer, onClose, onChanged }:
   const row = detail.data;
   const done = (message: string) => { setModal(null); void detail.reload(); onChanged(message); };
   const pending = row?.status === 'new' || row?.status === 'review';
-  const restore = () => run(async () => {
-    await post(`${BASE}/${id}/restore`, {});
-    done('Candidatura voltou para Novas.');
+  const reopen = () => run(async () => {
+    try {
+      await post(`${BASE}/${id}/restore`, {});
+    } catch (cause) {
+      void detail.reload(); onChanged('');        // o conflito pode ter mudado desde que a janela abriu
+      throw cause;
+    }
+    done('Candidatura reaberta: voltou para Novas.');
   });
   const resend = () => run(async () => {
     const r = await post<{ email_sent: boolean }>(`${BASE}/${id}/rejection-email`, {});
@@ -142,8 +153,13 @@ function ApplicationDetail({ id, rows, onOpen, onStreamer, onClose, onChanged }:
       message: 'Apaga todas as candidaturas deste e-mail, inclusive as duplicadas. Atenda só pedido vindo do próprio e-mail. O cadastro de streamer, se já criado, não muda: trate o pedido lá também.' });
     if (reason) await run(async () => { await del(`${BASE}/${id}`, { reason }); onClose(); onChanged('Candidaturas deste e-mail apagadas.'); });
   };
+  const openConflict = (c: Conflict) => { if (c.kind === 'streamer') { onClose(); onStreamer(c.id); } else onOpen(c.id); };
+  const conflictValue = (c: Conflict | null) => c
+    ? <button type="button" className={styles.link} onClick={() => openConflict(c)}>{conflictWith(c)}</button>
+    : 'Nada: nenhum streamer ou candidatura em aberto com o mesmo e-mail ou canal';
   const lines: [string, React.ReactNode][] = row ? [
-    ['Situação', <span key="s"><span className={`pill ${statusOf(row.status)[2]}`}>{ONE[row.status]}</span>{row.duplicate_auto && <> <span className="pill amber">Automática</span></>}</span>],
+    ['Situação', <span key="s"><span className={`pill ${statusOf(row.status)[2]}`}>{ONE[row.status]}</span>{row.duplicate_auto && <> <span className="pill amber">Automática</span></>}{orphan(row) && <> <span className="pill amber">Cadastro excluído</span></>}</span>],
+    ...(row.conflict !== undefined && (row.status === 'duplicate' || row.conflict) ? [['Conflita com', conflictValue(row.conflict)] as [string, React.ReactNode]] : []),
     ['Nome', row.name],
     ['E-mail', row.email],
     ['E-mail confirmado', row.email_confirmed_at ? `Sim, em ${dateTime(row.email_confirmed_at)}` : 'Não'],
@@ -156,7 +172,8 @@ function ApplicationDetail({ id, rows, onOpen, onStreamer, onClose, onChanged }:
     ['Termos do Streamer', `Concordou com a versão ${row.terms_version} em ${dateTime(row.terms_accepted_at)}. O aceite com senha acontece depois, pelo convite.`],
     ...(row.rejection_reason ? [['Motivo da recusa', row.rejection_reason] as [string, React.ReactNode]] : []),
     ...(row.original ? [['Duplicada de', <button key="o" type="button" className={styles.link} onClick={() => onOpen(row.original!.id)}>{row.original.name}, enviada em {dateTime(row.original.created_at)}</button>] as [string, React.ReactNode]] : []),
-    ...(row.original_streamer ? [['Já é streamer', <button key="st" type="button" className={styles.link} onClick={() => { onClose(); onStreamer(row.original_streamer!.id); }}>Abrir o cadastro de {row.original_streamer.name}</button>] as [string, React.ReactNode]] : []),
+    // API antiga: sem o conflito calculado, fica o atalho do cadastro.
+    ...(row.conflict === undefined && row.original_streamer ? [['Já é streamer', <button key="st" type="button" className={styles.link} onClick={() => { onClose(); onStreamer(row.original_streamer!.id); }}>Abrir o cadastro de {row.original_streamer.name}</button>] as [string, React.ReactNode]] : []),
   ] : [];
   return <Modal title={row ? row.name : 'Candidatura'} onClose={onClose}><div className="stack">
     {detail.error && <BlockError what="a candidatura" error={detail.error} onRetry={() => void detail.reload()} />}
@@ -165,21 +182,28 @@ function ApplicationDetail({ id, rows, onOpen, onStreamer, onClose, onChanged }:
     {row && <>
       {Boolean(row.owner_match_labels?.length) && <Alert inline kind="warn">Possível conflito: coincide com proprietário de console ({row.owner_match_labels!.join(', ')}). Confira antes de aprovar.</Alert>}
       {row.owner_interest_at && <Alert inline kind="info">Também tem interesse em alugar o console (registrado em {dateTime(row.owner_interest_at)}). Nada foi liberado.</Alert>}
-      {row.status === 'approved' && <Alert inline kind="info">Cadastro criado. O convite é enviado pela aba Parceiros, depois de definir comissão e cupom.</Alert>}
-      {row.status === 'duplicate' && <Alert inline kind="info">{row.duplicate_auto ? 'Marcada automaticamente: mesmo e-mail ou canal de uma candidatura em aberto ou de um streamer já cadastrado.' : 'Marcada como duplicada pela equipe.'} Nenhum e-mail foi enviado. Se foi engano, volte para Novas.</Alert>}
+      {row.status === 'approved' && !orphan(row) && <Alert inline kind="info">Cadastro criado. O convite é enviado pela aba Parceiros, depois de definir comissão e cupom.</Alert>}
+      {orphan(row) && <Alert inline kind="warn">{row.conflict
+        ? <><b>Cadastro excluído.</b> Já existe outro cadastro com o mesmo {row.conflict.by}: {row.conflict.name}.</>
+        : <><b>Cadastro excluído.</b> O streamer criado a partir desta candidatura não existe mais. Você pode criar um novo cadastro: a comissão nasce em 0 e nenhum e-mail sai agora.</>}</Alert>}
+      {row.status === 'duplicate' && <Alert inline kind="info">{row.duplicate_auto ? 'Marcada automaticamente por repetir o e-mail ou o canal.' : 'Marcada como duplicada pela equipe.'} Nenhum e-mail foi enviado.</Alert>}
+      {row.status === 'duplicate' && row.reopen_expired && <Alert inline kind="warn">Enviada há mais de 30 dias: pelo prazo da Política de Privacidade não pode voltar para a fila. Peça para a pessoa se candidatar de novo.</Alert>}
+      {row.status === 'duplicate' && !row.reopen_expired && row.conflict && <Alert inline kind="warn"><b>Não dá para reabrir ainda.</b> {conflictWith(row.conflict)}. Resolva o conflito e reavalie.</Alert>}
+      {row.status === 'duplicate' && !row.reopen_expired && row.conflict === null && <Alert inline kind="ok">Sem conflito: o motivo da duplicidade não existe mais.</Alert>}
       <dl className={styles.data}>{lines.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
       {row.duplicates.length > 0 && <div><h3>Outras candidaturas com o mesmo e-mail ou canal</h3>
         <ul className={styles.history}>{row.duplicates.map((d) => <li key={d.id}>
           <button type="button" className={styles.link} onClick={() => onOpen(d.id)}>{d.name}</button> · {d.email} · {d.channel_url} · {dateTime(d.created_at)}
         </li>)}</ul></div>}
-      <div><h3>Histórico</h3><ol className={styles.history}>{row.events.map((e, i) => <li key={i}><time>{dateTime(e.at)}</time> {e.note}{e.by_username ? ` — por ${e.by_username}` : ''}</li>)}</ol></div>
+      <div><h3>Histórico</h3><ol className={styles.events}>{row.events.map((e, i) => <li key={i}><time>{dateTime(e.at)}</time><span>{e.note}{e.by_username ? ` — por ${e.by_username}` : ''}</span></li>)}</ol></div>
       <div className="row">
         {pending && <>
           <button type="button" className="btn primary" disabled={busy} onClick={() => setModal('approve')}>Aprovar</button>
           <button type="button" className="btn danger" disabled={busy} onClick={() => setModal('reject')}>Recusar</button>
           <button type="button" className="btn" disabled={busy} onClick={() => setModal('duplicate')}>Marcar duplicada</button>
         </>}
-        {row.status === 'duplicate' && <button type="button" className="btn" disabled={busy} onClick={() => { void restore(); }}>Voltar para Novas</button>}
+        {row.status === 'duplicate' && !row.reopen_expired && <button type="button" className="btn primary" disabled={busy} onClick={() => { void reopen(); }}>Reavaliar e reabrir</button>}
+        {orphan(row) && !row.conflict && <button type="button" className="btn primary" disabled={busy} onClick={() => setModal('approve')}>Criar novo cadastro</button>}
         {row.status === 'rejected' && !row.rejection_email_at && <button type="button" className="btn" disabled={busy} onClick={() => { void resend(); }}>Reenviar e-mail de recusa</button>}
         <button type="button" className="btn sm" disabled={busy} onClick={() => { void remove(); }}>Apagar (LGPD)</button>
       </div>
@@ -207,16 +231,19 @@ export default function StreamerApplications({ rows, error, reload, onChanged, o
       <Field label="Situação"><select value={filter} onChange={(e) => setFilter(e.target.value as Status | '')}>
         <option value="">Todas</option>{FILTERS.map(([status, text]) => <option key={status} value={status}>{text} ({rows?.filter((r) => r.status === status).length ?? 0})</option>)}</select></Field>
     </FilterBar>
+    {filter === 'duplicate' && <Alert inline kind="info">Duplicadas: repetem o e-mail ou o canal de outra candidatura em aberto ou de um streamer cadastrado, ou foram marcadas pela equipe. Nenhum e-mail é enviado. Se o motivo deixou de existir, abra e use <b>Reavaliar e reabrir</b>.</Alert>}
     <DataTable mobileCards="tablet" limit={10} rows={list} error={error?.message} empty="Nenhuma candidatura para o filtro." cols={[
       ['Nome', (r) => <strong>{r.name}</strong>],
       ['E-mail', (r) => r.email],
+      ...(filter === 'duplicate' ? [['Conflita com', (r: Application) => (r.reopen_expired ? 'Prazo de 30 dias vencido'
+        : r.conflict ? conflictWith(r.conflict) : r.conflict === null ? <span className="pill green">Sem conflito: pode reabrir</span> : '—')] as [string, (r: Application) => React.ReactNode]] : []),
       // Sem permissão para ver a coincidência, ou já decidida (não é calculada): "—", nunca um "Não" falso.
       ['Proprietário', (r) => (r.owner_match_labels ? <span title={r.owner_match_labels.join(', ') || undefined}>{yesNo(r.owner_match_labels.length > 0)}</span> : '—')],
       ['Quer alugar', (r) => yesNo(Boolean(r.owner_interest_at))],
       ['Duplicata', (r) => yesNo(r.status === 'duplicate' || Boolean(r.duplicates))],
       ['Audiência', (r) => labelOf(AUDIENCES, r.audience)],
       ['Enviada em', (r) => dateTime(r.created_at)],
-      ['Situação', (r) => <span className={`pill ${statusOf(r.status)[2]}`} style={{ whiteSpace: 'nowrap' }}>{ONE[r.status]}</span>],
+      ['Situação', (r) => <><span className={`pill ${statusOf(r.status)[2]}`} style={{ whiteSpace: 'nowrap' }}>{ONE[r.status]}</span>{orphan(r) && <> <span className="pill amber">Cadastro excluído</span></>}</>],
       ['', (r) => <DropdownActions label={`Ações de ${r.name}`} actions={[
         { id: 'view', label: 'Ver', execute: () => setSelected(r.id) },
         ...(r.status === 'new' ? [{ id: 'review', label: 'Colocar em análise', execute: () => { void review(r); } }] : []),
