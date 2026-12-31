@@ -3,10 +3,12 @@ from datetime import datetime, timedelta
 from uuid import uuid4
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app import worker
+from app.main import app
 from app.core.db import all_, one, tx
-from app.services import retained_values
+from app.services import account_deletion, retained_values
 
 from conftest import admin_api, at, link_streamers, login, make_user
 from test_card499_streamers import _buy, _coupon, _play, _streamer
@@ -132,3 +134,87 @@ def test_worker_roda_o_aviso(sale, freeze, monkeypatch):
     worker.tick()
     with tx() as conn:
         assert len(all_(conn, 'select * from retained_values')) == 2
+
+
+def _seed(user_id, *ages, now=START):
+    """Valores de proprietário parados há `ages` dias (registro e item, sem venda)."""
+    items = []
+    for index, age in enumerate(ages):
+        item_id = uuid4()
+        _sql("insert into retained_values(role, item_id, user_id, since) values ('owner',%s,%s,%s)",
+             item_id, user_id, now - timedelta(days=age))
+        items.append({'item_id': item_id, 'user_id': user_id, 'cents': 100 * (index + 1), 'missing': True})
+    return items
+
+
+@pytest.mark.parametrize(('old', 'new'), [(400, 30), (400, 180), (300, 30), (300, 180)])
+def test_aviso_usa_o_prazo_de_cada_valor(world, freeze, old, new):
+    """O valor antigo (já avisado) não empresta o prazo ao novo; prazo vencido não aparece como futuro."""
+    user = make_user('prazos_656')
+    freeze(START)
+    items = _seed(user['id'], old, new)
+    _sql('''update retained_values set notice_30_at=now(), notice_180_at=now(),
+            notice_335_at=case when %s >= 335 then now() end where item_id=%s''', old, items[0]['item_id'])
+    with tx() as conn:
+        assert retained_values._warn(conn, 'owner', items, START) == 1
+    [mail] = _mails(user['id'])
+    text = f"{mail['payload']['frase']} {mail['payload']['prazo']}"
+    day = lambda age: (START + timedelta(days=365 - age)).strftime('%d/%m/%Y')   # noqa: E731
+    assert f'Há {new} dias' in mail['payload']['frase'] and day(new) in mail['payload']['frase'], text
+    assert 'cerca de 6 meses' not in text
+    if old >= 365:
+        assert day(old) not in text and 'já passaram dos 12 meses' in text, text
+    else:
+        assert f'vai até {day(old)} (faltam {365 - old} dias)' in mail['payload']['prazo'], text
+
+
+def test_tela_separa_o_que_passou_de_12_meses(sale, freeze):
+    retained_values.run()
+    _sql("update retained_values set since=%s where role='owner'", START - timedelta(days=400))
+    body = login(sale['owner']).get('/owner/retained').json()
+    assert body['situacao'] == 'apos' and body['vencido_centavos'] == 300 and body['vencendo'] is None
+    assert body['falta_pix'] is True
+
+
+def test_valor_travado_pela_plataforma_aparece_em_analise_e_nao_e_avisado(sale, freeze):
+    _sql('''insert into refunds(payment_id, reservation_id, amount_cents, reason, status)
+            select id, reservation_id, 100, 'teste', 'requested' from payments''')
+    retained_values.run()
+    for who, path in (('owner', '/owner/retained'), ('person', '/streamer/retained')):
+        body = login(sale[who]).get(path).json()
+        assert body['situacao'] == 'analise' and body['totais']['credito'] == 0 and body['totais']['analise'], body
+    freeze(START + timedelta(days=40))
+    retained_values.run()
+    assert _mails() == []
+
+
+def test_erro_em_uma_pessoa_nao_derruba_os_outros_avisos(sale, freeze, monkeypatch):
+    retained_values.run()
+    freeze(START + timedelta(days=30))
+    real = retained_values.notifications.notify
+
+    def notify(conn, user_id, *args, **kwargs):
+        if str(user_id) == str(sale['owner']['id']):
+            raise RuntimeError('cadastro quebrado')
+        real(conn, user_id, *args, **kwargs)
+
+    monkeypatch.setattr(retained_values.notifications, 'notify', notify)
+    assert retained_values.run() == 1
+    assert len(_mails(sale['person']['id'])) == 1 and _mails(sale['owner']['id']) == []
+
+
+def test_cada_pessoa_so_ve_o_proprio_valor(sale, freeze):
+    other = make_user('outro_656', roles=('client', 'owner'))
+    intruder = login(other)
+    for path in ('/owner/retained', '/streamer/retained'):
+        answer = intruder.get(path)
+        assert answer.status_code == 403 or answer.json()['itens'] == [], answer.text
+        assert TestClient(app).get(path).status_code == 401
+
+
+def test_exclusao_de_conta_apaga_o_registro(world, freeze):
+    user = make_user('some_656')
+    _seed(user['id'], 40)
+    with tx() as conn:
+        account_deletion._minimize(conn, one(conn, 'select * from users where id=%s', (user['id'],)), None)
+        assert not one(conn, 'select 1 from retained_values where user_id=%s', (user['id'],))

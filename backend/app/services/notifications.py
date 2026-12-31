@@ -322,11 +322,11 @@ def _template(conn, code: str, channel: str) -> dict | None:
             account_button),
         'retained_value': (
             '{assunto}',
-            'Olá, {nome_usuario}! {frase} Total esperando por você: {valor}. {prazo} Veja em {link}.',
+            'Olá, {nome_usuario}! {frase} Total esperando por você: {valor}. {prazo}',
             [('p', '{frase}'),
              ('callout', '<strong>Total esperando por você: {valor}</strong><br>{quantidade}'),
-             ('p', 'Para receber, entre no site, abra Configurações de recebimento e complete seu cadastro '
-                   '(chave Pix). O valor sai no repasse seguinte.'),
+             ('p', 'Para receber, entre no site, abra Configurações de recebimento e {como}. O valor sai no '
+                   'repasse seguinte.'),
              ('p', '{prazo} Esse dinheiro não fica com o Time de Fora.'),
              ('p', 'Nunca pedimos sua senha por e-mail. Dúvidas? Fale com o suporte pelo site.')],
             ('{link}', 'Ver meu extrato')),
