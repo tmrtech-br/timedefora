@@ -24,7 +24,8 @@ def billing_status(data, session_id, *, multiplayer=False, guest_recovery=False)
         return None
     evidence = data.get('console_error')
     if (multiplayer and guest_recovery and data.get('guest_seat_state') == 'active' and data.get('streaming') is True
-            and (not isinstance(evidence, dict) or evidence.get('result') != 'erro_confirmado')):
+            and isinstance(evidence, dict) and evidence.get('result') != 'erro_confirmado'
+            and type(evidence.get('seconds')) in (int, float) and evidence['seconds'] == 0):
         seconds = data.get('seconds_without_video')
         if type(seconds) in (float, int) and math.isfinite(seconds) and 0 <= seconds <= 86400:
             return data
