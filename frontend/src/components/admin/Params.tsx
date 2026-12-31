@@ -429,7 +429,7 @@ export default function Params() {
           </fieldset>
           {isSuper && <fieldset className="param param-advanced" style={{ margin: 0, minWidth: 0 }} disabled={busy}>
             <div><h3>Carência do Pix após ativar o MFA<span className="pill amber" style={{ marginLeft: 8 }}>crítico</span></h3>
-              <p>Quanto tempo o streamer espera para alterar o Pix depois de ativar o MFA (1 a 720 horas; padrão 24).</p></div>
+              <p>Quanto tempo o streamer espera para alterar o Pix depois de ativar o MFA (1 a 720 horas; padrão 24). Reduzir a carência enfraquece a proteção do Pix contra contas invadidas.</p></div>
             <div className="param-ctrl">
               <label className="field" style={{ flex: 1, minWidth: 0 }}>Horas
                 <input type="number" min={1} max={720} aria-label="Carência do Pix após ativar o MFA (horas)" value={cooldownDraft ?? String(v.streamer_pix_mfa_cooldown_hours ?? 24)} aria-invalid={!!cooldownError}
