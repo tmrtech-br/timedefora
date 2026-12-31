@@ -262,8 +262,10 @@ def decide(conn, commission_id, *, action: str, actor_user_id: str, reason: str,
         raise conflict('commission_version_conflict', 'A comissão mudou. Atualize a lista antes de decidir.')
     if row['status'] != 'held':
         raise conflict('commission_not_held', 'Somente comissões retidas podem ser revisadas.')
-    session = one(conn, 'select id, reservation_id, ended_at, end_reason from game_sessions where id=%s',
-                  (row['session_id'],))
+    session = one(conn, '''select s.id, s.reservation_id, s.ended_at, s.end_reason,
+        exists (select 1 from session_events e where e.session_id=s.id
+                and e.event_type='absence_policy_657') absence_policy_657
+        from game_sessions s where s.id=%s''', (row['session_id'],))
     facts = _facts(conn, row['reservation_id'], _chain(conn, row['reservation_id']))
     released = set(row['released_causes'])
     failed = os_._uncovered_failed_refunds(conn, row['reservation_id'], released)

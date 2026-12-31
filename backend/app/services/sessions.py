@@ -490,25 +490,41 @@ def _continue_with_next(conn, s: dict, n):
     return s2
 
 
+def _pre_entry_console_incident(conn, s: dict) -> None:
+    """Ocorrência vinculada à venda, sem afirmar que houve vídeo ou jogo."""
+    if not conn.execute("select 1 from service_incidents where reservation_id=%s and kind='console_failure' and resolved_at is null",
+                        (s['reservation_id'],)).fetchone():
+        insert(conn, 'service_incidents', {'console_id': s['console_id'], 'reservation_id': s['reservation_id'],
+            'kind': 'console_failure', 'description': 'Indisponibilidade do console antes da entrada; verificar a reserva.'})
+
+
 def end_session(conn, s: dict, reason: str, status: str = 'ended', *, automatic_multiplayer_refund=True,
                 notify_player=True) -> None:
     n = timeutil.now()
     s = lock_session(conn, s['id'])
     if not s or s['status'] not in ('ready', 'active'):
         return
-    # Uma ausência só é atribuída ao jogador quando não há evidência de console indisponível.
+    # A indisponibilidade deve afetar esta venda ou o agente deste console durante a janela vendida.
+    # Uma ocorrência curta no fim não comprova que o jogador não poderia ter entrado no início.
     console_failed = False
+    console_uncertain = False
     if reason == 'no_show' and not s['first_connected_at']:
-        console_failed = bool(conn.execute('''select 1 from service_incidents
-            where console_id=%s and kind in ('agent_offline', 'console_failure')
-              and started_at <= %s and (resolved_at is null or resolved_at >= %s)
-            union all select 1 from consoles where id=%s and status='offline'
-            union all select 1 from console_connection_configs cfg
-                left join console_agents a on a.id=cfg.agent_id
-                where cfg.console_id=%s and cfg.method <> 'simulated'
-                  and (a.last_heartbeat_at is null or a.last_heartbeat_at < %s)
-            limit 1''', (s['console_id'], n, s['contract_starts_at'], s['console_id'], s['console_id'],
-                          n - timedelta(seconds=int(get_settings(conn)['agent_heartbeat_timeout_seconds'])))).fetchone())
+        window_end = min(n, s['contract_ends_at'])
+        outage = conn.execute('''select (i.started_at <= %s and
+                (i.resolved_at is null or i.resolved_at >= %s)) as blocked_entire
+            from service_incidents i where i.console_id=%s
+              and i.started_at <= %s and (i.resolved_at is null or i.resolved_at >= %s)
+              and ((i.kind='console_failure' and i.reservation_id=%s)
+                   or (i.kind='agent_offline' and i.reservation_id is null))
+              and (i.started_at <= %s or i.resolved_at is null or i.resolved_at >= %s)
+              and not exists (select 1 from console_preparations p
+                  where p.reservation_id=%s and p.status='ready' and p.ready_at > i.started_at
+                    and p.ready_at <= %s)
+            order by blocked_entire desc limit 1''',
+            (s['contract_starts_at'], window_end, s['console_id'], window_end, s['contract_starts_at'],
+             s['reservation_id'], s['contract_starts_at'], window_end, s['reservation_id'], window_end)).fetchone()
+        console_failed = bool(outage and outage['blocked_entire'])
+        console_uncertain = bool(outage and not outage['blocked_entire'])
         if console_failed:
             reason, status = 'failure', 'ended'
     # Card 422: quem passou no teste de conexão direta e não recebeu vídeo é falha nossa, com devolução.
@@ -541,7 +557,9 @@ def end_session(conn, s: dict, reason: str, status: str = 'ended', *, automatic_
             if automatic_multiplayer_refund:
                 from . import recovery
                 recovery.refund_multiplayer_failure(conn, r)
-    if reason == 'failure' or s['uncredited_seconds'] > 0:
+    if console_failed or console_uncertain:
+        _pre_entry_console_incident(conn, s)
+    elif reason == 'failure' or s['uncredited_seconds'] > 0:
         incident(conn, s)
     if (direct_failed or console_failed) and (not multiplayer_failure or automatic_multiplayer_refund):
         direct_test.refund_failed_sale(conn, s['reservation_id'], **(

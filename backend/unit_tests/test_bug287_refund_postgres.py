@@ -21,6 +21,7 @@ def financial(postgres, monkeypatch):
         alter table reservations add column owner_payout_days smallint, add column streamer_payout_days smallint;
         alter table game_sessions add column id uuid, add column ended_at timestamptz,
             add column end_reason text;
+        create table session_events (session_id uuid, event_type text);
         create table service_incidents (reservation_id uuid, resolved_at timestamptz,
             owner_fault text, owner_approved_cents integer);
         create table cancellation_requests (id uuid, reservation_id uuid, status text, refund_cents integer);

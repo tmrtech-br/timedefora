@@ -186,6 +186,9 @@ def kept_by_platform(conn, reservation_id) -> bool:
 
 
 def refresh(conn, reservation_id, *, refund_refused: bool = False) -> None:
+    # A reserva vem antes da trava da venda: evita que duas primeiras apurações
+    # adquiram KEY SHARE e uma espere a outra ao converter para FOR UPDATE.
+    conn.execute('select id from reservations where id=%s for update', (reservation_id,))
     # Card 499: a comissão do streamer acompanha os mesmos eventos, inclusive em console da plataforma.
     streamer_commissions.refresh(conn, reservation_id, refund_refused=refund_refused)
     reservation = one(conn, '''
