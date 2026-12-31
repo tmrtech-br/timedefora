@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
-import { Modal, StatusPill } from '@/components/ui';
+import { ErrorBox, Modal, StatusPill } from '@/components/ui';
 import { BusyOverlay } from '@/components/busy/Busy';
 import { del } from '@/lib/api';
 import { deleteConsoleThenAccounts, unusedPsnAccounts } from '@/lib/psnRemoval';
@@ -11,7 +11,7 @@ import { toast } from '@/components/Toaster';
 import { OwnerConsoleHistory } from '@/components/OwnerReviewPanel';
 import { DataTable, DropdownActions, useAction, useDelete } from '@/components/admin/common';
 import OwnerRegistration, { RegistrationSummary } from './OwnerRegistration';
-import { PayoutNotice } from './PayoutGate';
+import { PayoutModal, usePayoutSetup } from './PayoutGate';
 import { ConnectionPendingNotice, type ConnectionSettings } from './OwnerConnection';
 import { useApi } from '@/lib/hooks';
 import { readRegistrationDrafts, type RegistrationDraft, type RegistrationDrafts } from './registrationDraft';
@@ -52,6 +52,11 @@ export default function OwnerConsoles({ consoles, accounts, reload, reloadAccoun
   const deletion = useDelete();
   const [removing, setRemoving] = useState<OwnerConsole>();
   const [deleting, setDeleting] = useState(false);
+  // Card 676: sem recebimento configurado, a janela abre ao entrar e console novo fica bloqueado.
+  const payout = usePayoutSetup(!readOnly);
+  const [payoutSeen, setPayoutSeen] = useState(false);
+  const blocked = !readOnly && !payout.ready;
+  const blockedBy = blocked && !payout.loading && !payout.error ? 'owner-payout-hint' : undefined;
   useEffect(() => { setDrafts(readRegistrationDrafts(storageKey)); }, [storageKey]);
 
   function write(next: RegistrationDrafts) {
@@ -106,9 +111,15 @@ export default function OwnerConsoles({ consoles, accounts, reload, reloadAccoun
   return <section className="card stack owner-registration-grid" aria-labelledby="owner-registrations-title">
     <div className="spread">
       <h2 id="owner-registrations-title">Meus cadastros</h2>
-      {!readOnly && <button className="btn primary" onClick={() => setOpen({ id: `draft-${crypto.randomUUID()}` })}><Plus size={17} aria-hidden /> Novo cadastro</button>}
+      {!readOnly && <div className="row">
+        {blockedBy && <span id={blockedBy} className="small muted" role="status">{payout.hint}</span>}
+        <button className="btn primary" disabled={blocked} aria-describedby={blockedBy}
+          onClick={() => setOpen({ id: `draft-${crypto.randomUUID()}` })}><Plus size={17} aria-hidden /> Novo cadastro</button>
+      </div>}
     </div>
-    {!readOnly && <PayoutNotice />}
+    {!readOnly && payout.error && <ErrorBox error={payout.error} onRetry={payout.reload} />}
+    {blockedBy && !payoutSeen && <PayoutModal missing={payout.missing} onClose={() => setPayoutSeen(true)}
+      onAccept={() => { setPayoutSeen(true); window.location.hash = 'recebimento'; }} />}
     {msg}{deletion.dialog}
     <BusyOverlay active={deleting} level={2} title="Exclusão" message="Excluindo…" />
     {removing && <ConsoleDeleteDialog console={removing} consoles={consoles ?? []} accounts={accounts ?? []}
@@ -122,7 +133,7 @@ export default function OwnerConsoles({ consoles, accounts, reload, reloadAccoun
       return <div className="spread owner-local-draft" key={key}>
       <div><strong>{unsaved?.name || 'Novo console'}</strong><div className="small muted">{[unsaved?.code, unsaved?.platform_code].filter(Boolean).join(' · ') || 'Rascunho neste navegador'}</div></div>
       <div className="row"><StatusPill status="draft" map={LABELS} />
-        <button className="btn sm" onClick={() => setOpen({ id: key })}>Continuar cadastro</button>
+        <button className="btn sm" disabled={blocked} aria-describedby={blockedBy} onClick={() => setOpen({ id: key })}>Continuar cadastro</button>
         <button className="btn sm danger" onClick={() => setDiscard(key)}>Excluir</button></div>
     </div>; })}
     <DataTable rows={consoles} empty={localDrafts.length ? 'Nenhum outro console cadastrado.' : 'Nenhum console cadastrado.'} cols={[

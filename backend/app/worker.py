@@ -24,7 +24,7 @@ from .services.settings_store import get_settings, use_worker_settings_cache
 from .services.console_reconnect import ConsoleStatusWorker, defer_time_up, lock_session
 from .services.title_catalog import schedule_weekly_sync
 from .services.account_deletion import process_cleanup
-from .services import psapp_cleanup, psapp_inventory
+from .services import psapp_cleanup, psapp_inventory, worker_isolation
 
 log = logging.getLogger('locaplay.worker')
 LOCK_KEY = 815_2026
@@ -148,8 +148,9 @@ def _resolve_maintenance_reservations(conn, n) -> None:
                            and starts_at <= %s and blocked_until > %s
                            order by starts_at for update skip locked""", (n + lead, window[0])).fetchall()
     for r in rows:
-        if maintenance.intersects(window, r['starts_at'] - lead, r['blocked_until']):
-            preparation.defer_for_maintenance(conn, r, n)
+        with worker_isolation.item(conn, 'reserva', r['id']):
+            if maintenance.intersects(window, r['starts_at'] - lead, r['blocked_until']):
+                preparation.defer_for_maintenance(conn, r, n)
 
 
 def _end_expired_sessions(conn, n) -> int:
@@ -157,52 +158,57 @@ def _end_expired_sessions(conn, n) -> int:
                            and console_down_since is null""", (n,)).fetchall()
     ended = 0
     for s in rows:
-        s = lock_session(conn, s['id'], skip_locked=True)
-        if not s or s['status'] not in ('ready', 'active') or s['contract_ends_at'] > n or s['console_down_since']:
-            continue
-        if defer_time_up(s, n):
-            continue
-        if not s['first_connected_at'] and payments.full_refund_pending(conn, s['reservation_id']):
-            r = conn.execute('select * from reservations where id=%s', (s['reservation_id'],)).fetchone()
-            payments.resolve_pending_refund_reservation(conn, r)
-            sessions.end_session(conn, s, 'admin')
+        with worker_isolation.item(conn, 'sessão', s['id']):
+            s = lock_session(conn, s['id'], skip_locked=True)
+            if not s or s['status'] not in ('ready', 'active') or s['contract_ends_at'] > n or s['console_down_since']:
+                continue
+            if defer_time_up(s, n):
+                continue
+            if not s['first_connected_at'] and payments.full_refund_pending(conn, s['reservation_id']):
+                r = conn.execute('select * from reservations where id=%s', (s['reservation_id'],)).fetchone()
+                payments.resolve_pending_refund_reservation(conn, r)
+                sessions.end_session(conn, s, 'admin')
+                ended += 1
+                continue
+            sessions.end_session(conn, s, 'time_up' if s['first_connected_at'] else 'no_show',
+                                 'expired' if s['first_connected_at'] else 'ended')
             ended += 1
-            continue
-        sessions.end_session(conn, s, 'time_up' if s['first_connected_at'] else 'no_show',
-                             'expired' if s['first_connected_at'] else 'ended')
-        ended += 1
     # Reserva confirmada cujo intervalo passou SEM sessão: com o console pronto, a sessão teria sido liberada (e a
     # ausência é tratada acima). Sem sessão = o console nunca ficou pronto → falha do sistema, não ausência do jogador.
     # (preparação ainda em andamento fica de fora: o tempo do cliente nem começou)
     pending = conn.execute("""select * from reservations where status='confirmed' and ends_at <= %s
                             order by id for update skip locked""", (n,)).fetchall()
     for r in pending:
-        if payments.full_refund_pending(conn, r['id']):
-            payments.resolve_pending_refund_reservation(conn, r)
-            ended += 1
-    unserved = conn.execute("""update reservations r set status='needs_resolution',
-                                 resolution_notes=case when r.player_count=2 then
-                                     'O console não foi preparado a tempo. Seu tempo não foi consumido: a equipe vai tratar a resolução.'
-                                 else 'O console não foi preparado a tempo. Seu tempo não foi consumido: '
-                                      'a equipe vai remarcar ou reembolsar a reserva.' end
-                               where status='confirmed' and ends_at <= %s
+        with worker_isolation.item(conn, 'reserva', r['id']):
+            if payments.full_refund_pending(conn, r['id']):
+                payments.resolve_pending_refund_reservation(conn, r)
+                ended += 1
+    unserved = conn.execute("""select r.* from reservations r
+                               where r.status='confirmed' and r.ends_at <= %s
                                  and not exists (select 1 from console_preparations p where p.reservation_id=r.id and p.status='pending')
                                  and not exists (select 1 from game_sessions s where s.reservation_id=r.id)
-                               returning r.*""", (n,)).fetchall()
+                               for update of r skip locked""", (n,)).fetchall()
     for r in unserved:
-        outcome = None
-        if r.get('player_count', 1) == 2:
-            from .services import recovery
-            outcome = recovery.refund_multiplayer_failure(conn, r)
-        scheduling.recompute_queue(conn, r['console_id'])
-        if not outcome or outcome.get('status') != 'free_cancelled':
-            event = 'multiplayer_preparation_failed' if r.get('player_count', 1) == 2 else 'needs_resolution'
-            notifications.notify(conn, str(r['user_id']), event, {'codigo': r['code']},
-                                 dedupe=f"needs_resolution:{r['id']}", link='/sessoes')
-        preparation.notify_staff(conn, 'staff_incident', {'incidente': 'Reserva sem console preparado',
-                                                          'detalhe': f"Reserva {r['code']}: o intervalo terminou sem o console ficar pronto."},
-                                 dedupe=f"staff_unserved:{r['id']}", link='/admin/reservas')
-    return ended + len(unserved)
+        with worker_isolation.item(conn, 'reserva', r['id']):
+            r = conn.execute("""update reservations set status='needs_resolution',
+                resolution_notes=case when player_count=2 then
+                    'O console não foi preparado a tempo. Seu tempo não foi consumido: a equipe vai tratar a resolução.'
+                else 'O console não foi preparado a tempo. Seu tempo não foi consumido: '
+                    'a equipe vai remarcar ou reembolsar a reserva.' end where id=%s returning *""", (r['id'],)).fetchone()
+            outcome = None
+            if r.get('player_count', 1) == 2:
+                from .services import recovery
+                outcome = recovery.refund_multiplayer_failure(conn, r)
+            scheduling.recompute_queue(conn, r['console_id'])
+            if not outcome or outcome.get('status') != 'free_cancelled':
+                event = 'multiplayer_preparation_failed' if r.get('player_count', 1) == 2 else 'needs_resolution'
+                notifications.notify(conn, str(r['user_id']), event, {'codigo': r['code']},
+                                     dedupe=f"needs_resolution:{r['id']}", link='/sessoes')
+            preparation.notify_staff(conn, 'staff_incident', {'incidente': 'Reserva sem console preparado',
+                                                              'detalhe': f"Reserva {r['code']}: o intervalo terminou sem o console ficar pronto."},
+                                     dedupe=f"staff_unserved:{r['id']}", link='/admin/reservas')
+            ended += 1
+    return ended
 
 
 def _session_warnings(conn, n) -> None:

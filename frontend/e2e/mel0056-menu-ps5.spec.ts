@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
+import { payoutReady } from './helpers/payout';
 
 const FEATURES = {
   sales_paused: false,
@@ -297,6 +298,7 @@ test.describe('MEL-0056: opção "menu" adaptada à plataforma em LaunchScripts'
       },
     );
 
+    await payoutReady(page);
     await page.goto('/proprietario#cadastro');
 
     const startSelect = page.getByLabel('Como o console está agora?');
@@ -486,6 +488,7 @@ test.describe('MEL-0057: guia "Como o console deve ficar" adaptado para PS5', ()
   test('PS5 exibe guia com “Biblioteca de jogos”, abas Jogos/Mídia e sem “Novidades”; PS4 permanece idêntico', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await setupOwnerGuideMocks(page);
+    await payoutReady(page);
     await page.goto('/proprietario#cadastro');
 
     await page.locator('tr', { hasText: 'Meu PS5' }).getByRole('button', { name: /^Ações de / }).click();
@@ -568,6 +571,7 @@ test.describe('MEL-0057: guia "Como o console deve ficar" adaptado para PS5', ()
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.setViewportSize({ width: 375, height: 812 });
     await setupOwnerGuideMocks(page);
+    await payoutReady(page);
     await page.goto('/proprietario#cadastro');
 
     await page.locator('tr', { hasText: 'Meu PS5' }).getByRole('button', { name: /^Ações de / }).click();

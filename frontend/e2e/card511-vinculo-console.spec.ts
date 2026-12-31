@@ -3,6 +3,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { installMockApi, makeUserSession } from './fixtures/mockApi';
 import { CONSOLE, mock as mockCard504, open, tab } from './helpers/card504';
 import { continueOwnerRegistration } from './helpers/ownerActions';
+import { payoutReady } from './helpers/payout';
 
 const consoleRow = { id: 'c1', code: 'PS5-NOVO', name: 'PS5 novo', platform_code: 'PS5', status: 'unconfigured', review_status: 'draft',
   is_published: false, model: '', serial_number: null, owner_notes: '', pending: {}, psn_account_id: null,
@@ -39,6 +40,7 @@ test('proprietário: console novo não herda o concluído e conta desativada apa
     await route.fulfill({ json: data[path] });
     return true;
   });
+  await payoutReady(page);
   await page.goto('/proprietario#cadastro');
   await continueOwnerRegistration(page);
 

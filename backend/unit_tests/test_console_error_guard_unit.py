@@ -118,6 +118,111 @@ def test_guest_loss_reaches_ledger_with_error_guard(monkeypatch, result):
     assert apply.call_args.args[1]['seconds_without_video'] == 12
 
 
+@pytest.mark.parametrize('result', ['inconclusivo', None])
+def test_recovered_multiplayer_seat_does_not_depend_on_screen_result(result):
+    from app.services.console_error_guard import billing_status
+    data = {'session_id': 's', 'session_active': True, 'streaming': True,
+            'guest_seat_state': 'active', 'seconds_without_video': 0,
+            'console_error': {'result': result, 'seconds': 0}}
+    assert billing_status(data, 's', multiplayer=True, guest_recovery=True)['streaming'] is True
+
+
+def test_confirmed_console_error_still_overrides_recovered_guest():
+    from app.services.console_error_guard import billing_status
+    data = {'session_id': 's', 'session_active': True, 'streaming': True,
+            'guest_seat_state': 'active', 'seconds_without_video': 0,
+            'console_error': {'result': 'erro_confirmado', 'seconds': 10}}
+    assert billing_status(data, 's', multiplayer=True, guest_recovery=True)['streaming'] is False
+
+
+@pytest.mark.parametrize('result', ['inconclusivo', None])
+def test_recovered_guest_reaches_console_ledger_with_error_guard(monkeypatch, result):
+    from contextlib import nullcontext
+    from app.services import console_reconnect as reconnect, console_error_guard as guard
+    conn = Mock()
+    conn.execute.return_value.fetchone.return_value = {'player_count': 2}
+    session = dict(id='s', reservation_id='r', user_id='u', status='active',
+                   profile_guard_enabled=False, console_observed_at=None, console_down_since=NOW-timedelta(seconds=20))
+    monkeypatch.setattr(reconnect, 'tx', lambda: nullcontext(conn))
+    monkeypatch.setattr(reconnect, 'lock_session', lambda *a, **kw: session)
+    monkeypatch.setattr(reconnect, 'get_settings', lambda c: {'console_error_guard_enabled': True})
+    monkeypatch.setattr(guard, 'report_inconclusive', Mock())
+    apply = Mock()
+    monkeypatch.setattr(reconnect, '_apply_status', apply)
+    reconnect.apply_console_status('s', {'session_id': 's', 'session_active': True, 'streaming': True,
+        'guest_seat_state': 'active', 'seconds_without_video': 0,
+        'console_error': {'result': result, 'seconds': 0}}, NOW)
+    assert apply.call_args.args[1]['streaming'] is True
+
+
+def test_recovered_guest_closes_outage_after_browser_video_confirmation(monkeypatch):
+    from contextlib import nullcontext
+    from app.services import console_reconnect as reconnect, console_error_guard as guard, sessions
+    conn = Mock()
+    since = NOW - timedelta(seconds=20)
+    session = dict(id='s', reservation_id='r', user_id='u', status='active',
+                   first_connected_at=NOW-timedelta(minutes=2), contract_starts_at=NOW-timedelta(minutes=2),
+                   console_down_since=since, console_reconnect_deadline=NOW+timedelta(seconds=30),
+                   console_observed_at=None, console_agent_video_at=None, console_video_generation=0,
+                   adapter_method='remote_play_native', profile_guard_enabled=False)
+    recovered = {**session, 'console_agent_video_at': NOW, 'console_video_generation': 1}
+    def execute(sql, params=()):
+        if 'select player_count from reservations' in sql:
+            row = {'player_count': 2}
+        elif "ev.details->>'source'='guest'" in sql:
+            row = {'guest': True}
+        elif 'update game_sessions set console_agent_video_at=' in sql:
+            row = recovered
+        else:
+            row = None
+        return SimpleNamespace(fetchone=lambda: row)
+    from types import SimpleNamespace
+    conn.execute.side_effect = execute
+    monkeypatch.setattr(reconnect, 'tx', lambda: nullcontext(conn))
+    monkeypatch.setattr(reconnect, 'lock_session', lambda *a, **kw: session)
+    monkeypatch.setattr(reconnect, 'get_settings', lambda c: {'console_error_guard_enabled': True})
+    monkeypatch.setattr(reconnect, 'get_adapter', lambda *a: Mock(simulated=False))
+    monkeypatch.setattr(reconnect, 'must_release', lambda *a: False)
+    monkeypatch.setattr(reconnect, '_screen_check', lambda *a: None)
+    monkeypatch.setattr(guard, 'report_inconclusive', Mock())
+    ended, credit = Mock(), Mock()
+    monkeypatch.setattr(sessions, 'end_session', ended)
+    monkeypatch.setattr(reconnect, '_credit_outage', credit)
+    reconnect.apply_console_status('s', {'session_id': 's', 'session_active': True, 'streaming': True,
+        'guest_seat_state': 'active', 'seconds_without_video': 0,
+        'console_error': {'result': 'inconclusivo', 'seconds': 0}}, NOW)
+    ended.assert_not_called()
+    credit.assert_not_called()
+    assert reconnect.finish_player_recovery(conn, recovered, NOW, confirmed=True)
+    credit.assert_called_once_with(conn, recovered, NOW)
+
+
+def test_console_error_then_inconclusive_then_error_never_resumes_guest_session(monkeypatch):
+    from contextlib import nullcontext
+    from app.services import console_reconnect as reconnect, console_error_guard as guard, sessions
+    conn = Mock()
+    def execute(sql, params=()):
+        row = {'player_count': 2} if 'select player_count' in sql else None
+        return SimpleNamespace(fetchone=lambda: row)
+    from types import SimpleNamespace
+    conn.execute.side_effect = execute
+    s = dict(id='s', reservation_id='r', user_id='u', status='active',
+             profile_guard_enabled=False, console_observed_at=None, console_down_since=NOW-timedelta(seconds=40))
+    monkeypatch.setattr(reconnect, 'tx', lambda: nullcontext(conn))
+    monkeypatch.setattr(reconnect, 'lock_session', lambda *a, **kw: s)
+    monkeypatch.setattr(reconnect, 'get_settings', lambda c: {'console_error_guard_enabled': True})
+    monkeypatch.setattr(guard, 'report_inconclusive', Mock())
+    monkeypatch.setattr(sessions, '_event', Mock())
+    apply = Mock()
+    monkeypatch.setattr(reconnect, '_apply_status', apply)
+    for result in ('erro_confirmado', 'inconclusivo', 'erro_confirmado'):
+        reconnect.apply_console_status('s', {'session_id': 's', 'session_active': True, 'streaming': True,
+            'guest_seat_state': 'active', 'seconds_without_video': 0,
+            'console_error': {'result': result, 'seconds': 0}}, NOW)
+    assert apply.call_count == 2
+    assert all(call.args[1]['streaming'] is False for call in apply.call_args_list)
+
+
 def test_disabled_api_preserves_legacy_path(monkeypatch):
     from contextlib import nullcontext
     from app.services import console_reconnect as r

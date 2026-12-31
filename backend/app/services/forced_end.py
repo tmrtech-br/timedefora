@@ -113,21 +113,23 @@ def end_due(conn, now) -> int:
     _next_deadline = next((r['forced_end_at'] for r in rows if r['forced_end_at'] > now), None)
     ended = 0
     for row in rows:
-        if row['forced_end_at'] > now:
-            break
-        s = lock_session(conn, row['id'], skip_locked=True)
-        if not s or s['status'] not in ('ready', 'active') or not s['forced_end_at'] or s['forced_end_at'] > now:
-            continue
-        if s['first_connected_at'] is None:   # a entrada falhou: ninguém chegou a jogar
-            conn.execute('update game_sessions set forced_end_at=null where id=%s', (s['id'],))
-            payment = returned_payment(conn, s['reservation_id'])
-            if payment and payment['status'] != 'approved':
-                r = conn.execute('select * from reservations where id=%s', (s['reservation_id'],)).fetchone()
-                _close_reversed_reservation(conn, r, 'refunded' if payment['status'] == 'refunded' else 'cancelled',
-                                            'Pagamento revertido')
-            continue
-        sessions.end_session(conn, s, 'admin')
-        ended += 1
+        from . import worker_isolation
+        with worker_isolation.item(conn, 'sessão', row['id']):
+            if row['forced_end_at'] > now:
+                break
+            s = lock_session(conn, row['id'], skip_locked=True)
+            if not s or s['status'] not in ('ready', 'active') or not s['forced_end_at'] or s['forced_end_at'] > now:
+                continue
+            if s['first_connected_at'] is None:   # a entrada falhou: ninguém chegou a jogar
+                conn.execute('update game_sessions set forced_end_at=null where id=%s', (s['id'],))
+                payment = returned_payment(conn, s['reservation_id'])
+                if payment and payment['status'] != 'approved':
+                    r = conn.execute('select * from reservations where id=%s', (s['reservation_id'],)).fetchone()
+                    _close_reversed_reservation(conn, r, 'refunded' if payment['status'] == 'refunded' else 'cancelled',
+                                                'Pagamento revertido')
+                continue
+            sessions.end_session(conn, s, 'admin')
+            ended += 1
     return ended
 
 

@@ -512,12 +512,10 @@ def test_admin_decide_ends_active_session_on_approve_and_refreshes_settlement(mo
             return {'id': pid, 'amount_cents': 2500, 'status': 'approved'}
         return None
 
-    fake_conn = SimpleNamespace(execute=lambda *a: SimpleNamespace(fetchone=lambda: None))
+    fake_conn = SimpleNamespace(execute=lambda *a: SimpleNamespace(fetchone=lambda: {'n': 0}))
     monkeypatch.setattr(admin, 'tx', lambda *args: nullcontext(fake_conn))
     monkeypatch.setattr(admin, 'one', fake_one)
-    monkeypatch.setattr(admin.recovery, 'lock_reservation', lambda conn, r: r)
-    monkeypatch.setattr(admin.refund_policy, 'balance', lambda conn, r: ({'id': pid}, 2500))
-    monkeypatch.setattr(admin.sessions, 'end_session', lambda conn, s, reason: ended.append((s['id'], reason)))
+    monkeypatch.setattr(admin.sessions, 'end_session', lambda conn, s, reason, **kwargs: ended.append((s['id'], reason)))
     monkeypatch.setattr(admin.payments, 'create_refund', lambda conn, pay_id, cents, notes, by, **kw: refunded.append((pay_id, cents)))
     monkeypatch.setattr(admin.owner_settlements, 'refresh', lambda conn, r_id: refreshed.append(r_id))
     monkeypatch.setattr(admin.notifications, 'notify', lambda *a, **k: None)

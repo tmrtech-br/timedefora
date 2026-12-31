@@ -18,7 +18,6 @@ import OwnerConsoleProfile from './OwnerConsoleProfile';
 import OwnerGames, { OwnerPrice, type GameWindow } from './OwnerGames';
 import OwnerHours from './OwnerHours';
 import AgentNotice from './AgentNotice';
-import { PayoutGate } from './PayoutGate';
 import { canAdvanceStep2, profileBlockReason, step2Items, type AgentState, type Step2 } from './step2';
 import { DraftFieldsContext, useDraftValue, type RegistrationDraft } from './registrationDraft';
 import { OWNER_RENTAL_ONLY_NOTICE, type OwnerConsole, type PsnAccount } from './shared';
@@ -348,8 +347,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
               : index === DETECT ? 'Reconheça cada jogo vinculado: o sistema abre o jogo no seu console, confirma o código e tira um print. Envie para aprovação.' : undefined} />
           {review.error && <ErrorBox error={review.error} onRetry={review.reload} />}
           {id && review.loading && step == null ? <Loading /> : <>
-            {index === DATA && (id ? <ConsoleForm console={current} onSave={saveConsole} />
-              : <PayoutGate><ConsoleForm console={current} onSave={saveConsole} /></PayoutGate>)}
+            {index === DATA && <ConsoleForm console={current} onSave={saveConsole} />}
             {current && index === CONNECTION && <OwnerConnection console={current} wizard onSaved={advance} onGoToTest={canTest ? () => move(LINK_TEST) : undefined} />}
             {current && index === USE && (['PS4', 'PS5'].includes(current.platform_code)
               ? <><OwnerPsn {...picker} wizard accounts={accounts} reloadAccounts={refresh} reloadConsoles={refresh} onSaveDraft={saveDraft} />
