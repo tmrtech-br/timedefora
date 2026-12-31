@@ -181,16 +181,24 @@ def _end_expired_sessions(conn, n) -> int:
             payments.resolve_pending_refund_reservation(conn, r)
             ended += 1
     unserved = conn.execute("""update reservations r set status='needs_resolution',
-                                 resolution_notes='O console não foi preparado a tempo. Seu tempo não foi consumido: '
-                                                  'a equipe vai remarcar ou reembolsar a reserva.'
+                                 resolution_notes=case when r.player_count=2 then
+                                     'O console não foi preparado a tempo. Seu tempo não foi consumido: a equipe vai tratar a resolução.'
+                                 else 'O console não foi preparado a tempo. Seu tempo não foi consumido: '
+                                      'a equipe vai remarcar ou reembolsar a reserva.' end
                                where status='confirmed' and ends_at <= %s
                                  and not exists (select 1 from console_preparations p where p.reservation_id=r.id and p.status='pending')
                                  and not exists (select 1 from game_sessions s where s.reservation_id=r.id)
-                               returning id, code, console_id, user_id""", (n,)).fetchall()
+                               returning r.*""", (n,)).fetchall()
     for r in unserved:
+        outcome = None
+        if r.get('player_count', 1) == 2:
+            from .services import recovery
+            outcome = recovery.refund_multiplayer_failure(conn, r)
         scheduling.recompute_queue(conn, r['console_id'])
-        notifications.notify(conn, str(r['user_id']), 'needs_resolution', {'codigo': r['code']},
-                             dedupe=f"needs_resolution:{r['id']}", link='/sessoes')
+        if not outcome or outcome.get('status') != 'free_cancelled':
+            event = 'multiplayer_preparation_failed' if r.get('player_count', 1) == 2 else 'needs_resolution'
+            notifications.notify(conn, str(r['user_id']), event, {'codigo': r['code']},
+                                 dedupe=f"needs_resolution:{r['id']}", link='/sessoes')
         preparation.notify_staff(conn, 'staff_incident', {'incidente': 'Reserva sem console preparado',
                                                           'detalhe': f"Reserva {r['code']}: o intervalo terminou sem o console ficar pronto."},
                                  dedupe=f"staff_unserved:{r['id']}", link='/admin/reservas')

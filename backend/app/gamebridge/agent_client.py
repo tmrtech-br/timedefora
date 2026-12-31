@@ -31,6 +31,9 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
     def direct_probe_supported(self, ref):
         return self._announces(ref, 'direct_probe_v1')
 
+    def multiplayer_supported(self, ref):
+        return self._announces(ref, 'mel0049_gate_v1') and self._announces(ref, 'mel0049_guest_v1')
+
     def direct_probe(self, ref, action, payload):
         """Card 422: teste de rede antes do pagamento. Não usa concessão nem toca no vídeo do jogador."""
         if action not in ('offer', 'status'):

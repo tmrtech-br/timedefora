@@ -12,9 +12,15 @@ from ..core.db import insert, tx
 log = logging.getLogger('locaplay.console_error_guard')
 
 
-def billing_status(data, session_id):
+def billing_status(data, session_id, *, multiplayer=False):
     if (not isinstance(data, dict) or data.get('session_id') != str(session_id)
             or data.get('session_active') is not True):
+        return None
+    lost = data.get('guest_lost_seconds')
+    if multiplayer and data.get('guest_seat_state') == 'lost':
+        if (data.get('streaming') is False and type(lost) in (float, int)
+                and math.isfinite(lost) and 0 <= lost <= 86400):
+            return {**data, 'streaming': False, 'seconds_without_video': lost}
         return None
     evidence = data.get('console_error')
     if not isinstance(evidence, dict) or evidence.get('result') not in ('erro_confirmado', 'ok'):
