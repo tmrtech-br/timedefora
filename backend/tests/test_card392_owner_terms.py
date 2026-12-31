@@ -13,7 +13,7 @@ from test_aluguel_console import v21
 
 @pytest.fixture
 def outdated(world):
-    user = make_user('terms392', roles=('owner',))
+    user = make_user('terms392', roles=('owner',), accept_terms=False)
     api = login(user)
     old = api.get('/owner/terms').json()
     assert api.post('/owner/enrollment', json=enrollment_payload(old)).status_code == 200
@@ -106,7 +106,7 @@ def test_staff_and_superadmin_cannot_reaccept_even_in_owner_view(world, role):
 
 def test_logical_rollout_keeps_reads_and_requires_new_acceptance_for_link(world, freeze, v21):
     freeze(v21 - timedelta(minutes=1))
-    user = make_user('rollout392', roles=('owner',))
+    user = make_user('rollout392', roles=('owner',), accept_terms=False)
     api = login(user)
     old = api.get('/owner/terms').json()
     assert api.post('/owner/enrollment', json=enrollment_payload(old)).status_code == 200
