@@ -1,6 +1,7 @@
 """Card 603: vendas, comissão e lucro por streamer num período. Somente leitura; não muda regra de pagamento.
 
 Venda = reserva paga com cupom do streamer (`coupon_redemptions` resgatado). A data é a da aprovação do pagamento.
+Venda totalmente estornada ou contestada (líquido 0) não entra nas contagens, mas o que ficou retido segue no custo.
 Comissão e parte do proprietário saem das apurações já gravadas. Enquanto a sessão não acontece não há apuração:
 o valor entra como previsto, com o mesmo percentual e a mesma base, para o lucro não aparecer inflado.
 """
@@ -29,7 +30,8 @@ def _sales(conn, date_from: datetime, date_to: datetime, scope: str) -> list:
             select pm.reservation_id,
                    sum(case when pm.status='approved' then greatest(0, pm.amount_cents - coalesce((
                          select sum(rf.amount_cents) from refunds rf
-                         where rf.payment_id=pm.id and rf.status='completed'), 0)) else 0 end)::bigint net_paid_cents
+                         where rf.payment_id=pm.id and rf.status='completed'), 0)) else 0 end)::bigint net_paid_cents,
+                   bool_or(pm.status in ('refunded','charged_back')) reversed
             from payments pm
             where not pm.is_duplicate and pm.status in ('approved','refunded','charged_back') and {scope}
               and exists (select 1 from coupon_redemptions cr where cr.reservation_id=pm.reservation_id
@@ -49,7 +51,7 @@ def _sales(conn, date_from: datetime, date_to: datetime, scope: str) -> list:
             where not exists (select 1 from reservations c where c.rescheduled_from=r.id)
             group by t.root
           )
-        select cr.streamer_id, cr.streamer_share_bps, s.net_paid_cents, leaf.pending, leaf.unmoved,
+        select cr.streamer_id, cr.streamer_share_bps, s.net_paid_cents, s.reversed, leaf.pending, leaf.unmoved,
                r.price_cents, r.total_cents, r.coupon_id, r.owner_user_id, r.owner_share_bps,
                c.code coupon_code, st.status commission_status, st.amount_cents commission_amount,
                owner_side.rows owner_rows, owner_side.cents owner_cents,
@@ -78,10 +80,15 @@ def _owner_share(sale: dict) -> int:
 
 def summary(conn, date_from: datetime, date_to: datetime, scope: str) -> dict:
     rows: dict = {}
+    refunded_count = 0
     for sale in _sales(conn, date_from, date_to, scope):
         item = rows.setdefault(sale['streamer_id'], dict.fromkeys(_SUMS, 0))
         item['coupon_code'] = sale['coupon_code']            # ordem cronológica: fica o cupom mais recente
-        item['sales_count'] += 1
+        # Card 651: líquido 0 só tira da contagem quando houve estorno ou chargeback.
+        if sale['net_paid_cents'] == 0 and (sale['reversed'] or sale['refunded_cents']):
+            refunded_count += 1
+        else:
+            item['sales_count'] += 1
         item['net_paid_cents'] += sale['net_paid_cents']
         item['owner_share_cents'] += _owner_share(sale)
         if sale['commission_status'] is None:
@@ -94,9 +101,12 @@ def summary(conn, date_from: datetime, date_to: datetime, scope: str) -> dict:
         item['commission_cents'] = sum(item[k] for k in ('commission_paid_cents', 'commission_due_cents',
                                                          'commission_held_cents', 'commission_forecast_cents'))
         item['profit_cents'] = item['net_paid_cents'] - item['commission_cents'] - item['owner_share_cents']
+    # Só vendas estornadas e nenhum valor retido: não há o que mostrar do streamer.
+    rows = {k: v for k, v in rows.items() if v['sales_count'] or v['commission_cents'] or v['owner_share_cents']}
     people = all_(conn, 'select id, name, status, commission_bps from streamers where id = any(%s)', (list(rows),))
     items = [{'streamer_id': p['id'], 'name': p['name'], 'status': p['status'], 'commission_bps': p['commission_bps'],
               **rows[p['id']]} for p in people]
     items.sort(key=lambda i: (-i['profit_cents'], i['name'].lower()))
     return {'formula': FORMULA, 'note': NOTE, 'items': items,
-            'totals': {'streamers_count': len(items), **{k: sum(i[k] for i in items) for k in _SUMS}}}
+            'totals': {'streamers_count': sum(1 for i in items if i['sales_count']), 'refunded_count': refunded_count,
+                       **{k: sum(i[k] for i in items) for k in _SUMS}}}
