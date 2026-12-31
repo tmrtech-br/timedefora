@@ -5,7 +5,7 @@ import { ArrowUpRight, ChevronDown, Gamepad2, LifeBuoy, ListOrdered, MessagesSqu
 import { Alert, BlockError, Empty, Field, Loading, Modal, PageHeader } from '@/components/ui';
 import { toast } from '@/components/Toaster';
 import { ApiError, del, post } from '@/lib/api';
-import { useAuth } from '@/lib/auth';
+import { isRestricted, useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
 import { TICKET_CATEGORY, TICKET_STATUS, dateTime } from '@/lib/format';
 import { useFeatures } from '@/lib/features';
@@ -87,6 +87,8 @@ export default function Suporte() {
   return (
     <>
       <PageHeader title="Central de suporte" subtitle={`Encontre respostas rápidas ou fale com a nossa equipe.${features?.support_hours_text ? ` ${features.support_hours_text}` : ''}`} />
+      {isRestricted(me) && <Alert inline kind="warn"><span>Você ainda não aceitou os termos vigentes.{' '}
+        <Link className="link-purple" href="/aceite-termos">Voltar ao aceite</Link></span></Alert>}
       <div className={`${styles.page} justify-text`}>
         <div className={styles.columns}>
           <section className={styles.panel} aria-labelledby="support-faq">

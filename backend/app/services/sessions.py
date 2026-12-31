@@ -165,19 +165,19 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
             revoke(conn, user.user_id, reservation_id)
     from .spectator_transport import wake_revocations
     wake_revocations()  # Never wait for agent I/O on the player's join path.
-    # Card 422: em venda direta, guarda que o dono tentou entrar no horário pago, mesmo que a entrada falhe
-    # adiante. Transação própria para a recusa não desfazer o registro.
-    if (r0 and r0.get('direct') is True and str(r0['user_id']) == user.user_id
-            and r0['status'] in ('confirmed', 'active') and r0['starts_at'] <= n
-            and (n < r0['ends_at'] or r0['p_status'] == 'pending')):
+    if r0 and str(r0['user_id']) == user.user_id:
         with tx() as conn:
-            conn.execute('update reservations set direct_join_attempt_at=coalesce(direct_join_attempt_at,%s) where id=%s',
-                         (n, reservation_id))
-    # Card 655: sem o aceite não se começa a jogar; sessão que já começou segue (reconexão).
-    if r0 and str(r0['user_id']) == user.user_id and r0['status'] in ('confirmed', 'active'):
-        with tx() as conn:
-            if not in_progress(conn, user.user_id, reservation_id):
+            locked = conn.execute('select status from reservations where id=%s for update', (reservation_id,)).fetchone()
+            # Card 655: sem o aceite não se começa a jogar; sessão que já começou segue (reconexão). Vem antes da
+            # marca abaixo: esta recusa não é uma tentativa que nós deixamos de atender.
+            if locked['status'] in ('confirmed', 'active') and not in_progress(conn, user.user_id, reservation_id):
                 legal.require_accepted(conn, user.user_id)
+            # Card 422: em venda direta, guarda que o dono tentou entrar no horário pago, mesmo que a entrada falhe
+            # adiante. Transação própria para a recusa não desfazer o registro.
+            if (r0.get('direct') is True and locked['status'] in ('confirmed', 'active') and r0['starts_at'] <= n
+                    and (n < r0['ends_at'] or r0['p_status'] == 'pending')):
+                conn.execute('update reservations set direct_join_attempt_at=coalesce(direct_join_attempt_at,%s) where id=%s',
+                             (n, reservation_id))
     # Preparação em andamento vale mesmo após o fim original: o tempo do cliente só começa com o console pronto.
     if (r0 and str(r0['user_id']) == user.user_id and r0['status'] == 'confirmed' and r0['starts_at'] <= n
             and (n < r0['ends_at'] or r0['p_status'] == 'pending')):
