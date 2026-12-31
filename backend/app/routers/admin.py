@@ -3144,6 +3144,10 @@ def decide(crid: uuid.UUID, body: DecideIn, background: BackgroundTasks, p: Prin
             if active_session:
                 sessions.end_session(conn, active_session, 'admin')
                 ended_session_id = active_session['id']
+                if body.refund_cents is None and pay:
+                    # o encerramento pode ter pedido estorno automático (multiplayer): sobra só o saldo
+                    amount = refund_policy.balance(conn, r)[1]
+                    conn.execute('update cancellation_requests set refund_cents=%s where id=%s', (amount, crid))
             if r['status'] in ('confirmed', 'pending_payment') or (r['status'] == 'active' and not active_session):
                 scheduling.release_reservation(conn, r, 'cancelled', cr['reason'], p.user_id)
             if pay and amount > 0:

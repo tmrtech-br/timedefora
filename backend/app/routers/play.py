@@ -351,7 +351,7 @@ def cancel(rid: uuid.UUID, body: CancelIn, background: BackgroundTasks, p: Princ
         if quote.automatic:
             if body.expected_refund_cents is not None and quote.refund_cents < body.expected_refund_cents:
                 raise conflict('refund_changed', 'O valor da devolução mudou. ' + quote.message + ' Confira e confirme de novo.')
-            session = one(conn, "select id from game_sessions where reservation_id=%s and status in ('ready','active')", (r['id'],))
+            session = one(conn, "select * from game_sessions where reservation_id=%s and status in ('ready','active')", (r['id'],))
             if session:   # console já preparado: encerra e limpa, como na decisão da equipe
                 sessions.end_session(conn, session, 'admin')
                 ended_session_id = session['id']
