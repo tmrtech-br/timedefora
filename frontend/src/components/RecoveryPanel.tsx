@@ -71,30 +71,35 @@ export default function RecoveryPanel({ reservationId, gameTitle, totalMinutes, 
       {opts && <>
         {!opts.same_game && opts.minutes > 0 && <Alert kind="info">Não há horário livre agora para {gameTitle} com {opts.minutes} min.
           Você pode solicitar o estorno abaixo.</Alert>}
-        {opts.refund_cents > 0 && <>
-          <h3 style={{ margin: 0 }}>Receber o dinheiro</h3>
-          <DataRows rows={[
-            !!paidCents && { icon: Wallet, label: 'Você pagou', value: moneyWithCents(paidCents) },
-            !!totalMinutes && opts.minutes > 0 && { icon: Clock, label: 'Tempo usado', value: `${totalMinutes - opts.minutes} de ${totalMinutes} min` },
-            opts.minutes > 0 && { icon: Timer, label: 'Tempo não usado', value: `${opts.minutes} min` },
-            { icon: Undo2, label: 'Volta para você', value: moneyWithCents(opts.refund_cents), tone: 'back' },
-          ]} />
-        </>}
-        {opts.suggestions.length > 0 && <>
-          <h3 style={{ margin: 0 }}>Jogar em outro horário</h3>
-          <DataRows rows={[
-            { icon: Wallet, label: 'Valor a pagar', value: moneyWithCents(0) },
-            { icon: Calendar, label: 'Próximo horário livre', value: dateTime(opts.suggestions[0].starts_at) },
-          ]} />
-        </>}
+        {/* Um só grupo de ações, com um bloco por escolha e o botão junto dos seus dados. */}
         <div className="recovery-actions">
-          {opts.suggestions.map((g, i) => (
-            <BusyButton key={`${g.game_id}:${g.console_id}`} className={`btn${i === 0 ? ' primary' : ''}`} busy={sending === `${g.game_id}:${g.console_id}`} busyLabel="Remarcando…" disabled={busy} onClick={() => reschedule(g)}>
-              {i === 0 ? <CalendarClock size={16} aria-hidden /> : <Gamepad2 size={16} aria-hidden />}
-              <span>Remarcar {g.title}: {dateTime(g.starts_at)} ({opts.minutes} min, {g.console})</span>
-            </BusyButton>))}
-          {opts.refund_cents > 0 && <BusyButton className="btn" busy={sending === 'refund'} busyLabel="Solicitando estorno…" disabled={busy} onClick={refund}>
-            <Undo2 size={16} aria-hidden /><span>Receber estorno de {money(opts.refund_cents)} via Pix</span></BusyButton>}
+          {opts.refund_cents > 0 && <div className="recovery-block">
+            <h3>Receber o dinheiro</h3>
+            <DataRows rows={[
+              !!paidCents && { icon: Wallet, label: 'Você pagou', value: moneyWithCents(paidCents) },
+              !!totalMinutes && opts.minutes > 0 && { icon: Clock, label: 'Tempo usado', value: `${totalMinutes - opts.minutes} de ${totalMinutes} min` },
+              opts.minutes > 0 && { icon: Timer, label: 'Tempo não usado', value: `${opts.minutes} min` },
+              { icon: Undo2, label: 'Volta para você', value: moneyWithCents(opts.refund_cents), tone: 'back' },
+            ]} />
+            <div className="recovery-buttons">
+              <BusyButton className="btn" busy={sending === 'refund'} busyLabel="Solicitando estorno…" disabled={busy} onClick={refund}>
+                <Undo2 size={16} aria-hidden /><span>Receber estorno de {money(opts.refund_cents)} via Pix</span></BusyButton>
+            </div>
+          </div>}
+          {opts.suggestions.length > 0 && <div className="recovery-block">
+            <h3>Jogar em outro horário</h3>
+            <DataRows rows={[
+              { icon: Wallet, label: 'Valor a pagar', value: moneyWithCents(0) },
+              { icon: Calendar, label: 'Próximo horário livre', value: dateTime(opts.suggestions[0].starts_at) },
+            ]} />
+            <div className="recovery-buttons">
+              {opts.suggestions.map((g, i) => (
+                <BusyButton key={`${g.game_id}:${g.console_id}`} className={`btn${i === 0 ? ' primary' : ''}`} busy={sending === `${g.game_id}:${g.console_id}`} busyLabel="Remarcando…" disabled={busy} onClick={() => reschedule(g)}>
+                  {i === 0 ? <CalendarClock size={16} aria-hidden /> : <Gamepad2 size={16} aria-hidden />}
+                  <span>Remarcar {g.title}: {dateTime(g.starts_at)} ({opts.minutes} min, {g.console})</span>
+                </BusyButton>))}
+            </div>
+          </div>}
         </div>
       </>}
     </section>

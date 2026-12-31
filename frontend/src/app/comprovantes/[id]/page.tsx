@@ -6,16 +6,28 @@ import {
   Send, ShoppingCart, Ticket, TriangleAlert, Undo2, Wallet, Zap,
 } from 'lucide-react';
 import RequireAuth from '@/components/RequireAuth';
-import DataRows from '@/components/DataRows';
+import DataRows, { type Tone } from '@/components/DataRows';
 import { Alert, ErrorBox, PageHeader, Skeleton } from '@/components/ui';
+import { ApiError } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateTime, moneyWithCents } from '@/lib/format';
-import { dayOnly, methodName, providerName, refundState, type RefundReceipt } from '@/lib/refunds';
+import { dayOnly, methodName, providerName, receiptParts, refundState, type ReceiptPart, type RefundReceipt } from '@/lib/refunds';
+
+const PART_STYLE: Record<ReceiptPart['key'], { icon: typeof Undo2; tone?: Tone }> = {
+  back: { icon: Undo2, tone: 'back' }, paid: { icon: Wallet }, earlier: { icon: Undo2 }, used: { icon: Clock },
+  kept: { icon: Lock, tone: 'kept' }, unrefunded: { icon: Lock },
+};
 
 function Comprovante() {
   const { id } = useParams<{ id: string }>();
   const { data: r, error, reload } = useApi<RefundReceipt>(`/me/refunds/${id}`);
-  if (error && !r) return <ErrorBox error={error} onRetry={reload} />;
+  if (error && !r) {
+    if (!(error instanceof ApiError) || error.status !== 404) return <ErrorBox error={error} onRetry={reload} />;
+    return <>
+      <PageHeader title="Comprovante indisponível" subtitle="Não encontramos este comprovante. Ele pode ainda não estar disponível." />
+      <div className="row"><Link className="btn primary" href="/pagamentos">Ver pagamentos</Link><Link className="btn" href="/suporte">Abrir chamado</Link></div>
+    </>;
+  }
   if (!r) return <Skeleton h={320} />;
   const state = refundState(r);
   const done = r.status === 'completed';
@@ -34,11 +46,7 @@ function Comprovante() {
       {r.status === 'failed' && <Alert inline kind="warn">A devolução de <b>{amount}</b> não foi concluída pelo intermediador. <b>Abra um chamado</b> para a equipe resolver.</Alert>}
       <section className="card">
         {done ? <DataRows rows={[
-          { icon: Undo2, label: 'Volta para você', value: amount, tone: 'back' },
-          { icon: Wallet, label: 'Você pagou', value: moneyWithCents(r.paid_cents) },
-          r.retained_cents !== null && (r.kind === 'platform_failure'
-            ? { icon: Clock, label: r.minutes_used === null ? 'Tempo jogado' : `Tempo jogado (${r.minutes_used} min)`, value: moneyWithCents(r.retained_cents) }
-            : { icon: Lock, label: 'Fica retido', value: moneyWithCents(r.retained_cents), tone: r.retained_cents ? 'kept' : undefined }),
+          ...receiptParts(r).map((part) => ({ ...PART_STYLE[part.key], label: part.label, value: moneyWithCents(part.cents) })),
           { icon: Scale, label: 'Regra aplicada', hint: r.rule },
           { icon: Hash, label: 'Protocolo', value: r.protocol },
           { icon: Ticket, label: 'Reserva', value: r.reservation_code },

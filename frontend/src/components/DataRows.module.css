@@ -1,5 +1,5 @@
 .rows { list-style: none; margin: 0; padding: 0; }
-.rows li { display: flex; gap: 12px; align-items: center; min-height: 44px; padding: 9px 0; border-bottom: 1px solid var(--line2); }
+.rows li { text-align: left; display: flex; gap: 12px; align-items: center; min-height: 44px; padding: 9px 0; border-bottom: 1px solid var(--line2); }
 .rows li:last-child { border-bottom: 0; }
 .rows svg { flex: none; color: var(--dim); }
 .label { flex: 1 1 auto; min-width: 0; color: var(--muted); }
@@ -10,3 +10,6 @@
 .rows .now svg { color: var(--cyan); }
 .rows .mine svg { color: var(--purple); }
 .title .label { color: var(--text); font-weight: 700; }
+@media print {
+  .rows svg, .rows .back svg, .rows .back b, .rows .done svg, .rows .kept svg, .rows .kept b, .rows .now svg, .rows .mine svg { color: #111; }
+}

@@ -7,6 +7,7 @@ import detailsStyles from './sessoes.module.css';
 import StatusPanel from '@/components/StatusPanel';
 import { DropdownActions, useConfirm } from '@/components/admin/common';
 import ReservationDetails from '@/components/ReservationDetails';
+import RefundList from '@/components/RefundList';
 import RecoveryPanel from '@/components/RecoveryPanel';
 import Link from 'next/link';
 import RequireAuth from '@/components/RequireAuth';
@@ -118,6 +119,7 @@ function Sessoes() {
         <StatusPanel kind={ended.status === 'needs_resolution' ? 'warn' : 'info'} title={ended.status === 'needs_resolution' ? 'Reserva em análise' : 'Reserva encerrada'}>
           <p>A reserva <b>{ended.code}</b> ({ended.game.title}) {endedReason(ended)}</p>
         </StatusPanel>
+        <RefundList reservationId={ended.id} />
       </div>}
       <form className={styles.filters} onSubmit={(e) => { e.preventDefault(); setFilters({ ...draft, search: draft.search.trim().toLowerCase() }); }}>
         <label className="field">Buscar

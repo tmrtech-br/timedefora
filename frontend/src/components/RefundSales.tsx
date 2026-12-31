@@ -1,5 +1,5 @@
 'use client';
-import { Calendar, Info, Landmark, Split, Undo2, Wallet, Zap } from 'lucide-react';
+import { Calendar, Info, Landmark, Split, Timer, TriangleAlert, Undo2, Wallet, Zap } from 'lucide-react';
 import DataRows from '@/components/DataRows';
 import { useApi } from '@/lib/hooks';
 import { dateTime, moneyWithCents } from '@/lib/format';
@@ -20,7 +20,9 @@ export default function RefundSales({ kind }: { kind: 'owner' | 'streamer' }) {
         { icon: Calendar, label: 'Sessão', value: dateTime(s.starts_at) },
         { icon: Wallet, label: 'Venda', value: moneyWithCents(s.sale_cents) },
         { icon: Split, label: streamer ? 'Sua comissão' : 'Sua parte', value: moneyWithCents(s.part_cents), tone: 'mine' },
-        { icon: Landmark, label: 'Retido pela plataforma', value: moneyWithCents(s.platform_cents), tone: 'kept' },
+        s.used_cents > 0 && { icon: Timer, label: 'Tempo jogado', value: moneyWithCents(s.used_cents) },
+        (s.platform_cents > 0 || !s.used_cents) && { icon: Landmark, label: 'Retido pela plataforma', value: moneyWithCents(s.platform_cents), tone: 'kept' },
+        s.refund_failed_cents > 0 && { icon: TriangleAlert, label: 'Devolução não concluída', value: moneyWithCents(s.refund_failed_cents), tone: 'now', hint: 'Valor devido ao jogador; não fica retido' },
         { icon: Undo2, label: 'Estorno ao jogador', value: moneyWithCents(s.refund_cents), tone: 'now', hint: s.refund_pending ? 'Em andamento' : undefined },
         s.refund_cents > 0 && { icon: Zap, label: 'Meio do estorno', value: `${s.method === 'card' ? 'Cartão' : 'Pix'} · ${providerName(s.provider, s.provider_environment)}` },
       ]} />

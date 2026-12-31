@@ -12,9 +12,9 @@ import PreparationLoading from '@/components/PreparationLoading';
 import { useConfirm } from '@/components/admin/common';
 import InputTester from '@/components/InputTester';
 import RecoveryPanel from '@/components/RecoveryPanel';
-import CancelSummary, { cancelAmounts } from '@/components/CancelSummary';
+import CancelSummary from '@/components/CancelSummary';
 import RefundList from '@/components/RefundList';
-import type { RefundQuote } from '@/lib/refunds';
+import { cancelAmounts, type RefundQuote } from '@/lib/refunds';
 import NetworkTest from '@/components/NetworkTest';
 import type { PublicStreamChannel } from '@/components/PublicStream';
 import SpectatorVideo, { type SpectatorHandle, type SpectatorState } from '@/components/SpectatorVideo';
@@ -115,12 +115,14 @@ function Room() {
   const askTitle = quote?.automatic ? 'Cancelar a reserva?' : isWithdrawal ? 'Solicitar direito de arrependimento (CDC)?' : 'Solicitar cancelamento?';
   const confirmation = asking && <ModalShell title={askTitle} onClose={() => setAsking(false)} allowEscape showCloseButton={false}>
     <div className="stack">
-      {showQuote && <CancelSummary reservation={r} />}
+      {quote && <CancelSummary reservation={r} />}
       <p style={{ margin: 0 }}>{showQuote
         ? <>Reserva <b>{r.code}</b>. {quote.message}{quote.refund_cents > 0 && ' A devolução vai pelo mesmo meio usado na compra, em até 5 dias úteis, sem desconto de taxa.'}</>
         : isWithdrawal
           ? <>Seu pedido de arrependimento (art. 49 do CDC) referente à reserva <b>{r.code}</b> será registrado para análise sem exigência de justificativa.</>
           : <>A equipe receberá seu pedido de cancelamento referente à reserva <b>{r.code}</b>.</>}</p>
+      {!quote?.automatic && <p style={{ margin: 0 }}>A análise leva até 5 dias úteis. Até a resposta, nenhum valor é devolvido.</p>}
+      {retained > 0 && <p style={{ margin: 0 }}>O valor retido não volta, mesmo que outra pessoa use o horário.</p>}
       {retained > 0 && amounts && <label className="row" style={{ alignItems: 'flex-start', flexWrap: 'nowrap', minHeight: 44 }}>
         <input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} />
         <span>Entendi que recebo {moneyWithCents(amounts.back)} e perco {moneyWithCents(amounts.kept)}.</span>
@@ -128,7 +130,8 @@ function Room() {
       <div className="row" style={{ justifyContent: 'flex-end' }}>
         <button type="button" className="btn" data-autofocus onClick={() => setAsking(false)}>Manter minha reserva</button>
         <button type="button" className="btn danger" disabled={retained > 0 && !understood} onClick={cancel}>
-          {quote?.automatic ? 'Confirmar cancelamento' : isWithdrawal ? 'Registrar arrependimento' : 'Solicitar cancelamento'}
+          {retained > 0 && amounts?.back ? `Cancelar e receber ${moneyWithCents(amounts.back)}`
+            : quote?.automatic ? 'Confirmar cancelamento' : isWithdrawal ? 'Registrar arrependimento' : 'Solicitar cancelamento'}
         </button>
       </div>
     </div>
@@ -151,8 +154,8 @@ function Room() {
           </div>
           {showQuote && <>
             <Alert inline kind={quote.retained_cents || !quote.automatic ? 'warn' : 'info'}>{quote.message}</Alert>
-            <CancelSummary reservation={r} />
           </>}
+          {quote && <CancelSummary reservation={r} />}
           <p className="small muted" style={{ margin: 0 }}>
             {requestKind === 'withdrawal'
               ? 'O direito de arrependimento (art. 49 do CDC, em até 7 dias) não exige justificativa nem é negado automaticamente por proximidade ou início da sessão.'
