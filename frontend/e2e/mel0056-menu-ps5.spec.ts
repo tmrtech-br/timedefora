@@ -483,7 +483,7 @@ async function setupOwnerGuideMocks(page: Page) {
 }
 
 test.describe('MEL-0057: guia "Como o console deve ficar" adaptado para PS5', () => {
-  test('PS5 exibe guia com “Boas-vindas”, abas Jogos/Mídia e sem “Novidades”; PS4 permanece idêntico', async ({ page }) => {
+  test('PS5 exibe guia com “Biblioteca de jogos”, abas Jogos/Mídia e sem “Novidades”; PS4 permanece idêntico', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await setupOwnerGuideMocks(page);
     await page.goto('/proprietario#cadastro');
@@ -502,27 +502,27 @@ test.describe('MEL-0057: guia "Como o console deve ficar" adaptado para PS5', ()
     await expect(dialog.locator('.csg-steps')).toContainText('Central de Controle');
     await expect(dialog.locator('.csg-steps')).toContainText('Desligar o PS5');
 
-    const ps5Tab = dialog.getByRole('tab', { name: 'Menu “Boas-vindas”' });
+    const ps5Tab = dialog.getByRole('tab', { name: 'Menu “Biblioteca de jogos”' });
     await expect(ps5Tab).toBeVisible();
     await ps5Tab.click();
 
     const ps5Scene = dialog.locator('figure.csg-ps5');
     await expect(ps5Scene).toBeVisible();
-    await expect(ps5Scene).toHaveAttribute('aria-label', /PS5.*Boas-vindas/);
+    await expect(ps5Scene).toHaveAttribute('aria-label', /PS5.*Biblioteca de jogos/);
     await expect(ps5Scene.locator('.csg-ps5-tab.active')).toHaveText('Jogos');
     await expect(ps5Scene.locator('.csg-ps5-nav')).toContainText('Mídia');
-    await expect(ps5Scene.locator('.csg-welcome')).toContainText('Boas-vindas');
+    await expect(ps5Scene.locator('.csg-ps5-row')).toContainText('Biblioteca de jogos');
     await expect(ps5Scene.locator('figcaption')).toHaveText(
-      'A aba Jogos com o quadro Boas-vindas (o primeiro à esquerda) em destaque e o perfil Online.',
+      'A aba Jogos com Biblioteca de jogos (o último item à direita) selecionada.',
     );
 
     const ps5Steps = dialog.locator('.csg-steps');
-    await expect(ps5Steps).toContainText('Selecione “Boas-vindas”');
+    await expect(ps5Steps).toContainText('Selecione “Biblioteca de jogos”');
     await expect(ps5Steps).toContainText('Não aperte o botão PS estando na tela inicial, pois ele abre a Central de Controle.');
     await expect(dialog).not.toContainText(/novidades/i);
 
     const ps5Switch = dialog.getByRole('switch', {
-      name: 'Li e entendi como o console deve ficar (em repouso ou no menu “Boas-vindas”)',
+      name: 'Li e entendi como o console deve ficar (em repouso ou no menu “Biblioteca de jogos”)',
     });
     const confirmBtn = dialog.getByRole('button', { name: 'Entendi, reconhecer jogos' });
     await expect(confirmBtn).toBeDisabled();
@@ -580,13 +580,13 @@ test.describe('MEL-0057: guia "Como o console deve ficar" adaptado para PS5', ()
 
     const dialog = page.getByRole('dialog', { name: 'Como o console deve ficar' });
     await expect(dialog).toBeVisible();
-    await dialog.getByRole('tab', { name: 'Menu “Boas-vindas”' }).click();
+    await dialog.getByRole('tab', { name: 'Menu “Biblioteca de jogos”' }).click();
 
     const ps5Scene = dialog.locator('figure.csg-ps5');
     await expect(ps5Scene).toBeVisible();
     await expect(ps5Scene.locator('.csg-ps5-tab.active')).toHaveText('Jogos');
     await expect(ps5Scene.locator('.csg-ps5-nav')).toContainText('Mídia');
-    await expect(ps5Scene.locator('.csg-welcome')).toContainText('Boas-vindas');
+    await expect(ps5Scene.locator('.csg-ps5-row')).toContainText('Biblioteca de jogos');
     await expect(dialog).not.toContainText(/novidades/i);
 
     const overflow = await dialog.evaluate((el) => {
@@ -601,7 +601,7 @@ test.describe('MEL-0057: guia "Como o console deve ficar" adaptado para PS5', ()
 
     await dialog
       .getByRole('switch', {
-        name: 'Li e entendi como o console deve ficar (em repouso ou no menu “Boas-vindas”)',
+        name: 'Li e entendi como o console deve ficar (em repouso ou no menu “Biblioteca de jogos”)',
       })
       .check();
     await dialog.getByRole('button', { name: 'Entendi, reconhecer jogos' }).click();

@@ -183,6 +183,8 @@ def test_controls_ps5_psn_aviso_durante_ciclo_envia_no_maximo_um_ps_e_retesta(mo
         _frame('a4', 'a'),           # idle do reteste
         _frame('b1', 'b'),           # after dpad_right do reteste
         _frame('b1', 'b'),           # 2º aperto: ponta
+        _frame('b1', 'b'),           # ponta: segunda olhada
+        _frame('a4', 'a'),           # oposto desfaz o 1º aperto
         _frame('a5', 'a'),           # restored do reteste
     ]
     pad = FakePad()
@@ -224,7 +226,7 @@ def test_controls_nao_envia_ps_em_ps4_lan_chiaki_frase_parcial_ou_sessao_ativa(m
 
     # 4) Frase parcial (sem frase completa): nunca envia PS
     pad_partial = FakePad()
-    rt_partial = ConsoleRuntime(_cfg(), Deps(link=FakeLink([_frame('a1', 'a'), _frame('a2', 'a'), _frame('b1', 'b'), _frame('b1', 'b'), _frame('a3', 'a')], pad_partial)))
+    rt_partial = ConsoleRuntime(_cfg(), Deps(link=FakeLink([_frame('a1', 'a'), _frame('a2', 'a'), _frame('b1', 'b'), _frame('b1', 'b'), _frame('b1', 'b'), _frame('a3', 'a')], pad_partial)))
     monkeypatch.setattr(vision, 'read_text', lambda im: ['Pressione para continuar'])
     res_partial = server._test_controls(_cfg(), rt_partial, _ps5_psn_target())
     assert res_partial['ok'] is True

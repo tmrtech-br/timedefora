@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { Bell, Gamepad2, Home, Info, LayoutGrid, Moon, Newspaper, Search, Settings, ShoppingBag, Sparkles, Trophy, Users } from 'lucide-react';
+import { Bell, Camera, Clapperboard, Gamepad2, Home, Info, LayoutGrid, Moon, Newspaper, Search, Settings, ShoppingBag, Sparkles, Trophy, Users } from 'lucide-react';
 import { ModalShell } from '@/components/ui';
 import switchStyles from '@/app/configuracoes/settings.module.css';
 
@@ -61,8 +61,9 @@ function MenuIllustration() {
   </figure>;
 }
 
+/** Tela inicial do PS5 com "Biblioteca de jogos" selecionada, redesenhada sem arte de jogos. */
 function Ps5MenuIllustration() {
-  return <figure className="csg-scene csg-menu csg-ps5" aria-label="Ilustração: tela inicial do PS5 na aba Jogos com Boas-vindas em destaque">
+  return <figure className="csg-scene csg-menu csg-ps5" aria-label="Ilustração: tela inicial do PS5 na aba Jogos com Biblioteca de jogos selecionada">
     <div className="csg-ps5-topbar">
       <div className="csg-ps5-nav" aria-label="Abas da tela inicial do PS5">
         <span className="csg-ps5-tab active">Jogos</span>
@@ -71,24 +72,20 @@ function Ps5MenuIllustration() {
       <div className="csg-ps5-status">
         <Search size={14} aria-hidden />
         <Settings size={14} aria-hidden />
-        <span className="csg-profile"><span className="csg-avatar">TF</span><span><b>Time de Fora</b><small><i /> Online</small></span></span>
+        <span className="csg-avatar sm">TF</span>
         <span className="csg-clock">20:34</span>
       </div>
     </div>
-    <div className="csg-ps5-tiles">
-      <div className="csg-tile csg-welcome"><Home size={26} aria-hidden /><span>Boas-vindas</span></div>
-      <div className="csg-tile csg-store"><ShoppingBag size={22} aria-hidden /></div>
-      {DEMO_GAMES.map((g, i) => <div key={g.name} className={`csg-tile csg-game${i >= 2 ? ' csg-ps5-extra' : ''}`} style={{ background: g.art }}>
-        <span className="csg-glyph" aria-hidden>{g.glyph}</span><b>{g.name}</b></div>)}
-      <div className="csg-tile csg-library"><LayoutGrid size={20} aria-hidden /></div>
+    <div className="csg-ps5-row" aria-hidden>
+      <span className="csg-ps5-app"><Clapperboard size={18} /></span>
+      <span className="csg-ps5-selected"><LayoutGrid size={22} /><Gamepad2 size={24} /></span>
+      <b>Biblioteca de jogos</b>
     </div>
-    <div className="csg-feed-title"><b>Boas-vindas</b><small>Tela inicial na aba Jogos</small></div>
-    <div className="csg-ps5-widgets">
-      <div><span className="csg-ps5-whead"><Users size={13} aria-hidden /><b>Amigos</b></span><p>3 conectados agora</p><i style={{ background: DEMO_GAMES[3].art }} /></div>
-      <div><span className="csg-ps5-whead"><Gamepad2 size={13} aria-hidden /><b>Último jogo</b></span><p>{DEMO_GAMES[0].name}</p><i style={{ background: DEMO_GAMES[0].art }} /></div>
-      <div><span className="csg-ps5-whead"><Trophy size={13} aria-hidden /><b>Troféus</b></span><p>{DEMO_GAMES[1].name}</p><i style={{ background: DEMO_GAMES[1].art }} /></div>
+    <span className="csg-ps5-storage">Armazenamento do console</span>
+    <div className="csg-ps5-grid" aria-hidden>
+      <span /><span /><span className="icon"><Camera size={24} /></span><span /><span className="icon"><Gamepad2 size={26} /></span><span />
     </div>
-    <figcaption>A aba <b>Jogos</b> com o quadro <b>Boas-vindas</b> (o primeiro à esquerda) em destaque e o perfil <b>Online</b>.</figcaption>
+    <figcaption>A aba <b>Jogos</b> com <b>Biblioteca de jogos</b> (o último item à direita) selecionada.</figcaption>
   </figure>;
 }
 
@@ -117,7 +114,7 @@ const MENU_STEPS_PS5 = [
   { title: 'Ligue e entre no perfil', text: 'Ligue o PS5 e entre no perfil da conta PSN vinculada ao cadastro.' },
   { title: 'Deixe o perfil Online', text: 'Na tela inicial (aba Jogos), abra o seu Perfil no topo › Status online › Online. Não use “Aparecer offline”.' },
   { title: 'Abra o jogo uma vez', text: 'Abra o jogo cadastrado, volte à tela inicial (segure o botão PS enquanto o jogo estiver aberto) e aperte Options sobre o jogo › “Fechar jogo”. Ele passa a ser o primeiro da aba Jogos.' },
-  { title: 'Selecione “Boas-vindas”', text: 'Já na tela inicial (aba Jogos), aperte ← até o quadro “Boas-vindas” (o primeiro à esquerda) ficar em destaque. Não aperte o botão PS estando na tela inicial, pois ele abre a Central de Controle.' },
+  { title: 'Selecione “Biblioteca de jogos”', text: 'Já na tela inicial (aba Jogos), aperte → até “Biblioteca de jogos” (o último item à direita) ficar em destaque. Não aperte o botão PS estando na tela inicial, pois ele abre a Central de Controle.' },
   { title: 'Deixe o controle parado', text: 'Com a tela inicial limpa (sem a Central de Controle nem menus abertos), deixe o controle parado: o sistema assume dali, abre o jogo do aluguel e confirma pelo próprio console.' },
 ];
 
@@ -251,7 +248,7 @@ export default function ConsoleStateGuide({ label = 'Como deixar o console', ack
   const [tab, setTab] = useState<'rest' | 'menu'>('rest');
   const [checked, setChecked] = useState(false);
   const isPs5 = platformCode?.toUpperCase() === 'PS5';
-  const menuName = isPs5 ? 'Boas-vindas' : 'Novidades';
+  const menuName = isPs5 ? 'Biblioteca de jogos' : 'Novidades';
   const steps = tab === 'rest'
     ? (isPs5 ? REST_STEPS_PS5 : REST_STEPS)
     : (isPs5 ? MENU_STEPS_PS5 : MENU_STEPS);

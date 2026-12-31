@@ -1412,6 +1412,7 @@ def _test_video_audio(r: ConsoleRuntime) -> dict:
 PS4_CONTROL_CHANGE_FLOOR = 3.0
 PS5_CONTROL_CHANGE_FLOOR = 0.5
 CONTROL_RETURN_MAX_RATIO = 0.25
+CONTROL_TEST_MOVE_BUDGET_SECONDS = 20.0  # a API espera 45 s pelo teste inteiro
 
 
 def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = None) -> dict:
@@ -1449,7 +1450,7 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
     else:
         guidance = (f' Deixe o {platform} em uma tela onde a seleção possa ir e voltar, '
                     'não mexa no controle físico e teste novamente.')
-    no_title = ('a tela está escura, esmaecida ou sem o título de um item selecionado, '
+    no_title = ('a tela está escura, esmaecida, clara demais ou sem o título de um item selecionado, '
                 'por isso não dá para medir o movimento.')
 
     def inconclusive(reason):
@@ -1522,47 +1523,72 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
             return motion(first, second, region, light_text=True, strokes=True)
         return motion(first, second, region, edges=True)
 
+    def tap(button):
+        pad.press(button, 0.15)
+        time.sleep(0.9)
+
+    def look(previous, threshold):
+        """Captura e mede; sem mudança, olha mais uma vez (tela atrasada) antes de concluir."""
+        for attempt in range(2):
+            capture = r.link.frame()
+            step = measure(previous, capture) if capture.ok and capture.image is not None else None
+            if step is None or step > threshold or attempt:
+                break
+            time.sleep(0.9)
+        return capture, step
+
     def ps5_move(ref, threshold):
-        """Até 2 apertos para um lado e a volta só do que andou; na ponta, tenta o outro lado."""
+        """Até 2 apertos para um lado e a volta do que andou; na ponta, tenta o outro lado.
+
+        Aperto sem prova (não detectado ou captura falha) é desfeito na hora com um oposto.
+        Se o oposto mudou a tela, o aperto não tinha andado e a posição é compensada.
+        """
         nonlocal after, changed, prompted
         moved = 0
         for direction, opposite in ((btn, back), (back, btn)):
-            moved = sent = 0
-            known = False  # sem certeza de quanto andou, devolve tudo o que foi enviado
+            moved, blind = 0, False
+            unproven = None  # imagem anterior ao aperto ainda sem prova de que andou
             previous = ref
             try:
                 for _ in range(2):
-                    known = False
-                    sent += 1
-                    pad.press(direction, 0.15)
-                    time.sleep(0.9)
-                    capture = r.link.frame()
-                    valid = capture.ok and capture.image is not None
-                    step = measure(previous, capture) if valid else None
+                    if time.monotonic() >= move_deadline:
+                        break
+                    unproven = previous
+                    tap(direction)
+                    capture, step = look(previous, threshold)
                     if step is None:
-                        after, changed = capture, None
+                        after, changed, blind = capture, None, True
+                        prompted = prompted or asks_ps_button(capture)  # o aviso cobre o título
                         break
-                    if previous is not ref and step <= threshold:
-                        known = True  # não andou (ponta): a seleção ficou onde estava
-                        if asks_ps_button(capture):
-                            after, known, prompted = capture, False, True
-                        break
-                    total = step if previous is ref else measure(ref, capture)
-                    if total is not None and (changed is None or total > changed):
-                        after, changed = capture, total
+                    if previous is ref or step > threshold:
+                        total = step if previous is ref else measure(ref, capture)
+                        if total is not None and (changed is None or total > changed):
+                            after, changed = capture, total
                     if asks_ps_button(capture):
                         after, prompted = capture, True
                         break
-                    known = True
                     if step <= threshold:
                         break
                     moved += 1
-                    previous = capture
+                    previous, unproven = capture, None
             finally:
-                for _ in range(moved if known else sent):
-                    pad.press(opposite, 0.15)
-                    time.sleep(0.9)
-            if moved or not known:
+                returns = moved
+                if unproven is not None:
+                    if prompted:
+                        returns += 1  # aviso por cima da tela: não há como conferir
+                    else:
+                        tap(opposite)
+                        try:
+                            _, undone = look(unproven, threshold)
+                        except Exception:
+                            undone = None
+                        if undone is not None and undone > threshold:
+                            returns -= 1  # o oposto andou sozinho: o aperto não tinha andado
+                if returns < 0:
+                    tap(direction)
+                for _ in range(returns):
+                    tap(opposite)
+            if moved or blind or prompted:
                 break
         return moved
 
@@ -1592,6 +1618,8 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
                 save_failure_evidence([('antes', before)], failed_conditions=['botao_ps'])
                 return inconclusive('a tela está pedindo para pressionar o botão PS para assumir o controle.')
 
+        # Teto para novos apertos: o teste segura a trava do console (as voltas sempre saem).
+        move_deadline = time.monotonic() + CONTROL_TEST_MOVE_BUDGET_SECONDS
         while True:
             time.sleep(0.9)
             idle = r.link.frame()
@@ -1695,7 +1723,8 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
                         return inconclusive('não foi possível capturar ou medir o movimento na tela.')
                     if 'sem_mudanca' in failed:
                         return inconclusive('não foi detectada mudança suficiente na imagem após o comando.')
-                    return inconclusive('a imagem não retornou ao estado inicial após o comando contrário.')
+                    return inconclusive('a imagem não retornou ao estado inicial após o comando contrário '
+                                        '(a seleção pode ter ficado em outro item).')
 
                 ref = restored
             if not retry_after_ps:
