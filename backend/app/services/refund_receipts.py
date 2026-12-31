@@ -46,16 +46,30 @@ _RECEIPTS = """
            rf.created_at, rf.completed_at,
            pm.amount_cents paid_cents, pm.method, pm.provider, pm.provider_environment, pm.approved_at,
            pm.is_duplicate, cr.id cancellation_id, cr.decision_notes,
+           -- já devolvido por estornos anteriores a este, para o comprovante fechar
            (select coalesce(sum(x.amount_cents),0) from refunds x where x.payment_id=pm.id
-              and x.status in ('requested','processing','completed'))::int committed_cents,
-           r.code reservation_code, r.status reservation_status, r.starts_at, r.minutes,
+              and x.status in ('requested','processing','completed')
+              and (x.created_at, x.id) < (rf.created_at, rf.id))::int earlier_cents,
+           (select coalesce(sum(x.amount_cents),0) from refunds x where x.payment_id=pm.id
+              and x.status in ('requested','processing','completed')
+              and x.created_at < r.created_at)::int before_reschedule_cents,
+           r.code reservation_code, r.status reservation_status, r.starts_at, r.minutes, r.price_cents,
+           r.rescheduled_from,
            (select s.seconds_used from game_sessions s where s.reservation_id=r.id) seconds_used,
            g.title game_title
     from refunds rf
     join payments pm on pm.id=rf.payment_id
     left join cancellation_requests cr on cr.id=rf.cancellation_request_id
-    -- reposição cancelada: o estorno é da venda original, mas o comprovante é da reserva cancelada
-    join reservations r on r.id=coalesce(cr.reservation_id, rf.reservation_id)
+    left join service_incidents i on i.id=rf.incident_id
+    -- O estorno fica na venda original; o comprovante é da reserva remarcada que o motivou.
+    left join lateral (
+        with recursive chain as (
+            select x.id, x.created_at from reservations x where x.rescheduled_from=rf.reservation_id
+            union select x.id, x.created_at from reservations x join chain c on x.rescheduled_from=c.id
+        ) select c.id from chain c where rf.cancellation_request_id is null and rf.incident_id is null
+            and rf.reason like %s and c.created_at<=rf.created_at
+          order by c.created_at desc limit 1) leaf on true
+    join reservations r on r.id=coalesce(cr.reservation_id, i.reservation_id, leaf.id, rf.reservation_id)
     join games g on g.id=r.game_id
     where pm.user_id=%s {filter}
     order by rf.created_at desc, rf.id limit 100"""
@@ -84,18 +98,32 @@ def _rule(row: dict, kind: str) -> str:
     return 'Devolução feita pela equipe ou pelo sistema.'
 
 
+def _split(row: dict, kind: str) -> dict:
+    """Para onde foi o que não volta neste estorno. As parcelas somam exatamente o valor pago."""
+    rest = max(0, row['paid_cents'] - row['earlier_cents'] - row['amount_cents'])
+    used = retained = other = 0
+    if row['rescheduled_from']:      # na remarcada, o que não veio no crédito já tinha sido jogado
+        used = min(rest, max(0, row['paid_cents'] - row['price_cents'] - row['before_reschedule_cents']))
+        rest -= used
+    if kind == 'platform_failure' and (row['seconds_used'] or row['rescheduled_from']):
+        used, rest = used + rest, 0
+    elif kind == 'cancellation' and row['reservation_status'] == 'cancelled':
+        retained, rest = rest, 0
+    else:
+        other = rest
+    return {'earlier_cents': row['earlier_cents'], 'used_cents': used, 'retained_cents': retained,
+            'unrefunded_cents': other}
+
+
 def _receipt(row: dict, today: date) -> dict:
     kind = _kind(row)
-    kept = None
-    if kind == 'platform_failure' or (kind == 'cancellation' and row['reservation_status'] == 'cancelled'):
-        kept = max(0, row['paid_cents'] - row['committed_cents'])
     due = deadline(row['created_at'])
     pending = row['status'] in ('requested', 'processing')
     used = row['seconds_used']
     return {
         'id': row['id'], 'protocol': protocol(row['id'], row['created_at']), 'status': row['status'],
         'kind': kind, 'rule': _rule(row, kind),
-        'amount_cents': row['amount_cents'], 'paid_cents': row['paid_cents'], 'retained_cents': kept,
+        'amount_cents': row['amount_cents'], 'paid_cents': row['paid_cents'], **_split(row, kind),
         'minutes_total': row['minutes'] if kind == 'platform_failure' else None,
         'minutes_used': used // 60 if kind == 'platform_failure' and used is not None else None,
         'reservation_code': row['reservation_code'], 'game_title': row['game_title'], 'starts_at': row['starts_at'],
@@ -107,17 +135,18 @@ def _receipt(row: dict, today: date) -> dict:
 
 
 def for_player(conn, user_id, *, refund_id=None, reservation_id=None) -> list[dict]:
-    clause, params = '', [user_id]
+    clause, params = '', [_PLATFORM_REASON + '%', user_id]
     if refund_id:
-        clause, params = 'and rf.id=%s', [user_id, refund_id]
+        clause, params = 'and rf.id=%s', [*params, refund_id]
     elif reservation_id:
-        clause, params = 'and r.id=%s', [user_id, reservation_id]
+        clause, params = 'and r.id=%s', [*params, reservation_id]
     today = timeutil.local(timeutil.now()).date()
     rows = conn.execute(_RECEIPTS.format(filter=clause), params).fetchall()
     return [_receipt(row, today) for row in rows]
 
 
 # Venda = reserva que tem o pagamento; `tree` junta as remarcações dela. Ausência fica de fora (card 654).
+# Os fatos da árvore são agregados uma vez, sem reler `tree` a cada venda.
 _SALES = """
     with recursive sale as (
         select r.id, r.starts_at, r.status, pm.id payment_id, pm.amount_cents paid_cents, pm.method,
@@ -127,59 +156,81 @@ _SALES = """
     ), tree(root_id, id) as (
         select id, id from sale
         union select t.root_id, r.id from reservations r join tree t on r.rescheduled_from=t.id
-    )
-    select s.*,
-        (select coalesce(sum(rf.amount_cents),0) from refunds rf where rf.payment_id=s.payment_id
-           and rf.status in ('requested','processing','completed'))::int refund_cents,
-        exists (select 1 from refunds rf where rf.payment_id=s.payment_id
-           and rf.status in ('requested','processing')) refund_pending,
-        cr.decision_notes, cr.id cancellation_id,
-        exists (select 1 from refunds rf where rf.payment_id=s.payment_id and rf.status<>'failed'
-           and (rf.incident_id is not null or rf.reason like %s)) platform_failure,
-        ({part})::int part_cents
+    ), facts as (
+        select t.root_id,
+            bool_or(x.status='no_show' or coalesce(gs.end_reason='no_show', false)) no_show,
+            bool_or(coalesce(gs.seconds_used,0)>0) played
+        from tree t join reservations x on x.id=t.id left join game_sessions gs on gs.reservation_id=x.id
+        group by t.root_id
+    ), cancelled as (
+        select distinct on (t.root_id) t.root_id, c.id, c.decision_notes
+        from tree t join reservations x on x.id=t.id join cancellation_requests c on c.reservation_id=t.id
+        where c.status='approved' and x.status='cancelled'
+        order by t.root_id, c.created_at desc
+    ), part as ({part})
+    select s.*, coalesce(m.refund_cents,0)::int refund_cents, coalesce(m.pending,false) refund_pending,
+        coalesce(m.platform_failure,false) platform_failure,
+        -- última recusa ainda sem novo estorno: é dinheiro devido ao jogador, não retido
+        coalesce((select f.amount_cents from refunds f where f.payment_id=s.payment_id and f.status='failed'
+            and not exists (select 1 from refunds n where n.payment_id=s.payment_id and n.status<>'failed'
+                            and n.created_at>f.created_at)
+            order by f.created_at desc, f.id limit 1),0)::int failed_cents,
+        cr.decision_notes, cr.id cancellation_id, f.played, coalesce(p.cents,0)::int part_cents
     from sale s
-    left join lateral (select c.id, c.decision_notes from cancellation_requests c join tree t on t.id=c.reservation_id
-        join reservations x on x.id=c.reservation_id
-        where t.root_id=s.id and c.status='approved' and x.status='cancelled'
-        order by c.created_at desc limit 1) cr on true
-    where not exists (select 1 from tree t join reservations x on x.id=t.id
-                      left join game_sessions gs on gs.reservation_id=x.id
-                      where t.root_id=s.id and (x.status='no_show' or gs.end_reason='no_show'))
-      and (cr.id is not null or exists (select 1 from refunds rf where rf.payment_id=s.payment_id
-                                        and rf.status in ('requested','processing','completed')))
+    join facts f on f.root_id=s.id
+    left join cancelled cr on cr.root_id=s.id
+    left join part p on p.root_id=s.id
+    left join lateral (select
+            sum(rf.amount_cents) filter (where rf.status<>'failed') refund_cents,
+            bool_or(rf.status in ('requested','processing')) pending,
+            bool_or(rf.status<>'failed' and (rf.incident_id is not null or rf.reason like %s)) platform_failure
+        from refunds rf where rf.payment_id=s.payment_id) m on true
+    where not f.no_show and (cr.id is not null or coalesce(m.refund_cents,0)>0)
     order by s.starts_at desc, s.id limit 50"""
 
-_OWNER_PART = """select coalesce(sum(st.owner_cents),0) from owner_settlements st join tree t on t.id=st.reservation_id
-    where t.root_id=s.id and st.owner_user_id=%s and st.status not in ('rejected','cancelled')"""
-_STREAMER_PART = """select coalesce(sum(c.amount_cents),0) from streamer_commissions c
-    where c.reservation_id=s.id and c.streamer_id=%s and c.status not in ('rejected','cancelled','expired')"""
+_OWNER_PART = """select t.root_id, sum(st.owner_cents) cents from tree t
+    join owner_settlements st on st.reservation_id=t.id
+    where st.owner_user_id=%s and st.status not in ('rejected','cancelled') group by t.root_id"""
+_STREAMER_PART = """select c.reservation_id root_id, sum(c.amount_cents) cents from streamer_commissions c
+    where c.streamer_id=%s and c.status not in ('rejected','cancelled','expired') group by c.reservation_id"""
 
 
-def _happened(row: dict, retained_after_refund: int) -> str:
+def _happened(row: dict) -> str:
     message = _automatic_message(row['decision_notes'])
     if message:
-        if retained_after_refund:
+        # Decide pela faixa gravada na decisão, não pelo que sobrou do pagamento.
+        if 'ficam retidos' in message:
             return 'Jogador cancelou em cima da hora'
-        return 'Desistência em até 7 dias' if 'até 7 dias' in message else 'Jogador cancelou com antecedência'
+        if message.startswith('Reserva ligada a uma falha da plataforma'):
+            return 'Falha da plataforma: sessão remarcada cancelada'
+        if 'até 7 dias' in message:
+            return 'Desistência em até 7 dias'
+        if 'pelo menos' in message:
+            return 'Jogador cancelou com antecedência'
+        return 'Jogador cancelou a reserva'
     if row['cancellation_id']:
         return 'Cancelamento analisado pela equipe'
     return 'Falha da plataforma' if row['platform_failure'] else 'Devolução ao jogador'
 
 
 def _sale(row: dict) -> dict:
-    left = max(0, row['paid_cents'] - row['refund_cents'])
+    failed = min(row['failed_cents'], max(0, row['paid_cents'] - row['refund_cents']))
+    left = max(0, row['paid_cents'] - row['refund_cents'] - failed)
+    # Tempo jogado não é valor retido; sem cancelamento, o restante continua sendo da própria venda.
+    used = left if row['played'] else 0
+    kept = max(0, left - row['part_cents']) if row['cancellation_id'] and not row['played'] else 0
     # Sem o identificador do jogador nem o código da reserva: quem recebe só precisa dos valores.
     return {
-        'what': _happened(row, left), 'starts_at': row['starts_at'], 'sale_cents': row['paid_cents'],
-        'part_cents': row['part_cents'], 'platform_cents': max(0, left - row['part_cents']),
-        'refund_cents': row['refund_cents'], 'refund_pending': row['refund_pending'],
+        'what': _happened(row), 'starts_at': row['starts_at'], 'sale_cents': row['paid_cents'],
+        'part_cents': row['part_cents'], 'platform_cents': kept, 'used_cents': used,
+        'refund_cents': row['refund_cents'], 'refund_failed_cents': failed, 'refund_pending': row['refund_pending'],
         'method': row['method'], 'provider': row['provider'], 'provider_environment': row['provider_environment'],
     }
 
 
 def _sales(conn, owner_clause: str, part: str, key) -> list[dict]:
     query = _SALES.format(owner=owner_clause, part=part)
-    rows = conn.execute(query, (key, _PLATFORM_REASON + '%', key)).fetchall()
+    rows = conn.execute(query, (key, key, _PLATFORM_REASON + '%')).fetchall()
     return [_sale(row) for row in rows]
 
 
