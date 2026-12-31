@@ -13,7 +13,7 @@ from ..core.context import actor_ip_var
 from ..core.db import audit_event, insert, one, tx
 from ..core.deps import Principal, verified_user
 from ..core.errors import AppError, forbidden, unprocessable
-from ..services import notifications, streamer_dashboard, streamer_link, streamer_retention, streamer_terms, streamers
+from ..services import notifications, refund_receipts, streamer_dashboard, streamer_link, streamer_retention, streamer_terms, streamers
 from .common import jsonable
 
 router = APIRouter(prefix='/streamer', tags=['streamer'])
@@ -105,6 +105,14 @@ def sales(de: date | None = None, ate: date | None = None, pagina: int = Query(1
     with tx() as conn:
         return jsonable(streamer_dashboard.sales(conn, principal.user_id, mine['id'], de, ate, pagina, situacao,
                                                  'owner' in principal.roles))
+
+
+@router.get('/refund-sales')
+def refund_sales(access: tuple[Principal, dict] = Depends(linked_streamer)):
+    principal, mine = access
+    security.rate_limit(f'streamer-read:{principal.user_id}', 30, 60)
+    with tx() as conn:
+        return jsonable(refund_receipts.for_streamer(conn, mine['id']))
 
 
 @router.get('/payouts')

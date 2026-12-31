@@ -16,7 +16,7 @@ from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, client_ip, current_user, optional_user
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
 from ..core.usernames import username_problem
-from ..services import auth, avatars, legal, owners, account_deletion, streamers
+from ..services import auth, avatars, legal, owners, account_deletion, refund_receipts, streamers
 from ..services.settings_store import require_enabled
 from .common import clear_session_cookies, jsonable, pick
 
@@ -488,6 +488,21 @@ def my_payments(p: Principal = Depends(current_user), q: str = Query('', max_len
                              from payments pm join reservations r on r.id=pm.reservation_id join games g on g.id=r.game_id
                              where {' and '.join(conditions)} order by pm.created_at desc, pm.id limit 200''', params)
     return jsonable(rows)
+
+
+@router.get('/refunds')
+def my_refunds(p: Principal = Depends(current_user), reservation_id: uuid.UUID | None = None):
+    with tx() as conn:
+        return jsonable(refund_receipts.for_player(conn, p.user_id, reservation_id=reservation_id))
+
+
+@router.get('/refunds/{refund_id}')
+def my_refund(refund_id: uuid.UUID, p: Principal = Depends(current_user)):
+    with tx() as conn:
+        rows = refund_receipts.for_player(conn, p.user_id, refund_id=refund_id)
+    if not rows:
+        raise not_found('Comprovante não encontrado.')
+    return jsonable(rows[0])
 
 
 # ------------------------------------------------------------ notificações in-app
