@@ -516,13 +516,12 @@ def end_session(conn, s: dict, reason: str, status: str = 'ended', *, automatic_
               and i.started_at <= %s and (i.resolved_at is null or i.resolved_at >= %s)
               and ((i.kind='console_failure' and i.reservation_id=%s)
                    or (i.kind='agent_offline' and i.reservation_id is null))
-              and (i.started_at <= %s or i.resolved_at is null or i.resolved_at >= %s)
               and not exists (select 1 from console_preparations p
                   where p.reservation_id=%s and p.status='ready' and p.ready_at > i.started_at
                     and p.ready_at <= %s)
             order by blocked_entire desc limit 1''',
             (s['contract_starts_at'], window_end, s['console_id'], window_end, s['contract_starts_at'],
-             s['reservation_id'], s['contract_starts_at'], window_end, s['reservation_id'], window_end)).fetchone()
+             s['reservation_id'], s['reservation_id'], window_end)).fetchone()
         console_failed = bool(outage and outage['blocked_entire'])
         console_uncertain = bool(outage and not outage['blocked_entire'])
         if console_failed:

@@ -177,6 +177,7 @@ def test_indisponibilidade_pontual_apos_inicio_nao_causa_estorno_integral(world,
         actual = one(conn, 'select end_reason from game_sessions where reservation_id=%s', (rid,))
         refund = one(conn, 'select count(*) n from refunds rf join payments p on p.id=rf.payment_id where p.reservation_id=%s', (rid,))
     assert actual['end_reason'] == 'no_show' and refund['n'] == 0
+    assert _commission(rid)['status'] == 'held'
 
 
 def test_indisponibilidade_ambigua_nao_estorna_e_retem_para_analise(world, freeze):
