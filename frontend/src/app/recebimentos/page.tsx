@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
 import RequireAuth from '@/components/RequireAuth';
+import RestrictedPortal from '@/components/RestrictedPortal';
 import { useProgramTerms } from '@/components/owner/OwnerEnrollment';
 import { PayoutSetup } from '@/components/StripeOnboarding';
 import { PageHeader, Skeleton } from '@/components/ui';
@@ -17,7 +18,7 @@ function Recebimentos() {
   const shouldProbeStreamer = Boolean(me && !isStaff(me) && me.email_verified && me.is_streamer !== false);
   const streamer = useStreamerAccess(shouldProbeStreamer);
   const isStreamer = typeof me?.is_streamer === 'boolean' ? me.is_streamer : Boolean(streamer.linked);
-  const ownerTerms = useProgramTerms(isOwner && isStreamer);
+  const ownerTerms = useProgramTerms(isOwner);
   const ownerTermsPending = Boolean(
     ownerTerms.data?.is_owner && !ownerTerms.data?.accepted_at,
   );
@@ -38,6 +39,11 @@ function Recebimentos() {
     : null;
   const streamerTermsPending = Boolean(streamer.linked && !streamer.linked.terms?.accepted_at);
   const streamerArchived = Boolean(streamer.linked && streamer.linked.status === 'archived');
+  // Card 655: sem o aceite de nenhum perfil que receba aqui, a tela fica fechada. Perfil duplo com só um
+  // pendente segue para o outro (os avisos de cada cadastro continuam na própria tela).
+  if (isOwner && ownerTerms.loading && !ownerTerms.data) return <Skeleton h={160} />;
+  if (ownerTermsPending && (!streamer.linked || streamerTermsPending)) return <RestrictedPortal portal="owner" href="/proprietario/termos" />;
+  if (!isOwner && streamerTermsPending && !streamerArchived) return <RestrictedPortal portal="streamer" href="/streamer" />;
   return (
     <div className="stack">
       <PageHeader title={isOwner || isStreamer ? 'Configurações de recebimento' : 'Recebimentos'} subtitle="Situação do seu cadastro para receber repasses.">

@@ -5,7 +5,7 @@ import re
 from psycopg.types.json import Jsonb
 from ..core import timeutil
 from ..core.db import insert, one
-from ..core.errors import conflict
+from ..core.errors import AppError, conflict
 from .owner_payouts import PAYOUT_DELAY
 from .settings_store import get_settings
 
@@ -372,6 +372,12 @@ def terms_pending(conn, user_id: str) -> bool:
         (user_id,),
     ).fetchone()
     return missing is not None
+
+
+def require_accepted(conn, user_id: str) -> None:
+    """Card 655: recusa o uso de recurso do sistema enquanto a versão vigente não for aceita."""
+    if terms_pending(conn, user_id):
+        raise AppError(403, 'terms_required', 'Aceite os Termos de Uso e a Política de Privacidade para continuar.')
 
 
 def shown_documents_outdated(conn, shown: dict[str, str]) -> bool:

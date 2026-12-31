@@ -17,7 +17,7 @@ from ..core.errors import AppError, conflict, forbidden, not_found
 from ..gamebridge import AdapterError, get_adapter
 from ..gamebridge.contract import validate_command
 from .. import turn
-from . import agent_audit, capacity_compensation, console_power, direct_test, forced_end, notifications, owner_settlements, preparation, scheduling, profile_guard
+from . import agent_audit, capacity_compensation, console_power, direct_test, forced_end, legal, notifications, owner_settlements, preparation, scheduling, profile_guard
 from .consoles import console_ref
 from .settings_store import get_settings, require_enabled
 from .console_reconnect import (player_video_deadline, apply_console_status, resolve_console_outages, lock_session,
@@ -143,6 +143,13 @@ def _cancel_join_attempt(conn, session, connection_id, token, now):
                 'Pagamento revertido durante tentativa de entrada')
 
 
+def in_progress(conn, user_id, reservation_id=None) -> bool:
+    """Há sessão já iniciada (o jogador chegou a entrar) e ainda não encerrada."""
+    return conn.execute("""select 1 from game_sessions where user_id=%s and status in ('ready','active')
+                           and first_connected_at is not null and (%s::uuid is null or reservation_id=%s::uuid)
+                           limit 1""", (user_id, reservation_id, reservation_id)).fetchone() is not None
+
+
 def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
     from .spectators import registry as spectator_registry
     spectator_registry.revoke_user(str(user.user_id))  # before ensure_now/preparation
@@ -158,6 +165,12 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
             revoke(conn, user.user_id, reservation_id)
     from .spectator_transport import wake_revocations
     wake_revocations()  # Never wait for agent I/O on the player's join path.
+    # Card 655: sem o aceite não se começa a jogar; sessão que já começou segue (reconexão). Vem antes da marca
+    # abaixo: esta recusa não é uma tentativa que nós deixamos de atender.
+    if r0 and str(r0['user_id']) == user.user_id and r0['status'] in ('confirmed', 'active'):
+        with tx() as conn:
+            if not in_progress(conn, user.user_id, reservation_id):
+                legal.require_accepted(conn, user.user_id)
     # Card 422: em venda direta, guarda que o dono tentou entrar no horário pago, mesmo que a entrada falhe
     # adiante. Transação própria para a recusa não desfazer o registro.
     if (r0 and r0.get('direct') is True and str(r0['user_id']) == user.user_id
@@ -189,6 +202,9 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
             raise AppError(409, 'console_unavailable', r['resolution_notes'] or 'Reserva em resolução pela equipe.')
         if r['status'] not in ('confirmed', 'active'):
             raise forbidden('Reserva sem pagamento confirmado ou já encerrada.', code='reservation_not_active')
+        # Card 655: de novo sob a trava, para a reserva que acabou de ser confirmada.
+        if not in_progress(conn, user.user_id, reservation_id):
+            legal.require_accepted(conn, user.user_id)
         from .payments import full_refund_pending
         already_connected = conn.execute("""select 1 from game_sessions where reservation_id=%s
             and status='active' and first_connected_at is not null""", (r['id'],)).fetchone()

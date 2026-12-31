@@ -1,11 +1,11 @@
 ﻿'use client';
 import Link from 'next/link';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowUpRight, ChevronDown, Gamepad2, LifeBuoy, ListOrdered, MessagesSquare, Send, Ticket, Timer, Trash2, Wrench } from 'lucide-react';
 import { Alert, BlockError, Empty, Field, Loading, Modal, PageHeader } from '@/components/ui';
 import { toast } from '@/components/Toaster';
 import { ApiError, del, post } from '@/lib/api';
-import { useAuth } from '@/lib/auth';
+import { isRestricted, useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
 import { TICKET_CATEGORY, TICKET_STATUS, dateTime } from '@/lib/format';
 import { useFeatures } from '@/lib/features';
@@ -36,6 +36,13 @@ export default function Suporte() {
   const [selected, setSelected] = useState<SupportTicket | null>(null);
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState('');
+
+  // Card 655: o link "Pedir reembolso" da tela de aceite já abre o chamado na categoria certa.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('assunto') === 'reembolso') {
+      setForm((current) => ({ ...current, category: 'reembolso', subject: current.subject || 'Pedido de reembolso' }));
+    }
+  }, []);
 
   const termsMissing = form.category === 'aluguel' && !form.read_owner_terms;
 
@@ -80,6 +87,8 @@ export default function Suporte() {
   return (
     <>
       <PageHeader title="Central de suporte" subtitle={`Encontre respostas rápidas ou fale com a nossa equipe.${features?.support_hours_text ? ` ${features.support_hours_text}` : ''}`} />
+      {isRestricted(me) && <Alert inline kind="warn"><span>Você ainda não aceitou os termos vigentes.{' '}
+        <Link className="link-purple" href="/aceite-termos">Voltar ao aceite</Link></span></Alert>}
       <div className={`${styles.page} justify-text`}>
         <div className={styles.columns}>
           <section className={styles.panel} aria-labelledby="support-faq">

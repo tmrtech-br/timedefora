@@ -17,13 +17,13 @@ export type ProgramTerms = { id: string; version: string; title: string; body: s
   accepted_at: string | null; is_owner: boolean; is_staff: boolean; previously_accepted?: boolean };
 
 /** Adesão ao programa de aluguel: lê e aceita cada cláusula, confirma com a senha e libera o portal do proprietário. */
-type EnrollmentProps = { terms: ProgramTerms; onDone: () => void; onDecline?: () => void; reaccept?: boolean; onAccepted?: () => void };
+type EnrollmentProps = { terms: ProgramTerms; onDone: () => void; reaccept?: boolean; onAccepted?: () => void };
 
 export default function OwnerEnrollment(props: EnrollmentProps) {
   return <OwnerEnrollmentForm key={`${props.terms.id}:${props.terms.text_hash || props.terms.body}`} {...props} />;
 }
 
-function OwnerEnrollmentForm({ terms, onDone, onDecline, reaccept = false, onAccepted }: EnrollmentProps) {
+function OwnerEnrollmentForm({ terms, onDone, reaccept = false, onAccepted }: EnrollmentProps) {
   const { me, refresh } = useAuth();
   const { intro, sections } = policySections(terms.body);
   const [accepted, setAccepted] = useState<boolean[]>(() => sections.map(() => false));
@@ -119,7 +119,6 @@ function OwnerEnrollmentForm({ terms, onDone, onDecline, reaccept = false, onAcc
       <div className="row">
         <BusyButton shared busy={busy} busyLabel="Confirmando…" type="submit" className="btn primary" disabled={!all || !password || busy}><Sparkles size={16} aria-hidden />{reaccept ? 'Aceitar versão vigente e continuar' : 'Aceitar e liberar o portal'}</BusyButton>
         <Link className="btn" href="/alugue-seu-console">Ver como funciona</Link>
-        {onDecline && <button className="btn" type="button" disabled={busy} onClick={onDecline}>Não aceitar agora</button>}
       </div>
     </section>
   </form>;

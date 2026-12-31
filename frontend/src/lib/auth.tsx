@@ -4,24 +4,27 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { ApiError, get, post } from './api';
 import type { Me } from './types';
 
-// Card 655: rotas que continuam livres com aceite pendente: jogo e sessão, reservas e pagamento em andamento,
-// suporte, conta (perfil e exclusão), portais de proprietário e streamer (têm termos próprios), entrada na
-// conta e os próprios documentos.
-const TERMS_EXEMPT_PREFIXES = [
+// Card 655: sem o aceite, só ficam abertos o próprio aceite, os documentos, o suporte, a entrada na conta e a
+// tela de jogo (a sessão em andamento nunca é derrubada; quem recusa começar uma nova é o servidor).
+const TERMS_FREE_PREFIXES = [
   '/aceite-termos', '/termos', '/privacidade', '/politica-cancelamento',
-  '/jogar', '/sessoes', '/minhas-filas', '/checkout', '/pagamentos',
-  '/suporte', '/notificacoes', '/perfil', '/configuracoes', '/conta-excluida',
-  '/proprietario', '/recebimentos', '/streamer', '/parceiro-streamer',
+  '/jogar', '/suporte', '/conta-excluida',
   '/entrar', '/mfa', '/verificar-email', '/recuperar-senha', '/redefinir-senha',
 ];
 
-/** Pelo backend, o aceite pendente só impede reserva nova: o site nunca tira quem está em sessão nem bloqueia o painel da equipe. */
-export function shouldRedirectToTerms(
-  pathname: string | null | undefined,
-  me: Pick<Me, 'terms_pending' | 'active_session' | 'roles'> | null | undefined,
-): boolean {
-  if (!pathname || !me?.terms_pending || me.active_session || me.roles?.some((r) => ['operator', 'admin', 'superadmin'].includes(r))) return false;
-  return !TERMS_EXEMPT_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(prefix + '/'));
+type TermsAccount = Pick<Me, 'terms_pending' | 'active_session' | 'roles' | 'has_password'>;
+
+/** Conta restrita por falta de aceite. A equipe é cobrada só ao reservar; sessão em andamento segue até o fim. */
+export function isRestricted(me: TermsAccount | null | undefined): boolean {
+  if (!me?.terms_pending || me.active_session) return false;
+  return !me.roles?.some((r) => ['operator', 'admin', 'superadmin'].includes(r));
+}
+
+export function shouldRedirectToTerms(pathname: string | null | undefined, me: TermsAccount | null | undefined): boolean {
+  if (!pathname || !isRestricted(me)) return false;
+  // Conta só Google precisa definir uma senha no perfil antes de excluir a conta.
+  if (me?.has_password === false && pathname === '/perfil') return false;
+  return !TERMS_FREE_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(prefix + '/'));
 }
 
 // Passado esse tempo sem resposta, quem ainda não é conhecido vira "erro de sessão". A requisição não é
@@ -177,17 +180,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [sessionStatus, refresh]);
   useEffect(() => {
-    if (loading || !shouldRedirectToTerms(pathname, me)) return;
+    // A leitura guardada de "em sessão" pode estar velha (a sessão já acabou): quem decide é a reconsulta.
+    if (loading || !me?.terms_pending || !shouldRedirectToTerms(pathname, { ...me, active_session: false })) return;
     let cancelled = false;
-    // Reconsulta antes de sair da página: a sessão de jogo pode ter começado depois da última leitura.
     get<{ authenticated: boolean; user?: Me }>('/me/session').then((s) => {
       if (cancelled || !shouldRedirectToTerms(pathname, s.user)) return;
       // O fragmento fica fora de `proximo`: assim o que vem depois do # nunca vai para o servidor.
       const { search, hash } = window.location;
       router.replace(`/aceite-termos?proximo=${encodeURIComponent(pathname + search)}${hash}`);
-    }).catch(() => { /* sem resposta, fica onde está; o backend segue recusando reserva nova */ });
+    }).catch(() => { /* sem resposta, fica onde está; o backend segue recusando */ });
     return () => { cancelled = true; };
   }, [loading, me, pathname, router]);
+  // O servidor recusou uma ação por falta de aceite (os termos mudaram com a tela aberta).
+  useEffect(() => {
+    const onRequired = () => {
+      void refreshUser().then((user) => {
+        if (user?.terms_pending) router.push(`/aceite-termos?proximo=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+      });
+    };
+    window.addEventListener('timedefora:terms-required', onRequired);
+    return () => window.removeEventListener('timedefora:terms-required', onRequired);
+  }, [refreshUser, router]);
   return (
     <AuthCtx.Provider value={{ me, loading, sessionStatus, sessionError, refresh, refreshUser, logout }}>
       {children}

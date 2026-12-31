@@ -6,7 +6,7 @@ import {
   BadgeDollarSign, Bell, CirclePlay, CreditCard, Gamepad2, Headphones, Heart, Home, Info, Keyboard, ListOrdered, Lock, LogOut, Menu, Monitor, Receipt,
   PanelLeftClose, PanelLeftOpen, Settings, ShieldCheck, ShieldHalf, Smartphone, Tablet, Tag, UserRound, UserRoundPlus, X, Zap,
 } from 'lucide-react';
-import { useAuth, isStaff } from '@/lib/auth';
+import { useAuth, isStaff, isRestricted } from '@/lib/auth';
 import { useFeatures } from '@/lib/features';
 import { useTouchDevice } from '@/lib/touch-prefs';
 import { sidebarPortalEntry } from '@/lib/streamerPortal.mjs';
@@ -205,6 +205,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const path = usePathname();
+  const { me } = useAuth();
+  // Card 655: menu apagado enquanto falta o aceite. Na tela de aceite a sessão já acabou.
+  const locked = isRestricted(me && path === '/aceite-termos' ? { ...me, active_session: false } : me);
   useEffect(() => setOpen(false), [path]);
   useEffect(() => {
     if (!open) return;
@@ -219,6 +222,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }, [open]);
   return (
     <Toaster>
+      <div className={locked ? 'terms-locked' : 'terms-open'}>
       <a href="#conteudo" className="skip-link">Pular para o conteúdo</a>
       <Header onMenu={() => setOpen(!open)} menuOpen={open} />
       <TestModeNotice />
@@ -228,6 +232,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           <main id="conteudo" tabIndex={-1} className={path === '/' ? 'content' : 'content pad'}>{children}</main>
           <Footer />
         </div>
+      </div>
       </div>
     </Toaster>
   );
