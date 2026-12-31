@@ -28,7 +28,7 @@ async function mock(page: Page, active: boolean, onAccept?: (body: Record<string
 }
 
 for (const width of [320, 390]) {
-  test(`íntegra dos termos acessível a ${width}px com texto ampliado`, async ({ page }) => {
+  test(`íntegra dos termos acessível a ${width}px com texto ampliado`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 844 });
     await mock(page, true);
     await page.goto('/proprietario/termos');
@@ -36,11 +36,21 @@ for (const width of [320, 390]) {
     await expect(terms).toContainText('Não usar nem ligar manualmente');
     // Dobrar o texto efetivo também cobre estilos existentes que usam px.
     await terms.evaluate((el) => {
-      const nodes = Array.from(el.querySelectorAll<HTMLElement>('p, h3, summary, span'));
+      const nodes = Array.from(el.querySelectorAll<HTMLElement>('p, h2, h3, summary, span'));
       const sizes = nodes.map((node) => parseFloat(getComputedStyle(node).fontSize));
       nodes.forEach((node, i) => { node.style.fontSize = `${sizes[i] * 2}px`; });
     });
     await expect(terms.getByRole('heading', { level: 3, name: 'Exclusividade' })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath(`titulo-${width}.png`) });
+    // O texto do título precisa caber dentro do respiro interno do cartão, não só dentro da borda.
+    const excess = await terms.getByRole('heading', { level: 2 }).evaluate((el) => {
+      const card = el.closest('.enroll-hero')!;
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const right = Math.max(...Array.from(range.getClientRects(), (rect) => rect.right));
+      return right - (card.getBoundingClientRect().right - parseFloat(getComputedStyle(card).paddingRight));
+    });
+    expect(excess).toBeLessThanOrEqual(1);
     expect(await terms.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   });
