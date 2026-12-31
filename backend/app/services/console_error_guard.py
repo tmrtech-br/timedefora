@@ -23,6 +23,11 @@ def billing_status(data, session_id, *, multiplayer=False):
             return {**data, 'streaming': False, 'seconds_without_video': lost}
         return None
     evidence = data.get('console_error')
+    if (multiplayer and data.get('guest_seat_state') == 'active' and data.get('streaming') is True
+            and (not isinstance(evidence, dict) or evidence.get('result') != 'erro_confirmado')):
+        seconds = data.get('seconds_without_video')
+        if type(seconds) in (float, int) and math.isfinite(seconds) and 0 <= seconds <= 86400:
+            return data
     if not isinstance(evidence, dict) or evidence.get('result') not in ('erro_confirmado', 'ok'):
         return None
     seconds = evidence.get('seconds')

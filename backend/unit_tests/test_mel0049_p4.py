@@ -56,16 +56,31 @@ def test_invalidated_multiplayer_reservation_keeps_manual_resolution(monkeypatch
 
 def test_failed_automatic_refund_notifies_staff_without_propagating(monkeypatch):
     from app.services import preparation
+    from app.core.errors import AppError
     monkeypatch.setattr(recovery, 'lock_reservation', lambda conn, r: r)
     monkeypatch.setattr(recovery, 'eligibility', lambda *args: {'payment_id': 'p', 'refund_cents': 100})
     def fail(*args):
-        raise RuntimeError('falha sintética')
+        raise AppError(409, 'not_refundable', 'falha sintética')
     monkeypatch.setattr(recovery.payments, 'create_refund', fail)
     staff = []
     monkeypatch.setattr(preparation, 'notify_staff', lambda *args, **kwargs: staff.append(args))
     conn = SimpleNamespace(execute=lambda *args: None, transaction=nullcontext)
     assert recovery.refund_multiplayer_failure(conn, {'id': 'r', 'player_count': 2}) is None
     assert len(staff) == 1
+
+
+@pytest.mark.parametrize('error', [__import__('psycopg').errors.DeadlockDetected,
+                                    __import__('psycopg').errors.SerializationFailure,
+                                    __import__('psycopg').errors.LockNotAvailable, RuntimeError])
+def test_unexpected_and_transient_failures_are_not_swallowed(monkeypatch, error):
+    monkeypatch.setattr(recovery, 'lock_reservation', lambda conn, r: r)
+    monkeypatch.setattr(recovery, 'eligibility', lambda *args: {'payment_id': 'p', 'refund_cents': 100})
+    def fail(*args):
+        raise error('falha sintética')
+    monkeypatch.setattr(recovery.payments, 'create_refund', fail)
+    conn = SimpleNamespace(execute=lambda *args: None, transaction=nullcontext)
+    with pytest.raises(error):
+        recovery.refund_multiplayer_failure(conn, {'id': 'r', 'player_count': 2})
 
 
 def test_free_unserved_reservation_is_cancelled_and_escalated_without_restoring_redeemed_coupon(monkeypatch):

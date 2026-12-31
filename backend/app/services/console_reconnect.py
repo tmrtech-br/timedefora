@@ -225,7 +225,7 @@ def _apply_console(session_id, data, observed_at):
                 apply_guarded_history(conn, s, evidence['outages'], observed_at,
                                       **screen_kwargs(data))
             multiplayer = False
-            if data.get('guest_seat_state') == 'lost':
+            if data.get('guest_seat_state') in ('lost', 'active'):
                 reservation = conn.execute('select player_count from reservations where id=%s',
                                            (s['reservation_id'],)).fetchone()
                 multiplayer = bool(reservation and reservation['player_count'] == 2)

@@ -83,7 +83,7 @@ def _resolve_affected(conn, affected: list[dict], resolution: str | None, reason
         full = one(conn, 'select * from reservations where id=%s for update', (r['id'],))
         s = one(conn, "select * from game_sessions where reservation_id=%s and status in ('ready','active')", (r['id'],))
         if s:
-            sessions.end_session(conn, s, 'admin')
+            sessions.end_session(conn, s, 'admin', automatic_multiplayer_refund=False)
         scheduling.release_reservation(conn, full, 'cancelled', f'Alteração operacional: {reason}', actor)
         pay = one(conn, "select * from payments where reservation_id=%s and status='approved' and not is_duplicate", (r['id'],))
         if pay:
@@ -2648,7 +2648,7 @@ def admin_cancel(rid: uuid.UUID, body: AdminCancelIn, background: BackgroundTask
             raise conflict('not_cancellable', 'Reserva não pode ser cancelada neste estado.')
         s = one(conn, "select * from game_sessions where reservation_id=%s and status in ('ready','active')", (rid,))
         if s:
-            sessions.end_session(conn, s, 'admin')
+            sessions.end_session(conn, s, 'admin', automatic_multiplayer_refund=not body.refund)
         if r['status'] == 'needs_resolution':
             conn.execute("update reservations set status='cancelled', cancel_reason=%s, cancelled_by=%s, cancelled_at=%s where id=%s",
                          (body.reason, p.user_id, timeutil.now(), rid))
@@ -3127,7 +3127,8 @@ def decide(crid: uuid.UUID, body: DecideIn, background: BackgroundTasks, p: Prin
                 (r['id'],),
             )
             if active_session:
-                sessions.end_session(conn, active_session, 'admin')
+                sessions.end_session(conn, active_session, 'admin',
+                                     automatic_multiplayer_refund=body.refund_cents == 0)
                 ended_session_id = active_session['id']
             if r['status'] in ('confirmed', 'pending_payment') or (r['status'] == 'active' and not active_session):
                 scheduling.release_reservation(conn, r, 'cancelled', cr['reason'], p.user_id)

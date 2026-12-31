@@ -14,7 +14,7 @@ import psycopg
 
 from ..core import timeutil
 from ..core.db import audit_event, insert
-from ..core.errors import conflict, not_found
+from ..core.errors import AppError, conflict, not_found
 from . import notifications, payments, scheduling, streamer_commissions
 from .settings_store import get_settings
 
@@ -329,7 +329,7 @@ def refund_multiplayer_failure(conn, r: dict) -> dict | None:
                          (f"Estorno de {timeutil.money(el['refund_cents'])} solicitado automaticamente.", r['id']))
             return payments.create_refund(conn, el['payment_id'], el['refund_cents'],
                                           'Falha da plataforma no multiplayer: estorno automático.', None)
-    except Exception:
+    except AppError:
         import logging
         from . import preparation
         logging.getLogger(__name__).exception('Falha ao pedir estorno multiplayer automático.')
