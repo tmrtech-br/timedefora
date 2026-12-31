@@ -8,7 +8,7 @@ from app.services import payments, owner_settlements
 
 
 @pytest.mark.parametrize('path,count', [
-    ('backend/app/routers/admin.py', 2),        # card 657: cancelamento e decisão usam recovery._paid
+    ('backend/app/routers/admin.py', 1),        # card 657: os demais caminhos usam recovery._paid
     ('backend/app/services/recovery.py', 1),
 ])
 def test_selects_original_payment_over_failed_duplicate(path, count):

@@ -90,7 +90,7 @@ function Room() {
     const accepted = await confirm({
       title: quote?.automatic ? 'Cancelar a reserva?' : isWithdrawal ? 'Solicitar direito de arrependimento (CDC)?' : 'Solicitar cancelamento?',
       message: <>
-        {quote
+        {quote && (quote.automatic || !isWithdrawal)
           ? <>Reserva <b>{r?.code}</b>. {quote.message}</>
           : isWithdrawal
           ? <>Seu pedido de arrependimento (art. 49 do CDC) referente à reserva <b>{r?.code}</b> será registrado para análise sem exigência de justificativa.</>
@@ -132,7 +132,7 @@ function Room() {
               Direito de arrependimento (art. 49 CDC)
             </button>
           </div>
-          {r.refund_quote && <Alert inline kind={r.refund_quote.retained_cents || !r.refund_quote.automatic ? 'warn' : 'info'}>{r.refund_quote.message}</Alert>}
+          {r.refund_quote && (r.refund_quote.automatic || requestKind !== 'withdrawal') && <Alert inline kind={r.refund_quote.retained_cents || !r.refund_quote.automatic ? 'warn' : 'info'}>{r.refund_quote.message}</Alert>}
           <p className="small muted" style={{ margin: 0 }}>
             {requestKind === 'withdrawal'
               ? 'O direito de arrependimento (art. 49 do CDC, em até 7 dias) não exige justificativa nem é negado automaticamente por proximidade ou início da sessão.'

@@ -490,7 +490,8 @@ def _continue_with_next(conn, s: dict, n):
     return s2
 
 
-def end_session(conn, s: dict, reason: str, status: str = 'ended', *, automatic_multiplayer_refund=True) -> None:
+def end_session(conn, s: dict, reason: str, status: str = 'ended', *, automatic_multiplayer_refund=True,
+                notify_player=True) -> None:
     n = timeutil.now()
     s = lock_session(conn, s['id'])
     if not s or s['status'] not in ('ready', 'active'):
@@ -537,6 +538,8 @@ def end_session(conn, s: dict, reason: str, status: str = 'ended', *, automatic_
         _event(conn, s['id'], 'continued', {'reservation_id': str(nxt['reservation_id']), 'session_id': str(nxt['id'])})
     r = conn.execute('select r.code, g.title from reservations r join games g on g.id=r.game_id where r.id=%s', (s['reservation_id'],)).fetchone()
     refunded = reason == 'admin' and s.get('forced_end_at') and s['forced_end_at'] <= n
+    if not notify_player:
+        return
     notifications.notify(conn, str(s['user_id']), 'session_ended', {'jogo': r['title'], 'motivo': 'pagamento estornado' if refunded else {
         'time_up': 'tempo contratado encerrado', 'user_ended': 'encerrada por você', 'admin': 'encerrada pela operação',
         'failure': 'falha operacional', 'no_show': 'ausência'}.get(reason, reason)},

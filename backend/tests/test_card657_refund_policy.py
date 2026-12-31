@@ -8,7 +8,9 @@ from app.core.db import all_, insert, one, tx
 from app.services import refund_policy
 from app.services.settings_store import DEFAULTS
 
-from conftest import Api, admin_api, at, login, make_user, pay, reserve
+from conftest import admin_api, at, login, make_user, pay, reserve
+from test_repasses import _console_do_dono
+from test_card499_streamers import _coupon, _streamer
 
 
 def _bought(world, freeze, name='jog657', days_ago=8, **extra):
@@ -120,7 +122,7 @@ def test_retencao_arredonda_a_favor_do_cliente_e_usa_o_valor_pago(world, freeze)
         paid = one(conn, 'select amount_cents from payments where reservation_id=%s', (rid,))['amount_cents']
     assert paid < 5000
     freeze(at(2, 8))
-    out = _cancel(api, rid)
+    out = _cancel(api, rid, expected_refund_cents=paid - paid // 2)
     assert out.status_code == 200, out.text
     assert out.json()['retained_cents'] == paid // 2
     assert _refunded(rid)['s'] == paid - paid // 2
@@ -153,7 +155,7 @@ def test_console_preparado_tem_a_sessao_encerrada(world, freeze):
         r = one(conn, 'select * from reservations where id=%s', (rid,))
         from app.services import sessions
         session = sessions.prepare_session(conn, r)
-    out = _cancel(api, rid)
+    out = _cancel(api, rid, expected_refund_cents=2500)
     assert out.status_code == 200, out.text
     with tx() as conn:
         assert one(conn, 'select status from game_sessions where id=%s', (session['id'],))['status'] == 'ended'
@@ -195,7 +197,7 @@ def test_pedido_antigo_em_analise_e_resolvido_pelo_cancelamento_automatico(world
         r = one(conn, 'select user_id from reservations where id=%s', (rid,))
         insert(conn, 'cancellation_requests', {'reservation_id': rid, 'user_id': r['user_id'], 'reason': 'Pedido antigo'})
     freeze(at(2, 8))
-    assert _cancel(api, rid).status_code == 200
+    assert _cancel(api, rid, expected_refund_cents=2500).status_code == 200
     with tx() as conn:
         rows = all_(conn, 'select status, refund_cents from cancellation_requests where reservation_id=%s', (rid,))
     assert [(x['status'], x['refund_cents']) for x in rows] == [('approved', 2500)]
@@ -215,3 +217,87 @@ def test_sem_valor_pago_apenas_cancela():
     facts = refund_policy.Facts(None, 0, now - timedelta(days=30), now + timedelta(minutes=30), False)
     q = refund_policy.evaluate({'status': 'confirmed', 'starts_at': now + timedelta(minutes=30)}, facts, now, DEFAULTS)
     assert (q.band, q.refund_cents, q.retained_cents, q.automatic) == ('late', 0, 0, True)
+
+
+def test_retencao_exige_o_valor_visto_pelo_jogador(world, freeze):
+    api, rid = _bought(world, freeze)
+    freeze(at(2, 8))
+    out = _cancel(api, rid)                      # tela antiga ou chamada direta, sem o valor
+    assert out.status_code == 409 and out.json()['code'] == 'refund_changed', out.text
+    assert _status(rid) == 'confirmed' and _refunded(rid)['n'] == 0
+
+
+def test_outro_jogador_nao_consulta_nem_cancela(world, freeze):
+    api, rid = _bought(world, freeze)
+    other = login(make_user('intruso657'))
+    assert other.get(f'/reservations/{rid}').status_code == 404
+    assert _cancel(other, rid).status_code == 404
+    assert _status(rid) == 'confirmed'
+
+
+def _with_owner_and_streamer(world):
+    owner = make_user('dono657', roles=('client', 'owner'))
+    _console_do_dono(world, owner)
+    admin, _ = admin_api('adm657s')
+    assert _coupon(admin, _streamer(admin)).status_code == 201
+
+
+@pytest.mark.parametrize('prepared', [True, False])
+def test_parte_retida_nao_gera_repasse_nem_comissao(world, freeze, prepared):
+    _with_owner_and_streamer(world)
+    api, rid = _bought(world, freeze, coupon_code='FULANA10')
+    with tx() as conn:
+        r = one(conn, 'select * from reservations where id=%s', (rid,))
+    assert r['owner_user_id'] and r['owner_share_bps']
+    freeze(at(2, 9, 27))
+    if prepared:
+        with tx() as conn:
+            from app.services import sessions
+            sessions.prepare_session(conn, r)
+    shown = _quote(api, rid)
+    assert shown['retained_cents'] > 0
+    out = _cancel(api, rid, expected_refund_cents=shown['refund_cents'])
+    assert out.status_code == 200, out.text
+    with tx() as conn:
+        for table, column in (('owner_settlements', 'owner_cents'), ('streamer_commissions', 'amount_cents')):
+            rows = all_(conn, f'select status, {column} amount from {table} where reservation_id=%s', (rid,))
+            assert len(rows) == (1 if prepared else 0), (table, rows)
+            assert all(x['status'] == 'cancelled' and x['amount'] == 0 for x in rows), (table, rows)
+        titles = [x['title'] for x in all_(conn, 'select title from notifications where user_id=%s', (r['user_id'],))]
+        assert 'Solicitação de cancelamento analisada' in titles and not any('encerrada' in t.lower() for t in titles)
+
+
+def _replacement(api, rid):
+    with tx() as conn:
+        conn.execute("update reservations set status='needs_resolution' where id=%s", (rid,))
+    assert api.post(f'/reservations/{rid}/reschedule', json={}).status_code in (200, 201)
+    with tx() as conn:
+        return str(one(conn, 'select id from reservations where rescheduled_from=%s', (rid,))['id'])
+
+
+def test_operacao_cancela_reposicao_e_estorna_a_venda_original(world, freeze):
+    api, rid = _bought(world, freeze)
+    new_id = _replacement(api, rid)
+    admin, _ = admin_api()
+    out = admin.post(f"/admin/assignments/{world['assignment']['id']}/cancel",
+                     json={'reason': 'Jogo retirado de operação', 'resolution': 'cancel_and_refund'})
+    assert out.status_code == 200, out.text
+    assert _status(new_id) == 'cancelled'
+    with tx() as conn:
+        rows = all_(conn, '''select rf.amount_cents, p.reservation_id from refunds rf
+                             join payments p on p.id=rf.payment_id''')
+    assert [(x['amount_cents'], str(x['reservation_id'])) for x in rows] == [(5000, rid)]
+
+
+def test_incidente_em_reposicao_estorna_a_venda_original(world, freeze):
+    api, rid = _bought(world, freeze)
+    new_id = _replacement(api, rid)
+    admin, _ = admin_api()
+    with tx() as conn:
+        incident = insert(conn, 'service_incidents', {'reservation_id': new_id, 'console_id': world['console']['id'],
+                                                      'kind': 'console_failure', 'description': 'Falha na reposição'})
+    out = admin.post(f"/admin/incidents/{incident['id']}/resolve",
+                     json={'compensation': 'refund', 'compensation_notes': 'Falha nossa'})
+    assert out.status_code == 200, out.text
+    assert _refunded(new_id)['n'] == 0      # o estorno é registrado na venda original
+    assert _refunded(rid) == {'s': 5000, 'n': 1}

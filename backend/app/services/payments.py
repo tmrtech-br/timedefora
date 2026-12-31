@@ -414,11 +414,12 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
     return new_status
 
 
-def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident_id=None, intent_id=None, cancellation_request_id=None):
+def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident_id=None, intent_id=None, cancellation_request_id=None,
+                    claimant_id=None):
     # A inserção do estorno também referencia a reserva por chave estrangeira.
     _lock_payment_reservation(conn, payment_id)
     p = conn.execute('select * from payments where id=%s for update', (payment_id,)).fetchone()
-    claimant_id = None      # reposição que pede o estorno do pagamento da reserva de origem
+    # claimant_id: reposição que pede o estorno do pagamento da reserva de origem.
     if cancellation_request_id is not None:
         if not p:
             raise conflict('not_refundable', 'Somente pagamentos aprovados podem ser reembolsados.')
@@ -482,8 +483,10 @@ def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident
     return rf
 
 
-def create_refund(conn, payment_id, amount_cents: int, reason: str, by_user, *, incident_id=None, intent_id=None, cancellation_request_id=None) -> dict:
-    refund = _request_refund(conn, payment_id, amount_cents, reason, by_user, incident_id=incident_id, intent_id=intent_id, cancellation_request_id=cancellation_request_id)
+def create_refund(conn, payment_id, amount_cents: int, reason: str, by_user, *, incident_id=None, intent_id=None, cancellation_request_id=None,
+                  claimant_id=None) -> dict:
+    refund = _request_refund(conn, payment_id, amount_cents, reason, by_user, incident_id=incident_id, intent_id=intent_id,
+                             cancellation_request_id=cancellation_request_id, claimant_id=claimant_id)
     if refund['status'] in ('completed', 'failed'):
         return refund
     return refund_after_commit(conn, refund)

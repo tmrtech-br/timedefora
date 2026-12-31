@@ -80,14 +80,14 @@ def _resolve_affected(conn, affected: list[dict], resolution: str | None, reason
     if len(reason.strip()) < 5:
         raise unprocessable('reason_required', 'Informe a justificativa.')
     for r in affected:
-        full = one(conn, 'select * from reservations where id=%s for update', (r['id'],))
+        full = recovery.lock_reservation(conn, one(conn, 'select * from reservations where id=%s', (r['id'],)))
         s = one(conn, "select * from game_sessions where reservation_id=%s and status in ('ready','active')", (r['id'],))
         if s:
             sessions.end_session(conn, s, 'admin')
         scheduling.release_reservation(conn, full, 'cancelled', f'Alteração operacional: {reason}', actor)
-        pay = one(conn, "select * from payments where reservation_id=%s and status='approved' and not is_duplicate", (r['id'],))
-        if pay:
-            payments.create_refund(conn, pay['id'], pay['amount_cents'], f'Alteração operacional: {reason}', actor)
+        pay, refundable = refund_policy.balance(conn, full)   # reposição devolve pela venda original
+        if refundable:
+            payments.create_refund(conn, pay['id'], refundable, f'Alteração operacional: {reason}', actor)
         notifications.notify(conn, str(r['user_id']), 'schedule_changed', {'codigo': r['code'], 'motivo': reason},
                              dedupe=f"schedule_changed:{r['id']}", link='/sessoes')
         audit_event(conn, 'reservation.cancelled_by_admin', 'reservations', r['id'], reason=reason)
@@ -2982,10 +2982,17 @@ def resolve_incident(iid: uuid.UUID, body: ResolveIncidentIn, p: Principal = Dep
         if refund and refund['status'] != 'completed':
             payments.refund_after_commit(conn, refund)
         if refund is None and compensation == 'refund' and i['reservation_id']:
-            pay = one(conn, "select * from payments where reservation_id=%s and status='approved' and not is_duplicate", (i['reservation_id'],))
+            claimant = {}
+            if r and r.get('rescheduled_from'):          # reposição: o pagamento é o da venda original
+                pay, credit = refund_policy.balance(conn, r)
+                claimant = {'claimant_id': r['id']}
+                if pay and body.refund_cents and body.refund_cents > credit:
+                    raise bad_request('invalid_amount', 'Valor de reembolso maior que o crédito desta reposição.')
+            else:
+                pay = one(conn, "select * from payments where reservation_id=%s and status='approved' and not is_duplicate", (i['reservation_id'],))
             if pay:
-                amount = body.refund_cents or pay['amount_cents']
-                if owned and body.owner_fault == 'renter':
+                amount = body.refund_cents or (credit if claimant else pay['amount_cents'])
+                if owned and body.owner_fault == 'renter' and not claimant:
                     refunded = one(conn, '''
                         select coalesce(sum(amount_cents),0) amount from refunds
                         where payment_id=%s and status='completed'
@@ -2994,7 +3001,7 @@ def resolve_incident(iid: uuid.UUID, body: ResolveIncidentIn, p: Principal = Dep
                 if amount > 0:
                     forced_end.require_confirmation(conn, pay['id'], amount, body.confirm_active_session)
                     refund = payments.create_refund(conn, pay['id'], amount, 'Compensação de incidente',
-                                                    p.user_id, incident_id=iid)
+                                                    p.user_id, incident_id=iid, **claimant)
         if refund is None or refund['status'] == 'completed':
             _record_incident_resolution(conn, iid, i, body, compensation, owned)
             return {'ok': True}
@@ -3125,15 +3132,20 @@ class DecideIn(BaseModel):
 def decide(crid: uuid.UUID, body: DecideIn, background: BackgroundTasks, p: Principal = Depends(ADMIN)):
     ended_session_id = None
     with tx() as conn:
+        hint = one(conn, "select * from cancellation_requests where id=%s and status='requested'", (crid,))
+        if not hint:
+            raise not_found()
+        # Mesma ordem do cancelamento do jogador: reserva (e origem, e pagamentos) antes do pedido.
+        r = recovery.lock_reservation(conn, one(conn, 'select * from reservations where id=%s', (hint['reservation_id'],)))
         cr = one(conn, "select * from cancellation_requests where id=%s and status='requested' for update", (crid,))
         if not cr:
             raise not_found()
-        r = one(conn, 'select * from reservations where id=%s', (cr['reservation_id'],))
-        r = recovery.lock_reservation(conn, r)          # trava também a origem e os pagamentos antes do saldo
         pay, refundable = refund_policy.balance(conn, r) if body.approve else (None, 0)
         amount = body.refund_cents
         if body.approve and amount is None:
             amount = refundable                          # nunca devolve de novo o que já foi devolvido
+        if body.approve and pay and amount > refundable:  # reposição: teto é o crédito dela
+            raise bad_request('invalid_amount', 'Valor de reembolso inválido.')
         conn.execute('update cancellation_requests set status=%s, decided_by=%s, decided_at=%s, decision_notes=%s, refund_cents=%s where id=%s',
                      ('approved' if body.approve else 'denied', p.user_id, timeutil.now(), body.notes, amount, crid))
         if body.approve:
