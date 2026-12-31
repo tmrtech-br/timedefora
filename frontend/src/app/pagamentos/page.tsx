@@ -5,6 +5,7 @@ import RequireAuth from '@/components/RequireAuth';
 import { BlockError, Empty, PageHeader, Skeleton, StatusPill } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
 import DateFilter from '@/components/DateFilter';
+import RefundList from '@/components/RefundList';
 import { dateTime, moneyWithCents, PAYMENT_STATUS } from '@/lib/format';
 import styles from './payments.module.css';
 import table from '@/components/ResponsiveTable.module.css';
@@ -92,6 +93,7 @@ function Pagamentos() {
       ) : <Empty>{query
         ? <><p>Nenhum pagamento encontrado para esses filtros.</p><button type="button" className="btn" onClick={clear}>Limpar filtros</button></>
         : <><p>Nenhum pagamento.</p><Link className="btn primary" href="/jogos">Ver jogos</Link></>}</Empty>)}
+      <RefundList />
     </>
   );
 }

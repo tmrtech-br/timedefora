@@ -2,17 +2,19 @@
 
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import { Headphones, Landmark, LifeBuoy, Tag } from 'lucide-react';
+import { Headphones, Hourglass, Landmark, LifeBuoy, Tag } from 'lucide-react';
 import StreamerDashboard from '@/components/streamer/StreamerDashboard';
+import RetainedScreen, { RetainedBanner, useRetained } from '@/components/RetainedValue';
 import { PayoutSetup } from '@/components/StripeOnboarding';
 import SupportPanel from '@/components/SupportPanel';
-import { portalMenuItems } from '@/lib/streamerPortal.mjs';
+import { portalMenuItems, visibleMenuItems } from '@/lib/streamerPortal.mjs';
 import type { PortalTabId } from '@/lib/streamerPortalTypes';
 import type { LinkedStreamerAccess } from '@/lib/useStreamerAccess';
 import styles from './StreamerDashboard.module.css';
 
 const STREAMER_ICONS = {
   dashboard: Tag,
+  retido: Hourglass,
   recebimento: Landmark,
   suporte: Headphones,
 } as const;
@@ -40,6 +42,11 @@ export default function StreamerPortal({
   const [supportOpen, setSupportOpen] = useState(false);
   const menu = useRef<HTMLElement>(null);
 
+  const retained = useRetained('streamer');
+  const items = visibleMenuItems(STREAMER_MENU, Boolean(retained));
+  // O link do e-mail (#retido) espera a resposta; sem o recurso, fica no Resumo.
+  const shown: StreamerTab = tab === 'retido' && !retained ? 'dashboard' : tab;
+
   useEffect(() => {
     const fromHash = () => {
       const h = window.location.hash.slice(1) as PortalTabId;
@@ -66,9 +73,9 @@ export default function StreamerPortal({
     if (box && on) {
       box.scrollLeft += on.getBoundingClientRect().left - box.getBoundingClientRect().left - (box.clientWidth - on.clientWidth) / 2;
     }
-  }, [tab]);
+  }, [shown, items.length]);
 
-  const title = STREAMER_MENU.find((item) => item.id === tab)?.label;
+  const title = STREAMER_MENU.find((item) => item.id === shown)?.label;
   const streamerPix = {
     hasPix: access.has_pix ?? null,
     masked: access.pix_masked ?? access.destination_masked ?? null,
@@ -78,12 +85,12 @@ export default function StreamerPortal({
   return (
     <div className="admin-grid owner-portal">
       <nav ref={menu} className="admin-nav" aria-label="Menu do portal do streamer">
-        {STREAMER_MENU.map((m) => (
+        {items.map((m) => (
           <a
             key={m.id}
             href={`#${m.id}`}
-            className={tab === m.id ? 'on' : ''}
-            aria-current={tab === m.id ? 'page' : undefined}
+            className={shown === m.id ? 'on' : ''}
+            aria-current={shown === m.id ? 'page' : undefined}
             onClick={(e) => {
               e.preventDefault();
               go(m.id);
@@ -109,9 +116,14 @@ export default function StreamerPortal({
           </div>
         )}
 
-        {tab !== 'dashboard' && <h2 className="owner-title">{title}</h2>}
+        {shown !== 'dashboard' && <h2 className="owner-title">{title}</h2>}
 
-        {tab === 'dashboard' && (
+        {shown === 'dashboard' && retained && <RetainedBanner data={retained} onOpen={() => go('retido')} />}
+        {shown === 'retido' && (
+          <RetainedScreen roles={['streamer']} onGoBanking={() => go('recebimento')} onSupport={() => setSupportOpen(true)} />
+        )}
+
+        {shown === 'dashboard' && (
           <StreamerDashboard
             streamerName={access.name}
             isDual={false}
@@ -120,7 +132,7 @@ export default function StreamerPortal({
           />
         )}
 
-        {tab === 'recebimento' && (
+        {shown === 'recebimento' && (
           <section id="recebimento">
             <PayoutSetup
               showPix={false}
@@ -133,7 +145,7 @@ export default function StreamerPortal({
           </section>
         )}
 
-        {tab === 'suporte' && (
+        {shown === 'suporte' && (
           <StreamerSupport
             onSupport={() => setSupportOpen(true)}
             onGoBanking={() => go('recebimento')}
