@@ -7,7 +7,7 @@ from psycopg.types.json import Jsonb
 
 from app.core import timeutil
 from app.core.db import all_, one, tx
-from app.services import streamer_link, streamer_retention, streamer_terms
+from app.services import streamer_link, streamer_terms
 
 from conftest import admin_api, at, login, make_user
 from test_card597_streamer_s1 import _accept, _invite, _linked, _streamer
@@ -166,27 +166,6 @@ def test_quem_se_vincula_no_prazo_tambem_e_avisado(boss):
     _publish(boss)
     _, user, api = _linked(boss, 'depois604')
     assert len(_notices(user)) == 1 and _state(api)['upcoming_terms']['version'] == '9.0'
-
-
-def test_mudar_o_prazo_de_retencao_mantem_o_texto_anterior_ate_a_vigencia(boss, person, freeze):
-    user, api = person
-    with tx() as conn:
-        version = streamer_link.current_terms(conn)['version']
-    old_rule = 'continua retido'
-    assert _set(boss, 'streamer_retained_expiry_days', 90).status_code == 200
-    state = _state(api)
-    assert state['terms']['version'] == version and state['terms']['accepted_at']
-    assert old_rule in state['terms']['body'] and state['retention']['days'] == 0
-    assert 'Se em 90 dias' in state['upcoming_terms']['body']
-    assert old_rule in api.get('/policies/streamer_terms').json()['body']
-    with tx() as conn:          # o aceite antigo não traz o prazo novo: nada corre
-        assert streamer_retention._accepted_with_rule(conn, user['id'], 'Se em 90 dias') is None
-    assert _set(boss, 'streamer_retained_expiry_days', 60).status_code == 200     # muda de novo antes da data
-    assert old_rule in _state(api)['terms']['body'] and 'Se em 60 dias' in _state(api)['upcoming_terms']['body']
-    freeze(timeutil.now() + timedelta(days=30))
-    state = _state(login(user))       # a sessão anterior venceu
-    assert 'Se em 60 dias' in state['terms']['body'] and not state['terms']['accepted_at']
-    assert state['retention']['days'] == 60 and not state['upcoming_terms']
 
 
 def _doc(doc_id):

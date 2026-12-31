@@ -15,7 +15,6 @@ from .settings_store import get_settings
 KIND = 'streamer_terms'
 EVENT = 'streamer_terms'
 DAYS_KEY = 'streamer_terms_notice_days'
-RETENTION_KEY = 'streamer_retained_expiry_days'
 LOCK_ID = 604001        # serializa publicar, reagendar e entrar em vigor
 MIN_NOTICE_DAYS = 30    # card 652: prazo prometido na cláusula 10 dos termos
 LINKED = "streamers s join users u on u.id=s.user_id and u.status<>'deleted'"
@@ -163,18 +162,8 @@ def publish(conn, policy_id, by_user, *, immediate: bool = False, reason: str = 
     return doc
 
 
-def effective_retention_days(conn, doc: dict | None = None) -> int:
-    """Prazo da comissão retida escrito na versão vigente: o anterior enquanto a mudança não entra em vigor."""
-    doc = doc or one(conn, 'select frozen_retention_days from policy_documents where kind=%s and is_current', (KIND,))
-    frozen = doc and doc.get('frozen_retention_days')
-    return int(get_settings(conn).get(RETENTION_KEY) or 0) if frozen is None else frozen
-
-
 def render(conn, doc: dict) -> str:
     body = doc['body']
-    if doc.get('frozen_retention_days') is not None:
-        body = body.replace('{retencao_streamer}',
-                            legal.streamer_retention_rule({RETENTION_KEY: doc['frozen_retention_days']}))
     from . import payout_deadline
     if not payout_deadline.is_streamer_payout_terms(body):
         st = {**get_settings(conn), 'payout_delay_days': 7}

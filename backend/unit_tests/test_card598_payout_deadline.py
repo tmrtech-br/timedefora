@@ -264,11 +264,12 @@ def test_minuta_de_repasse_preserva_retencao_agendada(monkeypatch):
     assert 'retencao agendada' in made[0]['body'] and '{prazo_streamer}' in made[0]['body']
 
 
-def test_render_legado_congela_repasse_e_retencao_independentemente(monkeypatch):
+def test_render_legado_congela_repasse_e_retencao_nao_expira(monkeypatch):
     from app.services import streamer_terms
     monkeypatch.setattr(streamer_terms, 'get_settings', lambda conn: {
         'payout_delay_days': 30, 'streamer_retained_expiry_days': 90})
     monkeypatch.setattr(legal, '_ai_retention_days', lambda conn: 30)
     text = streamer_terms.render(None, {'body': '{prazo_streamer} {retencao_streamer}', 'frozen_retention_days': 15})
     assert '7 dias depois da aprovação' in text
-    assert '15 dias' in text and '90 dias' not in text
+    # Card 656: nem o parâmetro nem o prazo congelado antigo trazem a perda de volta.
+    assert legal.STREAMER_RETENTION_RULE in text and '15 dias' not in text and '90 dias' not in text

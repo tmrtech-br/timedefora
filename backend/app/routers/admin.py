@@ -28,7 +28,7 @@ from ..core.money import MONEY_SETTINGS, scrub_audit_row, scrub_money, scrub_sup
 from ..core.permissions import money_visible as _money_visible, owner_match_visible as _owner_match_visible
 from ..services import connection_config, agent_capacity, console_power, game_offerings, maintenance, session_feedback, multiplayer
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
-from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, payout_reminder, preparation, recovery, scheduling, sessions, streamer_applications, streamer_retention, streamer_terms, streamers, support, support_attachments
+from ..services import forced_end, legal, notifications, owner_payouts, owner_settlements, payments, payout_reminder, preparation, recovery, scheduling, sessions, streamer_applications, streamer_terms, streamers, support, support_attachments
 from ..services.connection_config import ConnectionIn
 from ..services import deleted_identity, owners as owner_program
 from ..services.consoles import console_ref, retire_console, retire_owner_consoles
@@ -4006,8 +4006,8 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
     if key == 'streamer_applications_enabled' and body.value is True and not client_signed_var.get():
         raise conflict('streamer_not_ready', 'O site não está assinando o IP do visitante. Crie TDF_CLIENT_IP_SECRET '
                                              'com o mesmo valor na API e na Vercel antes de ligar a candidatura.')
-    if key == 'streamer_retained_expiry_days' and (type(body.value) is not int or not 0 <= body.value <= 3650):
-        raise unprocessable('validation_error', 'Informe um número inteiro de 0 a 3650 dias (0 desliga).')
+    if key == 'streamer_retained_expiry_days' and (type(body.value) is not int or body.value != 0):
+        raise unprocessable('validation_error', 'A perda por prazo foi extinta: o valor só pode ser 0.')
     if key == 'streamer_terms_notice_days' and (type(body.value) is not int or not streamer_terms.MIN_NOTICE_DAYS <= body.value <= 90):
         raise unprocessable('validation_error', 'Informe de 30 a 90 dias.')
     if key == 'payment_gateway' and body.value not in ('mercadopago', 'stripe'):
@@ -4148,14 +4148,13 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         if key in ('prewake_enabled', 'prep_lead_minutes', 'setup_minutes', 'join_bonus_seconds'):
             agents = all_(conn, 'select id from console_agents order by id')
             occupancy_before = {row['id']: agent_capacity.snapshot(conn, row['id']) for row in agents}
-        if key in ('payout_delay_days', 'streamer_retained_expiry_days'):
+        if key == 'payout_delay_days':
             from ..services import payout_deadline, owner_terms
             streamer_terms.lock(conn)
             streamer_terms.promote(conn)
             payout_deadline.lock(conn, exclusive=True)
         schedule_key = key in ('payment_gateway', 'stripe_payout_weekday', 'stripe_payout_hour')
-        days_key = key == 'streamer_retained_expiry_days'
-        previous_value = one(conn, 'select value from global_settings where key=%s', (key,)) if schedule_key or days_key or key == 'payout_delay_days' else None
+        previous_value = one(conn, 'select value from global_settings where key=%s', (key,)) if schedule_key or key == 'payout_delay_days' else None
         conn.execute('''insert into global_settings(key, value, updated_by) values (%s,%s,%s)
                         on conflict (key) do update set value=excluded.value, updated_by=excluded.updated_by''', (key, Jsonb(body.value), p.user_id))
         if schedule_key and (not previous_value or previous_value['value'] != body.value):
@@ -4167,9 +4166,6 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
             payout_deadline.prepare_revised_terms(conn)
             payout_deadline.notify_change(conn, previous_value['value'] if previous_value else DEFAULTS[key],
                                           body.value, timeutil.now().isoformat())
-        if days_key and body.value != (previous_value['value'] if previous_value else DEFAULTS[key]):
-            streamer_retention.on_days_changed(      # card 597: nada retroativo, novo aceite (card 604: agendado)
-                conn, p.user_id, int((previous_value['value'] if previous_value else DEFAULTS[key]) or 0))
         for agent_id, before in occupancy_before.items():
             agent_capacity.validate(conn, agent_id, previous=before)
         audit_event(conn, 'settings.changed', 'global_settings', key, reason=body.reason, details={'value': body.value, **({'previous_value': previous_value['value'] if previous_value else DEFAULTS[key]} if key == 'payout_delay_days' else {})})

@@ -211,12 +211,11 @@ def _redeem(conn, user_id, selector: str, secret: str) -> dict | None:
 # ------------------------------------------------------------------ termos
 def current_terms(conn) -> dict:
     streamer_terms.promote(conn)
-    doc = one(conn, '''select id, version, title, body, published_at, frozen_retention_days from policy_documents
+    doc = one(conn, '''select id, version, title, body, published_at from policy_documents
                        where kind=%s and is_current''', (TERMS_KIND,))
     if not doc:
         raise unprocessable('no_terms', 'Termos do streamer indisponíveis. Fale com o suporte.')
     body = streamer_terms.render(conn, doc)
-    del doc['frozen_retention_days']
     result = {**doc, 'body': body, 'sections': legal.sections(body)}
     return {**result, 'text_hash': owner_terms.fingerprint(result)}
 
@@ -253,7 +252,6 @@ def access(conn, principal) -> dict:
             'has_pix': streamer_retention.has_pix(mine), 'pix_masked': mine['destination_masked'],
             'pix_key_type': mine['pix_key_type'],
             'same_as_owner_pix': streamers.same_as_owner_pix(conn, principal.user_id, mine['destination_enc']),
-            'retention': streamer_retention.at_risk(conn, mine['id']),
             'terms': {**terms, 'accepted_at': accepted_at(conn, principal.user_id, terms['id'])},
             'upcoming_terms': streamer_terms.upcoming(conn)}
 

@@ -38,7 +38,7 @@ def _facts_sql() -> str:
                     and (rec.status='reversed' or %(owner)s or exists
                       (select 1 from stripe_transfers rt where rt.id=rec.transfer_id and rt.owner_cents>0))), 0))
                   as stripe_enviado_centavos,
-             case when st.status in ('cancelled','rejected') or cr.status='released' then 'cancelada'
+             case when st.status in ('cancelled','rejected','expired') or cr.status='released' then 'cancelada'
                   when st.status='paid' or exists (select 1 from stripe_transfers t
                        join payments pt on pt.id=t.payment_id
                        where pt.reservation_id=cr.reservation_id and t.recipient_user_id=%(user)s
@@ -66,6 +66,7 @@ def _facts_sql() -> str:
                         and sp.hold_reason <> 'aguarda_24h')
                     then 'Aguardando o prazo de ' || coalesce(r.streamer_payout_days,7) ||
                          case when coalesce(r.streamer_payout_days,7)=1 then ' dia.' else ' dias.' end
+                  when st.status='expired' then 'Expirada por prazo de cadastro (regra antiga). Fale com o suporte.'
                   when st.status in ('cancelled','rejected') or cr.status='released' then 'Comissão cancelada.'
                   when st.status='held' then 'Comissão em análise.'
                   when st.id is null then 'Aguardando apuração.'
