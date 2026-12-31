@@ -7,7 +7,7 @@ import OwnerInventory from '@/components/OwnerInventory';
 import { Alert } from '@/components/ui';
 import { get, setViewOwner } from '@/lib/api';
 import OwnerEnrollment, { ProgramTermsState, useProgramTerms } from '@/components/owner/OwnerEnrollment';
-import OwnerTermsBanner from '@/components/owner/OwnerTermsBanner';
+import RestrictedPortal from '@/components/RestrictedPortal';
 import { Field } from '@/components/ui';
 import { isStaff, useAuth } from '@/lib/auth';
 import { useStreamerAccess } from '@/lib/useStreamerAccess';
@@ -44,11 +44,6 @@ function SuperadminOwnerView() {
   </section>;
 }
 
-function payoutTerms(version: string): boolean {
-  const match = /^(\d+)\.(\d+)(?:\.\d+)*$/.exec(version);
-  return !!match && (Number(match[1]) > 2 || (Number(match[1]) === 2 && Number(match[2]) >= 4));
-}
-
 function OwnerPortal() {
   const { me } = useAuth();
   const superadmin = me?.roles.includes('superadmin') === true;
@@ -64,15 +59,15 @@ function OwnerPortal() {
   if (superadmin) return <SuperadminOwnerView />;
   if (staff) return <Alert inline kind="error">Contas da equipe não participam do programa de aluguel. Use uma conta pessoal.</Alert>;
   const isDual = Boolean(terms.data?.is_owner && isStreamer);
+  // Card 655: proprietário sem o aceite vigente não usa o portal (vendas feitas e repasses seguem no servidor).
+  if (terms.data?.is_owner && !terms.data.accepted_at) return <RestrictedPortal portal="owner" href="/proprietario/termos" />;
   return (
     <section aria-labelledby="owner-title">
       <h1 id="owner-title">{isDual ? 'Meu portal' : 'Portal do proprietário'}</h1>
       <ProgramTermsState state={terms}>{(t) => <>
-        {t.is_owner && !t.accepted_at && <OwnerTermsBanner first={t.previously_accepted === false} />}
         {!t.accepted_at && !t.is_owner && <OwnerEnrollment terms={t} onDone={() => { void terms.reload(); }} />}
-        {t.is_owner && (t.accepted_at || t.notice?.active || payoutTerms(t.version)) && (
+        {t.is_owner && t.accepted_at && (
           <OwnerInventory
-            ownerTermsPending={!t.accepted_at}
             isStreamer={isStreamer}
             streamerAccess={streamer.linked}
             streamerError={shouldProbeStreamer ? streamer.error : null}

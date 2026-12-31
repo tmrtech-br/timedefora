@@ -117,8 +117,8 @@ test('prazo de repasse informa limites e restaura valor ao cancelar', () => {
   assert.match(params, /pending\?\.key === 'payout_delay_days'\) setPayoutDraft\(null\)/);
 });
 
-test('portal do proprietário preserva consulta com termo de repasse pendente', () => {
+test('portal do proprietário fica fechado sem o aceite vigente (card 655)', () => {
   const portal = src('app/proprietario/page.tsx');
-  assert.match(portal, /t\.is_owner && !t\.accepted_at/);
-  assert.match(portal, /t\.accepted_at \|\| t\.notice\?\.active \|\| payoutTerms\(t\.version\)/);
+  assert.match(portal, /terms\.data\?\.is_owner && !terms\.data\.accepted_at\) return <RestrictedPortal/);
+  assert.match(portal, /t\.is_owner && t\.accepted_at && \(\s+<OwnerInventory/);
 });

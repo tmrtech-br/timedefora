@@ -3,7 +3,7 @@ estatísticas, notificações, LGPD (exportação e solicitações)."""
 import logging
 import re
 import uuid
-from datetime import date, timedelta
+from datetime import date
 
 from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field
@@ -17,6 +17,7 @@ from ..core.deps import Principal, client_ip, current_user, optional_user
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
 from ..core.usernames import username_problem
 from ..services import auth, avatars, legal, owners, account_deletion, streamers
+from ..services import sessions as play_sessions
 from ..services.settings_store import require_enabled
 from .common import clear_session_cookies, jsonable, pick
 
@@ -36,17 +37,9 @@ def _profile(conn, user_id: str) -> dict:
                 'mfa_enabled': bool(mfa and mfa['confirmed_at']), 'has_password': u['password_hash'] is not None,
                 'adult_confirmed': True if 'adult_confirmed_at' not in u else u['adult_confirmed_at'] is not None,
                 'terms_pending': legal.terms_pending(conn, user_id)})
-    # Card 655: o site nunca tira da tela quem está em sessão (ou prestes a entrar) para pedir o aceite.
-    out['active_session'] = bool(out['terms_pending'] and _in_session(conn, user_id))
+    # Card 655: o site nunca tira da tela quem está em sessão para pedir o aceite.
+    out['active_session'] = bool(out['terms_pending'] and play_sessions.in_progress(conn, user_id))
     return out
-
-
-def _in_session(conn, user_id: str) -> bool:
-    now = timeutil.now()
-    return one(conn, '''select 1 from reservations
-                        where user_id=%s and (status='active' or (status in ('confirmed','needs_resolution')
-                              and starts_at <= %s and ends_at > %s))
-                        limit 1''', (user_id, now + timedelta(minutes=30), now)) is not None
 
 
 @router.get('/session', tags=['perfil'])

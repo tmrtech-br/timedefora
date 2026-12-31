@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import RequireAuth from '@/components/RequireAuth';
+import RestrictedPortal from '@/components/RestrictedPortal';
+import RestrictedRights from '@/components/RestrictedRights';
 import { PasswordField } from '@/components/PasswordFields';
 import { policySections } from '@/components/PolicyPage';
 import { BusyButton } from '@/components/busy/Busy';
@@ -118,6 +120,8 @@ function StreamerAccess() {
   const { me } = useAuth();
   const staff = isStaff(me);
   const state = useStreamerAccess(!staff);
+  // Card 655: portal fechado até o aceite; quem acabou de inserir o código vai direto aos termos.
+  const [accepting, setAccepting] = useState(false);
   if (staff) {
     return (
       <div className="stack">
@@ -150,7 +154,7 @@ function StreamerAccess() {
     return (
       <div className="stack redeem-shell">
         <PageHeader title="Parceria de streamer" subtitle="Vínculo da sua conta e termos da parceria." />
-        <RedeemForm onDone={reload} />
+        <RedeemForm onDone={() => { setAccepting(true); reload(); }} />
       </div>
     );
   }
@@ -172,10 +176,13 @@ function StreamerAccess() {
     );
   }
   if (!data.terms.accepted_at) {
+    if (!accepting) return <RestrictedPortal portal="streamer" onAccept={() => setAccepting(true)} />;
     return (
       <div className="stack streamer-terms">
         <PageHeader title="Parceria de streamer" subtitle="Vínculo da sua conta e termos da parceria." />
+        <Alert inline kind="warn"><b>Sem aceitar, o portal do streamer fica bloqueado.</b></Alert>
         <TermsForm key={data.terms.text_hash} terms={data.terms} onDone={reload} askRent={!data.is_owner && !data.owner_authorized} />
+        <RestrictedRights />
       </div>
     );
   }

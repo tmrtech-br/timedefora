@@ -45,15 +45,13 @@ test('A3: Repasses avisa que a revisão mostra todas as origens', async ({ page 
   await expect(page.getByText(/todas as origens.*o filtro Origem vale só para a lista de repasses/)).toBeVisible();
 });
 
-for (const [previously, title] of [[false, 'Aceite os termos do proprietário'], [true, 'Os termos do proprietário foram atualizados']] as const) {
-  test(`O5: aviso de termos (aceite anterior: ${previously})`, async ({ page }) => {
-    await installMockApi(page, makeUserSession(['client', 'owner']), ({ route, path }) => {
-      if (path !== '/api/owner/program-terms') return false;
-      route.fulfill({ json: { id: 't1', version: '2', title: 'Termos', body: '1. Objeto\nTexto.', published_at: '2026-12-01T12:00:00Z',
-        sections: ['1. Objeto'], text_hash: 'a'.repeat(64), is_owner: true, is_staff: false, accepted_at: null, previously_accepted: previously, notice: null } });
-      return true;
-    });
-    await page.goto('/proprietario');
-    await expect(page.getByRole('status', { name: title })).toBeVisible();
+test('O5: proprietário sem o aceite vê o portal fechado (card 655)', async ({ page }) => {
+  await installMockApi(page, makeUserSession(['client', 'owner']), ({ route, path }) => {
+    if (path !== '/api/owner/program-terms') return false;
+    route.fulfill({ json: { id: 't1', version: '2', title: 'Termos', body: '1. Objeto\nTexto.', published_at: '2026-12-01T12:00:00Z',
+      sections: ['1. Objeto'], text_hash: 'a'.repeat(64), is_owner: true, is_staff: false, accepted_at: null, previously_accepted: true, notice: null } });
+    return true;
   });
-}
+  await page.goto('/proprietario');
+  await expect(page.getByRole('heading', { name: 'Acesso restrito' })).toBeVisible();
+});

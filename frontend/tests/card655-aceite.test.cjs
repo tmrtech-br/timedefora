@@ -10,26 +10,31 @@ const context = { exports: {}, URL, require: (name) => (name === 'next/navigatio
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(src('lib/auth.tsx'), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
 }).outputText, context);
-const { shouldRedirectToTerms } = context.exports;
-const pending = { terms_pending: true, active_session: false, roles: ['client'] };
+const { shouldRedirectToTerms, isRestricted } = context.exports;
+const pending = { terms_pending: true, active_session: false, roles: ['client'], has_password: true };
+const read = (rel) => fs.readFileSync(src(rel), 'utf8');
 
-test('conta com aceite pendente vai ao aceite nas paginas comuns', () => {
-  for (const route of ['/', '/jogos', '/jogos/gta-vi', '/favoritos', '/jogarx', '/streamerx']) {
+test('sem aceite, o site inteiro leva ao aceite, inclusive reservas, pagamento, conta e portais', () => {
+  for (const route of ['/', '/jogos', '/jogos/gta-vi', '/favoritos', '/jogarx', '/sessoes', '/sessoes/abc', '/minhas-filas',
+    '/checkout/abc', '/pagamentos', '/notificacoes', '/perfil', '/configuracoes', '/proprietario', '/proprietario/termos',
+    '/recebimentos', '/streamer', '/parceiro-streamer/confirmar']) {
     assert.equal(shouldRedirectToTerms(route, pending), true, route);
   }
 });
 
-test('rotas de sessao, pagamento, suporte, conta, portais e documentos ficam livres', () => {
-  for (const route of ['/jogar/abc', '/sessoes', '/sessoes/abc', '/minhas-filas', '/checkout/abc', '/checkout/retorno',
-    '/pagamentos', '/suporte', '/perfil', '/conta-excluida', '/termos', '/privacidade', '/politica-cancelamento',
-    '/aceite-termos', '/mfa', '/verificar-email', '/proprietario', '/proprietario/termos', '/recebimentos', '/streamer',
-    '/parceiro-streamer/confirmar']) {
+test('ficam abertos o aceite, os documentos, o suporte, a entrada na conta e a tela de jogo', () => {
+  for (const route of ['/aceite-termos', '/termos', '/privacidade', '/politica-cancelamento', '/suporte', '/jogar/abc',
+    '/conta-excluida', '/entrar', '/mfa', '/verificar-email', '/recuperar-senha', '/redefinir-senha']) {
     assert.equal(shouldRedirectToTerms(route, pending), false, route);
   }
+  // Conta só Google precisa criar uma senha para conseguir excluir a conta.
+  assert.equal(shouldRedirectToTerms('/perfil', { ...pending, has_password: false }), false);
 });
 
-test('nunca redireciona quem tem sessao ativa, a equipe, visitante ou conta em dia', () => {
+test('nunca restringe quem tem sessao em andamento, a equipe, visitante ou conta em dia', () => {
+  assert.equal(isRestricted(pending), true);
   assert.equal(shouldRedirectToTerms('/', { ...pending, active_session: true }), false);
+  assert.equal(isRestricted({ ...pending, active_session: true }), false);
   for (const role of ['operator', 'admin', 'superadmin']) {
     assert.equal(shouldRedirectToTerms('/admin', { ...pending, roles: ['client', role] }), false, role);
   }
@@ -37,26 +42,30 @@ test('nunca redireciona quem tem sessao ativa, a equipe, visitante ou conta em d
   assert.equal(shouldRedirectToTerms('/', { ...pending, terms_pending: false }), false);
 });
 
-test('tela de aceite oferece recusa com exclusao de conta e a reserva leva ao aceite', () => {
-  const aceite = fs.readFileSync(src('app/aceite-termos/page.tsx'), 'utf8');
-  assert.match(aceite, /Li e aceito/);
-  assert.match(aceite, /Não concordo/);
-  assert.match(aceite, /<AccountDeletion/);
-  assert.doesNotMatch(aceite, /cadastro com Google/);
-  const jogo = fs.readFileSync(src('app/jogos/[slug]/page.tsx'), 'utf8');
-  assert.match(jogo, /terms_required[\s\S]{0,120}\/aceite-termos\?proximo=/);
+test('jogador aceita os tres documentos com um botao, sem recusa', () => {
+  const aceite = read('app/aceite-termos/page.tsx');
+  assert.match(aceite, /declaro ter 18 anos ou mais e aceito os/);
+  for (const link of ['/termos', '/privacidade', '/politica-cancelamento']) assert.ok(aceite.includes(`href="${link}"`), link);
+  assert.match(aceite, /accept_terms: true, accept_privacy: true, confirm_adult: true, documents/);
+  assert.match(aceite, /<RestrictedRights \/>/);
+  assert.doesNotMatch(aceite, /Não concordo|role="switch"|type="password"/);
+  const direitos = read('components/RestrictedRights.tsx');
+  for (const item of [/href="\/suporte"/, /assunto=reembolso/, /<AccountDeletion restricted/, /Sair da conta/]) assert.match(direitos, item);
 });
 
-test('redirecionamento reconsulta a sessao, guarda query e fragmento, e a tela envia o que mostrou', () => {
-  const auth = fs.readFileSync(src('lib/auth.tsx'), 'utf8');
+test('proprietario e streamer ficam com o portal fechado e sem opcao de adiar', () => {
+  assert.match(read('app/proprietario/page.tsx'), /is_owner && !terms\.data\.accepted_at\) return <RestrictedPortal portal="owner"/);
+  assert.match(read('app/streamer/page.tsx'), /<RestrictedPortal portal="streamer"/);
+  assert.match(read('app/recebimentos/page.tsx'), /<RestrictedPortal portal="owner"[\s\S]*<RestrictedPortal portal="streamer"/);
+  assert.doesNotMatch(read('components/owner/OwnerEnrollment.tsx'), /Não aceitar agora/);
+  assert.match(read('components/ImpedimentList.tsx'), /supportOnly\) guide = .*actions: \[SUPPORT\]/);
+});
+
+test('recusa do servidor leva ao aceite; o redirecionamento reconsulta a sessao e guarda query e fragmento', () => {
+  assert.match(read('lib/api.ts'), /'terms_required'[\s\S]{0,120}timedefora:terms-required/);
+  const auth = read('lib/auth.tsx');
+  assert.match(auth, /addEventListener\('timedefora:terms-required'/);
   assert.match(auth, /get<[^>]+>\('\/me\/session'\)\.then[\s\S]{0,120}shouldRedirectToTerms\(pathname, s\.user\)/);
   assert.match(auth, /encodeURIComponent\(pathname \+ search\)\}\$\{hash\}/);
-  const aceite = fs.readFileSync(src('app/aceite-termos/page.tsx'), 'utf8');
-  assert.match(aceite, /confirm_adult: confirmAdult, documents/);
-  assert.match(aceite, /<Alert kind="info" inline>/);
-});
-
-test('documento que mudou desmarca as caixas antes de recarregar', () => {
-  const aceite = fs.readFileSync(src('app/aceite-termos/page.tsx'), 'utf8');
-  assert.match(aceite, /'outdated_terms'\) \{[\s\S]{0,120}setAcceptTerms\(false\);\s+setAcceptPrivacy\(false\);\s+reloadDocuments\(\);/);
+  assert.match(read('app/jogos/[slug]/page.tsx'), /terms_required[\s\S]{0,120}\/aceite-termos\?proximo=/);
 });

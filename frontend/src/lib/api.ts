@@ -210,6 +210,8 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
     if ((res.status >= 500 && !detail) || (detail && (looksLikeHtml(detail) || looksLikeInternalGatewayError(detail)))) {
       throw serviceUnavailable(res.status);
     }
+    // Card 655: a conta precisa aceitar os termos vigentes; o AuthProvider leva à tela de aceite.
+    if (body?.code === 'terms_required' && typeof window !== 'undefined') window.dispatchEvent(new Event('timedefora:terms-required'));
     throw new ApiError(res.status, body);
   }
   return parsed as T;

@@ -1,6 +1,6 @@
 ﻿'use client';
 import Link from 'next/link';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowUpRight, ChevronDown, Gamepad2, LifeBuoy, ListOrdered, MessagesSquare, Send, Ticket, Timer, Trash2, Wrench } from 'lucide-react';
 import { Alert, BlockError, Empty, Field, Loading, Modal, PageHeader } from '@/components/ui';
 import { toast } from '@/components/Toaster';
@@ -36,6 +36,13 @@ export default function Suporte() {
   const [selected, setSelected] = useState<SupportTicket | null>(null);
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState('');
+
+  // Card 655: o link "Pedir reembolso" da tela de aceite já abre o chamado na categoria certa.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('assunto') === 'reembolso') {
+      setForm((current) => ({ ...current, category: 'reembolso', subject: current.subject || 'Pedido de reembolso' }));
+    }
+  }, []);
 
   const termsMissing = form.category === 'aluguel' && !form.read_owner_terms;
 

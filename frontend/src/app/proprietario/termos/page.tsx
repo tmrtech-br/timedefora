@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import RequireAuth from '@/components/RequireAuth';
+import RestrictedRights from '@/components/RestrictedRights';
 import { Alert } from '@/components/ui';
 import OwnerEnrollment, { ProgramTermsState, useProgramTerms } from '@/components/owner/OwnerEnrollment';
 import { isStaff, useAuth } from '@/lib/auth';
@@ -17,8 +18,11 @@ function OwnerTerms() {
     <p>Seu cadastro continua o mesmo. Leia a versão vigente e confirme seu aceite para continuar usando as ações do portal.</p>
     <ProgramTermsState state={state}>{(terms) => terms.accepted_at
       ? <Alert inline kind="ok">Você já aceitou a versão vigente. <Link className="btn primary" href="/proprietario">Voltar ao portal</Link></Alert>
-      : <OwnerEnrollment terms={terms} reaccept onDone={() => { void state.reload(); }}
-          onAccepted={() => router.push('/proprietario')} onDecline={() => router.push('/proprietario')} />}
+      : <div className="stack">
+          <Alert inline kind="warn"><b>Sem aceitar, o portal do proprietário fica bloqueado.</b></Alert>
+          <OwnerEnrollment terms={terms} reaccept onDone={() => { void state.reload(); }} onAccepted={() => router.push('/proprietario')} />
+          <RestrictedRights />
+        </div>}
     </ProgramTermsState>
   </section>;
 }

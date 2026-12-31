@@ -58,14 +58,15 @@ for (const width of [320, 390]) {
   });
 }
 
-test('recusa não envia aceite e mantém o portal disponível', async ({ page }) => {
+test('sem o aceite o portal fica fechado e não há opção de adiar', async ({ page }) => {
   let posts = 0;
   await mock(page, true, () => posts++);
   await page.goto('/proprietario');
-  await page.getByRole('link', { name: 'Ler e aceitar termos' }).click();
-  await page.getByRole('button', { name: 'Não aceitar agora' }).click();
-  await expect(page.getByRole('link', { name: 'Ler e aceitar termos' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Resumo aluguel', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Acesso restrito' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Resumo aluguel', exact: true })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Aceitar', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Aceitar versão vigente e continuar' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Não aceitar agora' })).toHaveCount(0);
   expect(posts).toBe(0);
 });
 
@@ -73,8 +74,7 @@ test('novo aceite envia hash, todas as cláusulas e senha', async ({ page }) => 
   let payload: Record<string, unknown> | undefined;
   await mock(page, true, (body) => { payload = body; });
   await page.goto('/proprietario');
-  await expect(page.getByRole('status', { name: 'Os termos do proprietário foram atualizados' })).toBeVisible();
-  await page.getByRole('link', { name: 'Ler e aceitar termos' }).click();
+  await page.getByRole('link', { name: 'Aceitar', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Aceitar versão vigente e continuar' })).toBeDisabled();
   const switches = page.getByRole('switch');
   for (const control of await switches.all()) await control.click();
@@ -83,7 +83,7 @@ test('novo aceite envia hash, todas as cláusulas e senha', async ({ page }) => 
   await expect.poll(() => payload).toEqual({ policy_version_id: 'terms-21', text_hash: HASH,
     accepted_sections: [0, 1], password: 'SenhaApenasDeTeste', accepted: true });
   await expect(page).toHaveURL(/\/proprietario$/);
-  await expect(page.getByRole('link', { name: 'Ler e aceitar termos' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Acesso restrito' })).toHaveCount(0);
 });
 
 test('texto alterado durante a leitura recarrega e limpa senha e marcações', async ({ page }) => {
@@ -108,16 +108,15 @@ test('texto alterado durante a leitura recarrega e limpa senha e marcações', a
   await expect(page.locator('input[autocomplete="current-password"]')).toHaveValue('');
 });
 
-test('banner e tela de reaceite cabem em celular com foco acessível', async ({ page }, testInfo) => {
+test('portal fechado e tela de reaceite cabem em celular com foco acessível', async ({ page }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 390, height: 844 });
   await mock(page, true);
   await page.goto('/proprietario');
-  const banner = page.getByRole('status', { name: 'Os termos do proprietário foram atualizados' });
-  await expect(banner).toBeVisible();
-  expect(await banner.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-  await page.screenshot({ path: testInfo.outputPath('banner-mobile.png'), fullPage: true });
-  const action = banner.getByRole('link', { name: 'Ler e aceitar termos' });
+  const action = page.getByRole('link', { name: 'Aceitar', exact: true });
+  await expect(action).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('restrito-mobile.png'), fullPage: true });
   await action.focus();
   await expect(action).toBeFocused();
   await page.keyboard.press('Enter');

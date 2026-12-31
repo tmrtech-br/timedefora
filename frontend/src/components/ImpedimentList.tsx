@@ -24,9 +24,12 @@ const GUIDES: Record<string, Guide> = {
 };
 
 /** Pendências que impedem a exclusão de uma conta: console, código, data e situação. */
-export default function ImpedimentList({ impediments, guided = false }: { impediments: Impediment[]; guided?: boolean }) {
+export default function ImpedimentList({ impediments, guided = false, supportOnly = false }:
+  { impediments: Impediment[]; guided?: boolean; supportOnly?: boolean }) {
   return <ul>{impediments.map((block) => {
-    const guide = guided ? GUIDES[block.code] ?? { help: '', actions: [SUPPORT] } : undefined;
+    let guide: Guide | undefined = guided ? GUIDES[block.code] ?? { help: '', actions: [SUPPORT] } : undefined;
+    // Card 655: sem aceite dos termos as outras telas ficam fechadas; quem resolve é a equipe, pelo suporte.
+    if (guide && supportOnly) guide = { text: guide.text, help: 'Peça à equipe, pelo suporte, para resolver esta pendência.', actions: [SUPPORT] };
     return <li key={block.code}><span>{guide?.text ?? block.message}</span>
     {block.items && block.items.length > 0 && <ul>{block.items.map((item) => <li key={item.code}>
       {item.console} · {item.code} · {dateTime(item.starts_at)} · {(block.code === 'sessions' ? SESSION_STATUS : RESERVATION_STATUS)[item.status] ?? item.status}

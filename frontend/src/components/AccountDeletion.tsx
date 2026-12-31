@@ -10,8 +10,9 @@ import { BusyButton } from '@/components/busy/Busy';
 type Eligibility = { eligible: boolean; impediments: Impediment[]; has_password: boolean;
   mfa_required: boolean; retention_notice: string; protocol: string | null; owned_consoles?: string[] };
 
-export default function AccountDeletion({ onDefinePassword, closeLabel = 'Voltar ao perfil' }:
-  { onDefinePassword: () => void; closeLabel?: string }) {
+/** `restricted` (card 655): sem aceite dos termos, vira só um link e as pendências são resolvidas pelo suporte. */
+export default function AccountDeletion({ onDefinePassword, closeLabel = 'Voltar ao perfil', restricted = false }:
+  { onDefinePassword: () => void; closeLabel?: string; restricted?: boolean }) {
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<Eligibility | null>(null);
   const [busy, setBusy] = useState(false);
@@ -47,11 +48,7 @@ export default function AccountDeletion({ onDefinePassword, closeLabel = 'Voltar
         eligible: false, impediments: e.data.impediments as Impediment[], protocol: String(e.data.protocol) }));
     } finally { setPassword(''); setCode(''); setBusy(false); submitting.current = false; }
   }
-  return <section className={`card stack ${styles.card}`} aria-labelledby="account-deletion-title">
-    <h2 id="account-deletion-title">Exclusão da conta</h2>
-    <p className="small dim">Encerre seu acesso e remova os dados do perfil. Registros de obrigações legais e contratuais são preservados com acesso restrito.</p>
-    <div><button type="button" className="btn danger" onClick={() => void show()}>Excluir minha conta</button></div>
-    {open && <Modal title="Excluir minha conta" onClose={close} allowEscape compact>
+  const modal = open && <Modal title="Excluir minha conta" onClose={close} allowEscape compact>
       <form className={styles.form} onSubmit={(event) => void submit(event)} aria-busy={busy}>
         {busy && !data && <p role="status">Consultando impedimentos…</p>}
         {error && <Alert kind="error">{error}</Alert>}
@@ -62,8 +59,8 @@ export default function AccountDeletion({ onDefinePassword, closeLabel = 'Voltar
             : `Seus ${consoles.length} consoles serão retirados do ar e excluídos`} ({consoles.join(', ')}).</Alert>}
           {data.impediments.length > 0 && <div role="status">
             <p><strong>A conclusão está bloqueada.</strong> Você pode registrar o pedido para acompanhamento. Não haverá cancelamento nem estorno automático.</p>
-            <ImpedimentList impediments={data.impediments} guided />
-            <p>Após resolver as pendências, volte ao perfil e confirme a operação novamente.</p>
+            <ImpedimentList impediments={data.impediments} guided supportOnly={restricted} />
+            <p>Após resolver as pendências, volte aqui e confirme a operação novamente.</p>
           </div>}
           {data.protocol && <p role="status">Protocolo: <strong>{data.protocol}</strong></p>}
           {!data.has_password ? <>
@@ -82,6 +79,15 @@ export default function AccountDeletion({ onDefinePassword, closeLabel = 'Voltar
         </>}
         <button type="button" className="btn" disabled={busy} onClick={close}>{closeLabel}</button>
       </form>
-    </Modal>}
+    </Modal>;
+  if (restricted) return <>
+    <button type="button" className="link-purple" onClick={() => void show()}>Excluir minha conta</button>
+    {modal}
+  </>;
+  return <section className={`card stack ${styles.card}`} aria-labelledby="account-deletion-title">
+    <h2 id="account-deletion-title">Exclusão da conta</h2>
+    <p className="small dim">Encerre seu acesso e remova os dados do perfil. Registros de obrigações legais e contratuais são preservados com acesso restrito.</p>
+    <div><button type="button" className="btn danger" onClick={() => void show()}>Excluir minha conta</button></div>
+    {modal}
   </section>;
 }
