@@ -258,6 +258,10 @@ def test_relatorio_csv_neutraliza_formulas_e_kpis(world, freeze):
     u = login(make_user())
     r = reserve(u, world, 30).json()
     pay(u, r['id'])
+    # payments.created_at usa o default now() do PostgreSQL (relógio real, fora do freeze);
+    # sem alinhar, o pagamento sai do intervalo do export quando a data real passa de date_to.
+    with tx() as conn:
+        conn.execute('update payments set created_at=%s where reservation_id=%s', (at(2, 8), r['id']))
     k = api.get('/admin/overview?view=test').json()['kpis']
     assert k['revenue_today'] == 5000 and k['queue_waiting'] + k['sessions_active'] >= 0
     previous = api.get('/admin/overview', params={'month': '2026-11'}).json()
@@ -265,7 +269,7 @@ def test_relatorio_csv_neutraliza_formulas_e_kpis(world, freeze):
     assert previous['kpis']['revenue_month'] == previous['kpis']['minutes_sold_month'] == 0
     assert previous['utilization_month'] == previous['top_games_month'] == previous['alerts'] == []
     csv = api.get('/admin/reports/export.csv', params={'kind': 'payments', 'view': 'test', 'date_from': at(1, 0, month=1).isoformat(), 'date_to': at(31, 0).isoformat()})
-    assert csv.status_code == 200 and 'amount_cents' in csv.text
+    assert csv.status_code == 200 and 'amount_cents' in csv.text and r['code'] in csv.text
 
 
 def test_publicacao_bloqueada_no_banco_sem_validacao(world):
