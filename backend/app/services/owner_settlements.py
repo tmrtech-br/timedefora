@@ -153,7 +153,8 @@ def _compute_outcome(reservation, session, incidents: list[dict], pending_cancel
     elif not base or (total and refunded >= total):
         status, amount = 'cancelled', 0
     elif (not incidents
-          and session['end_reason'] in ('failure', 'admin', 'no_show')
+          and (session['end_reason'] in ('failure', 'admin')
+               or (session['end_reason'] == 'no_show' and not session.get('absence_policy_657')))
           and 'session_end_review' not in released_causes):
         status = 'held'
     elif not has_payment:
@@ -185,6 +186,9 @@ def kept_by_platform(conn, reservation_id) -> bool:
 
 
 def refresh(conn, reservation_id, *, refund_refused: bool = False) -> None:
+    # A reserva vem antes da trava da venda: evita que duas primeiras apurações
+    # adquiram KEY SHARE e uma espere a outra ao converter para FOR UPDATE.
+    conn.execute('select id from reservations where id=%s for update', (reservation_id,))
     # Card 499: a comissão do streamer acompanha os mesmos eventos, inclusive em console da plataforma.
     streamer_commissions.refresh(conn, reservation_id, refund_refused=refund_refused)
     reservation = one(conn, '''
@@ -193,7 +197,7 @@ def refresh(conn, reservation_id, *, refund_refused: bool = False) -> None:
     ''', (reservation_id,))
     if not reservation:
         return
-    session = one(conn, 'select id, ended_at, end_reason from game_sessions where reservation_id=%s',
+    session = one(conn, "select s.id, s.ended_at, s.end_reason, exists (select 1 from session_events e where e.session_id=s.id and e.event_type='absence_policy_657') absence_policy_657 from game_sessions s where s.reservation_id=%s",
                   (reservation_id,))
     if not session or session['ended_at'] is None:
         return
@@ -366,7 +370,8 @@ def _evaluate_review_state(st: dict, reservation: dict, session: dict | None,
         cause, fallback_reason = 'missing_payment', MISSING_PAYMENT_HOLD_REASON
     elif (not incidents
           and session
-          and session['end_reason'] in ('failure', 'admin', 'no_show')
+          and (session['end_reason'] in ('failure', 'admin')
+               or (session['end_reason'] == 'no_show' and not session.get('absence_policy_657')))
           and 'session_end_review' not in released_causes):
         cause, fallback_reason = 'session_end_review', SESSION_END_HOLD_REASON
     elif origin == 'check':
@@ -459,7 +464,8 @@ def list_review_queue(conn) -> list[dict]:
         select st.*, r.code reservation_code, r.price_cents, r.total_cents, r.coupon_id,
                r.owner_share_bps reservation_owner_share_bps,
                u.username owner_username, g.title game,
-               s.ended_at session_ended_at, s.end_reason session_end_reason
+               s.ended_at session_ended_at, s.end_reason session_end_reason,
+               exists (select 1 from session_events e where e.session_id=s.id and e.event_type='absence_policy_657') absence_policy_657
         from owner_settlements st
         join reservations r on r.id=st.reservation_id
         join users u on u.id=st.owner_user_id
@@ -489,7 +495,7 @@ def list_review_queue(conn) -> list[dict]:
             'coupon_id': row['coupon_id'],
             'owner_share_bps': row['owner_share_bps'],
         }
-        session = {'ended_at': row['session_ended_at'], 'end_reason': row['session_end_reason']} if row['session_id'] else None
+        session = {'ended_at': row['session_ended_at'], 'end_reason': row['session_end_reason'], 'absence_policy_657': row['absence_policy_657']} if row['session_id'] else None
         state = _evaluate_review_state(row, reservation, session, payouts_by_settlement[row['id']], facts[row['id']])
         out.append({
             'id': row['id'],
@@ -615,7 +621,7 @@ def decide_settlement(
             'cancelled_payout_ids': (existing.get('snapshot') or {}).get('cancelled_payout_ids', []),
         }
 
-    session = one(conn, 'select id, ended_at, end_reason from game_sessions where id=%s', (st['session_id'],))
+    session = one(conn, "select s.id, s.ended_at, s.end_reason, exists (select 1 from session_events e where e.session_id=s.id and e.event_type='absence_policy_657') absence_policy_657 from game_sessions s where s.id=%s", (st['session_id'],))
     state = _evaluate_review_state(st, reservation, session, payouts, _review_facts(conn, [st['id']])[st['id']])
 
     # Validação de versão, valor e causa: protege contra decisões concorrentes ou dados desatualizados.

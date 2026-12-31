@@ -49,7 +49,7 @@ def art_texts(conn, streamer_id) -> tuple[str, str, str]:
 
 _RULES = [   # o prazo de liberação vem antes, de legal.streamer_payout_rule
     'Calculada sobre o preço cheio, antes do desconto do cupom.',
-    'Desistência (ausência ou cancelamento com devolução total) não gera comissão.',
+    'Na ausência do jogador, você recebe 50% da comissão; devolução integral não gera comissão.',
     'Com estorno ou reembolso parcial, diminui na mesma proporção do valor devolvido.',
     'Contestação ou estorno feito pelo meio de pagamento fica retido até a análise da equipe.',
     'Falha do console compensada ao cliente reduz a comissão na mesma proporção.',

@@ -212,14 +212,15 @@ def test_remarcacao_depois_de_falha_leva_a_comissao_para_a_nova_sessao(world, fr
         assert st['session_id'] == one(conn, 'select id from game_sessions where reservation_id=%s', (new,))['id']
 
 
-def test_ausencia_nao_gera_comissao(world, freeze):
+def test_ausencia_gera_metade_da_comissao(world, freeze):
     _setup(world, freeze)
     player, rid, _ = _buy(world, freeze)
     _play(freeze, player, rid)
     with tx() as conn:
         conn.execute("update game_sessions set end_reason='no_show' where reservation_id=%s", (rid,))
+        conn.execute("insert into session_events(session_id, event_type) select id, 'absence_policy_657' from game_sessions where reservation_id=%s", (rid,))
         streamer_commissions.refresh(conn, rid)
-    assert (_commission(rid)['amount_cents'], _commission(rid)['status']) == (0, 'cancelled')
+    assert (_commission(rid)['amount_cents'], _commission(rid)['status']) == (150, 'eligible')
 
 
 def test_chargeback_retem_e_admin_libera_com_motivo(world, freeze):
@@ -479,7 +480,7 @@ def test_remarcada_cancelada_sem_jogar_fica_retida(world, freeze, by_admin):
     assert st['status'] == 'held' and 'não foi jogada' in st['hold_reason'], st
 
 
-def test_ausencia_na_remarcada_de_falha_total_zera(world, freeze):
+def test_ausencia_na_remarcada_de_falha_total_paga_metade(world, freeze):
     admin, _, player, rid, new = _fail_and_reschedule(world, freeze)
     with tx() as conn:                                          # falha total: nada foi jogado
         conn.execute('update game_sessions set seconds_used=0, first_connected_at=null where reservation_id=%s', (rid,))
@@ -487,7 +488,7 @@ def test_ausencia_na_remarcada_de_falha_total_zera(world, freeze):
     worker.tick()
     with tx() as conn:
         sessions.end_session(conn, one(conn, 'select * from game_sessions where reservation_id=%s', (new,)), 'no_show')
-    assert (_commission(rid)['amount_cents'], _commission(rid)['status']) == (0, 'cancelled')
+    assert (_commission(rid)['amount_cents'], _commission(rid)['status']) == (150, 'eligible')
 
 
 @pytest.mark.parametrize('approved', [0, 150])

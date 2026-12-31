@@ -121,7 +121,7 @@ def test_tempo_esgotado_sem_um_segundo_nao_conta_como_entrega(world, freeze):
     with tx() as conn:
         sessions.end_session(conn, one(conn, 'select * from game_sessions where reservation_id=%s', (new,)), 'no_show')
     st = _commission(rid)
-    assert (st['amount_cents'], st['status']) == (0, 'cancelled')
+    assert (st['amount_cents'], st['status']) == (150, 'eligible')
 
 
 # ---------------------------------------------------------------- e-mail e artes
@@ -144,7 +144,7 @@ def test_email_de_boas_vindas_com_artes(world, freeze, outbox):
     assert r.status_code == 200, r.text
     (to, subject, text, body), extra = outbox[0]
     assert to == 'canal@exemplo.com' and 'parceria' in subject
-    for part in ('FULANA10', '10% de desconto', 'Sua comissão: 10%', '24 horas', 'preço cheio', 'Desistência',
+    for part in ('FULANA10', '10% de desconto', 'Sua comissão: 10%', '24 horas', 'preço cheio', 'Na ausência do jogador, você recebe 50% da comissão',
                  'estorno', 'reembolso', 'Pix, para a chave cadastrada (final om)', 'suporte@timedefora.com.br',
                  'sem data de término'):
         assert part in text, part
