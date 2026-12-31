@@ -20,7 +20,7 @@ from ..core.deps import Principal, authorize_staff, verified_user
 from ..core.errors import conflict, forbidden, not_found, unprocessable
 from ..services import agent_capacity, game_offerings, notifications, owners as owner_program, ps_app_link, ps5_cloud, psapp_cleanup, psapp_flow, psapp_inventory, psn_link_gates, profile_policy
 from ..services import catalog as catalog_service
-from ..services import owner_payouts, refund_receipts, stripe_accounts
+from ..services import owner_payouts, refund_receipts, retained_values, stripe_accounts
 from ..services.owner_payouts import TEST_ONLY_SETTLEMENT
 from ..services.owner_settlements import owner_status_message
 from ..services.consoles import console_ref, retire_console
@@ -743,6 +743,12 @@ def dashboard(p: Principal = Depends(enrolled_owner)):
 def refund_sales(p: Principal = Depends(enrolled_owner)):
     with tx() as conn:
         return jsonable(refund_receipts.for_owner(conn, p.user_id))
+
+
+@router.get('/retained')
+def retained(p: Principal = Depends(enrolled_owner)):
+    with tx() as conn:
+        return jsonable(retained_values.view(conn, 'owner', p.user_id))
 
 
 @router.get('/settlements')
