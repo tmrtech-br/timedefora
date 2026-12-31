@@ -111,6 +111,22 @@ def test_valor_retido_nao_expira_nem_avisa_perda_mesmo_com_o_parametro_antigo(sa
     assert not _one("select 1 from audit_logs where action='streamer.commission_expired'")
 
 
+def test_venda_que_muda_durante_o_repasse_nao_e_enviada(sale, freeze, monkeypatch):
+    real_sync = stripe_accounts.sync
+
+    def sync(user_id):
+        real_sync(user_id)
+        if str(user_id) == str(sale.person['id']):       # entre a leitura da venda e a reserva do envio
+            _sql("update streamer_commissions set status='cancelled'")
+
+    monkeypatch.setattr(stripe_accounts, 'sync', sync)
+    freeze(START + timedelta(days=90))
+    boss, _ = admin_api('chefe_corrida')
+    result = _transfer(sale, boss)
+    assert result.status_code == 409 and result.json()['code'] == 'split_changed', result.text
+    assert _all_transfers() == []
+
+
 def test_expirada_no_historico_aparece_no_extrato_e_so_superadmin_devolve(sale):
     _sql("update streamer_commissions set status='expired', expired_at=now(), expired_reason='Regra antiga'")
     api = login(sale.person)

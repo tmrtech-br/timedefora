@@ -30,7 +30,7 @@ Este termo regula a parceria de divulgação por cupom entre você ('Streamer') 
 
 5.1. {prazo_streamer}
 
-Este prazo se aplica a novas vendas após o aceite deste termo. O envio é feito no repasse semanal de {dia_repasse_stripe}, às {hora_repasse_stripe}h (horário de Brasília), pelo intermediador ativo para a sua conta (Stripe, quando ativo) ou por Pix à chave cadastrada.
+Este prazo se aplica a novas vendas após o aceite deste termo. O envio é feito no repasse semanal, pelo intermediador ativo para a sua conta (Stripe, quando ativo) ou por Pix à chave cadastrada.
 
 5.2. Percentual, prazo e meio vigentes no momento da venda valem para aquela venda; alterações posteriores não modificam vendas já realizadas.
 

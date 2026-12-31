@@ -10,7 +10,9 @@ monetária ou juros. Estes arquivos **não são publicados pelo deploy**; não h
 
 ## Antes de publicar
 
-- O sistema recusa publicar texto com `[PREENCHER` (card 658). Preencher os campos do Streamer antes.
+- O sistema recusa publicar texto com `[PREENCHER` (card 658). Preencher os campos do Streamer antes,
+  **somente na tela de documentos**: o repositório é público, então o arquivo daqui continua com as lacunas (nunca
+  gravar nele CPF, endereço ou nome do encarregado).
 - Conferir as promessas que o sistema ainda não cumpre (ver o PR do card 656).
 
 ## Publicação (superadministrador, um documento por vez)
