@@ -283,6 +283,21 @@ def after_commit(conn: psycopg.Connection, action: Callable[[], None]) -> None:
     scope[1].append(action)
 
 
+@contextmanager
+def isolated_savepoint(conn):
+    """Desfaz também callbacks registrados dentro de um savepoint revertido."""
+    scope = _commit_actions.get()
+    actions = scope[1] if scope is not None and scope[0] is conn else None
+    mark = len(actions) if actions is not None else 0
+    try:
+        with conn.transaction():
+            yield
+    except Exception:
+        if actions is not None:
+            del actions[mark:]
+        raise
+
+
 def one(conn, query: str, params: Any = None) -> dict | None:
     _validate_sql_text(query, params)
     return conn.execute(query, params).fetchone()

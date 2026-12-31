@@ -83,17 +83,25 @@ def _resolve_affected(conn, affected: list[dict], resolution: str | None, reason
         full = one(conn, 'select * from reservations where id=%s for update', (r['id'],))
         s = one(conn, "select * from game_sessions where reservation_id=%s and status in ('ready','active')", (r['id'],))
         if s:
-            sessions.end_session(conn, s, 'admin')
+            sessions.end_session(conn, s, 'admin', automatic_multiplayer_refund=False)
         scheduling.release_reservation(conn, full, 'cancelled', f'Alteração operacional: {reason}', actor)
         pay = one(conn, "select * from payments where reservation_id=%s and status='approved' and not is_duplicate", (r['id'],))
         if pay:
-            payments.create_refund(conn, pay['id'], pay['amount_cents'], f'Alteração operacional: {reason}', actor)
+            remaining = _remaining_refund(conn, pay)
+            if remaining:
+                payments.create_refund(conn, pay['id'], remaining, f'Alteração operacional: {reason}', actor)
         notifications.notify(conn, str(r['user_id']), 'schedule_changed', {'codigo': r['code'], 'motivo': reason},
                              dedupe=f"schedule_changed:{r['id']}", link='/sessoes')
         audit_event(conn, 'reservation.cancelled_by_admin', 'reservations', r['id'], reason=reason)
 
 
 # ================================================================== visão geral
+def _remaining_refund(conn, payment):
+    committed = conn.execute("""select coalesce(sum(amount_cents),0) n from refunds where payment_id=%s
+                               and status in ('requested','processing','completed')""", (payment['id'],)).fetchone()['n']
+    return max(0, payment['amount_cents'] - committed)
+
+
 @router.get('/turn-budget')
 def turn_budget(p: Principal = Depends(ADMIN)):
     with tx() as conn:
@@ -2648,7 +2656,7 @@ def admin_cancel(rid: uuid.UUID, body: AdminCancelIn, background: BackgroundTask
             raise conflict('not_cancellable', 'Reserva não pode ser cancelada neste estado.')
         s = one(conn, "select * from game_sessions where reservation_id=%s and status in ('ready','active')", (rid,))
         if s:
-            sessions.end_session(conn, s, 'admin')
+            sessions.end_session(conn, s, 'admin', automatic_multiplayer_refund=not body.refund)
         if r['status'] == 'needs_resolution':
             conn.execute("update reservations set status='cancelled', cancel_reason=%s, cancelled_by=%s, cancelled_at=%s where id=%s",
                          (body.reason, p.user_id, timeutil.now(), rid))
@@ -2657,7 +2665,9 @@ def admin_cancel(rid: uuid.UUID, body: AdminCancelIn, background: BackgroundTask
             scheduling.release_reservation(conn, r, 'cancelled', body.reason, p.user_id)
         pay = one(conn, "select * from payments where reservation_id=%s and status='approved' and not is_duplicate", (rid,))
         if pay and body.refund:
-            payments.create_refund(conn, pay['id'], pay['amount_cents'], body.reason, p.user_id)
+            remaining = _remaining_refund(conn, pay)
+            if remaining:
+                payments.create_refund(conn, pay['id'], remaining, body.reason, p.user_id)
         notifications.notify(conn, str(r['user_id']), 'reservation_cancelled', {'codigo': r['code']}, dedupe=f'admin_cancel:{rid}', link='/sessoes')
         audit_event(conn, 'reservation.admin_cancel', 'reservations', rid, reason=body.reason, details={'refund': body.refund})
     if not s:
@@ -3107,7 +3117,7 @@ def cancel_requests(p: Principal = Depends(ADMIN)):
 class DecideIn(BaseModel):
     approve: bool
     notes: str = Field(min_length=3, max_length=1000)
-    refund_cents: int | None = None
+    refund_cents: int | None = Field(default=None, ge=0)
 
 
 @router.post('/cancellation-requests/{crid}/decide')
@@ -3127,13 +3137,21 @@ def decide(crid: uuid.UUID, body: DecideIn, background: BackgroundTasks, p: Prin
                 (r['id'],),
             )
             if active_session:
-                sessions.end_session(conn, active_session, 'admin')
+                sessions.end_session(conn, active_session, 'admin',
+                                     automatic_multiplayer_refund=body.refund_cents == 0)
                 ended_session_id = active_session['id']
             if r['status'] in ('confirmed', 'pending_payment') or (r['status'] == 'active' and not active_session):
                 scheduling.release_reservation(conn, r, 'cancelled', cr['reason'], p.user_id)
             pay = one(conn, "select * from payments where reservation_id=%s and status='approved' and not is_duplicate", (r['id'],))
             if pay and (body.refund_cents is None or body.refund_cents > 0):
-                payments.create_refund(conn, pay['id'], body.refund_cents or pay['amount_cents'], body.notes, p.user_id, cancellation_request_id=crid)
+                amount = _remaining_refund(conn, pay) if body.refund_cents is None else body.refund_cents
+                if amount:
+                    payments.create_refund(conn, pay['id'], amount, body.notes, p.user_id, cancellation_request_id=crid)
+                if body.refund_cents is not None:
+                    preparation.notify_staff(conn, 'staff_incident', {
+                        'incidente': 'Estorno parcial definido pela operação',
+                        'detalhe': f"Reserva {r['code']}: verificar eventual saldo de recuperação."},
+                        dedupe=f'partial-cancellation-review:{crid}', link='/admin/reservas')
         owner_settlements.refresh(conn, r['id'])
         notifications.notify(conn, str(cr['user_id']), 'cancellation_decided',
                              {'codigo': r['code'], 'decisao': 'aprovada' if body.approve else 'negada', 'observacao': body.notes},
