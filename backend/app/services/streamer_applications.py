@@ -488,6 +488,14 @@ def detail(conn, application_id, *, include_owner_match: bool) -> dict:
             'events': events, 'original': original, 'original_streamer': partner, 'duplicates': duplicates}
 
 
+def _lock_keys(conn, application_id) -> None:
+    """A trava da confirmação (uma por e-mail e uma por canal), sempre antes da trava da linha."""
+    found = one(conn, 'select email_key, channel_key from streamer_applications where id=%s', (application_id,))
+    if found:
+        for value in sorted((found['email_key'], found['channel_key'])):
+            conn.execute('select pg_advisory_xact_lock(hashtextextended(%s, 601))', (value,))
+
+
 def _lock(conn, application_id, allowed: tuple[str, ...] = OPEN) -> dict:
     row = one(conn, 'select * from streamer_applications where id=%s for update', (application_id,))
     if not row:
@@ -520,10 +528,7 @@ def mark_duplicate(conn, application_id, original_id, by_user) -> None:
 
 def restore(conn, application_id, by_user) -> None:
     """Card 614: reavalia a duplicidade (automática ou manual) e, sem conflito, devolve a candidatura a Novas."""
-    found = one(conn, 'select email_key, channel_key from streamer_applications where id=%s', (application_id,))
-    if found:      # mesma trava da confirmação: uma por e-mail ou canal
-        for value in sorted((found['email_key'], found['channel_key'])):
-            conn.execute('select pg_advisory_xact_lock(hashtextextended(%s, 601))', (value,))
+    _lock_keys(conn, application_id)
     row = _lock(conn, application_id, ('duplicate',))
     if _expired(row):
         raise conflict('reopen_expired', 'Enviada há mais de 30 dias: pelo prazo da Política de Privacidade não pode '
@@ -544,6 +549,7 @@ def approve(application_id, *, name: str | None, confirm_owner_match: bool, by_u
     sai depois de a equipe definir comissão e cupom (`streamer_email._require_ready`). Vale também para a aprovada
     cujo cadastro foi excluído (card 614)."""
     with tx(by_user) as conn:
+        _lock_keys(conn, application_id)      # duas aprovações do mesmo e-mail ou canal: uma por vez
         row = _lock(conn, application_id, (*OPEN, 'approved'))
         again = row['status'] == 'approved'
         if again and row['streamer_id']:
@@ -559,8 +565,10 @@ def approve(application_id, *, name: str | None, confirm_owner_match: bool, by_u
             'email': row['email'], 'channel_url': row['channel_url'], 'contact': row['whatsapp'],
             'invite_same_email': True,
         }, None, by_user, include_owner_match=False)
+        # Recriar não é nova decisão: o prazo de retenção continua contando da aprovação original (LGPD).
         update(conn, 'streamer_applications', row['id'], {
-            'status': 'approved', 'streamer_id': created['id'], 'decided_at': timeutil.now(), 'decided_by': by_user})
+            'status': 'approved', 'streamer_id': created['id'],
+            **({} if again else {'decided_at': timeutil.now(), 'decided_by': by_user})})
         _event(conn, row['id'], by_user, 'Novo cadastro criado (o anterior foi excluído)' if again
                else 'Aprovada: cadastro criado, aguardando comissão e cupom para o convite')
         audit_event(conn, 'streamer.application_approved', 'streamer_applications', row['id'],

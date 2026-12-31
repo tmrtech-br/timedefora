@@ -11,7 +11,7 @@ const row = (id: string, name: string, extra: Record<string, unknown>) => ({
   id, name, email: `${id}@exemplo.com`, channel_url: `https://twitch.tv/${id}`, platforms: ['twitch'], audience: '2k_10k',
   whatsapp: '', message: '', status: 'duplicate', created_at: '2026-12-28T15:00:00Z', terms_version: '1.0',
   terms_accepted_at: '2026-12-28T14:59:00Z', rejection_reason: null, rejection_email_at: null, streamer_id: null,
-  owner_interest_at: null, owner_match_labels: [], duplicate_auto: true, duplicate_streamer_id: null, duplicates: 0,
+  owner_interest_at: null, owner_match_labels: [], duplicate_auto: true, duplicates: 0,
   email_confirmed_at: '2026-12-28T15:02:00Z', conflict: null, reopen_expired: false, ...extra,
 });
 
@@ -26,7 +26,7 @@ const PARTNER = {
 async function setup(page: Page) {
   const conflict = { kind: 'streamer', id: PARTNER.id, name: PARTNER.name, by: 'e-mail e canal' };
   const rows = [
-    row('bruno', 'Bruno Exemplo', { conflict, duplicate_streamer_id: PARTNER.id }),
+    row('bruno', 'Bruno Exemplo', { conflict, duplicate_auto: false }),    // manual: entra no aviso pelo conflito
     row('carla', 'Carla Fictícia', {}),
     row('davi', 'Davi Inventado', { reopen_expired: true, created_at: '2026-11-15T13:00:00Z' }),
     row('elisa', 'Elisa Modelo', { status: 'approved', duplicate_auto: false }),
@@ -121,7 +121,7 @@ for (const [label, width, height] of [['pc', 1440, 900], ['celular', 390, 844]] 
     await page.getByRole('button', { name: 'Parceiros' }).click();
     await page.getByRole('button', { name: 'Ações de Canal Exemplo' }).click();
     await page.getByRole('menuitem', { name: 'Excluir', exact: true }).click();
-    await expect(page.getByRole('dialog').getByText(/1 candidatura está marcada como duplicada deste streamer/)).toBeVisible();
+    await expect(page.getByRole('dialog').getByText(/1 candidatura duplicada conflita com este streamer/)).toBeVisible();
     await snap('6-excluir-streamer');
   });
 }

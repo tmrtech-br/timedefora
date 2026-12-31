@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import itertools
 import re
+import threading
 import time
 from datetime import timedelta
 
@@ -842,3 +843,94 @@ def test_reabrir_e_recriar_exigem_admin(admin):
     for action, body in (('restore', {}), ('approve', {})):
         assert Api().post(f'{BASE}/{aid}/{action}', json=body).status_code == 401
         assert client.post(f'{BASE}/{aid}/{action}', json=body).status_code == 403
+
+
+def _orphan_application(admin):
+    """Aprovada cujo cadastro foi excluído."""
+    _apply()
+    aid = _rows()[0]['id']
+    old = admin.post(f'{BASE}/{aid}/approve', json={}).json()['streamer_id']
+    _delete_streamer(admin, old)
+    return aid
+
+
+def test_recriar_mantem_o_prazo_de_retencao_e_marca_a_auditoria(admin, freeze):
+    start = timeutil.now()
+    freeze(start)
+    aid = _orphan_application(admin)
+    before = _rows()[0]
+    freeze(start + timedelta(days=150))
+    later, _ = admin_api('chefe_614_recria')      # outra pessoa, meses depois
+    assert later.post(f'{BASE}/{aid}/approve', json={}).status_code == 200
+    after = _rows()[0]
+    assert (after['decided_at'], after['decided_by']) == (before['decided_at'], before['decided_by'])
+    with tx() as conn:
+        audit = all_(conn, """select details from audit_logs where action='streamer.application_approved'
+            order by id""")
+    assert [bool(a['details'].get('recreated')) for a in audit] == [False, True]
+    freeze(start + timedelta(days=186))           # 6 meses da aprovação original, não da recriação
+    with tx() as conn:
+        streamer_applications.purge(conn)
+    assert _rows() == []
+
+
+def test_recriar_com_outro_cadastro_igual_e_recusado_e_mostra_o_conflito(admin):
+    aid = _orphan_application(admin)
+    created = admin.post('/admin/streamers', json={'name': 'Outra Pessoa', 'platforms': ['twitch'],
+                                                   'commission_bps': 1000, 'channel_url': 'https://twitch.tv/marina'})
+    assert created.status_code == 201, created.text
+    assert admin.get(f'{BASE}/{aid}').json()['conflict'] == {
+        'kind': 'streamer', 'id': created.json()['id'], 'name': 'Outra Pessoa', 'by': 'canal'}
+    r = admin.post(f'{BASE}/{aid}/approve', json={})
+    assert r.status_code == 409 and r.json()['code'] == 'email_taken', r.text
+    assert 'duplicada' not in r.json()['detail'] and _rows()[0]['streamer_id'] is None
+
+
+@pytest.mark.parametrize('before_deadline,status', [(timedelta(seconds=1), 200), (timedelta(0), 409)])
+def test_fronteira_dos_30_dias_para_reabrir(admin, freeze, before_deadline, status):
+    start = timeutil.now()
+    freeze(start)
+    aid, sid = _partner_then_duplicate(admin)
+    _delete_streamer(admin, sid)
+    freeze(start + timedelta(days=30) - before_deadline)
+    later, _ = admin_api('chefe_614_fronteira')
+    r = later.post(f'{BASE}/{aid}/restore')
+    assert r.status_code == status, r.text
+
+
+def test_duas_aprovacoes_ao_mesmo_tempo_do_mesmo_email_criam_um_cadastro_so(admin, monkeypatch):
+    first = _orphan_application(admin)
+    _apply()                                      # nova candidatura com o mesmo e-mail e canal
+    second, = [r['id'] for r in _rows() if r['status'] == 'new']
+    with tx() as conn:
+        by_user = one(conn, 'select id from users where username=%s', ('chefe_601',))['id']
+    inside, release, results = threading.Event(), threading.Event(), {}
+    create = streamers.create
+
+    def slow_create(*args, **kwargs):
+        if not inside.is_set():                   # só a primeira espera, já depois de conferir o cadastro
+            inside.set()
+            release.wait(10)
+        return create(*args, **kwargs)
+
+    monkeypatch.setattr(streamers, 'create', slow_create)
+
+    def run(key, application_id):
+        try:
+            streamer_applications.approve(application_id, name=key, confirm_owner_match=True, by_user=by_user)
+            results[key] = 'ok'
+        except Exception as error:  # noqa: BLE001
+            results[key] = getattr(error, 'code', type(error).__name__)
+
+    one_thread = threading.Thread(target=run, args=('Primeira', first))
+    other_thread = threading.Thread(target=run, args=('Segunda', second))
+    one_thread.start()
+    assert inside.wait(10)
+    other_thread.start()
+    other_thread.join(1.5)
+    release.set()
+    one_thread.join(10)
+    other_thread.join(10)
+    assert results == {'Primeira': 'ok', 'Segunda': 'email_taken'}
+    with tx() as conn:
+        assert one(conn, 'select count(*) as n from streamers')['n'] == 1

@@ -19,7 +19,6 @@ export type Application = {
   message: string; status: Status; created_at: string; terms_version: string; terms_accepted_at: string;
   rejection_reason: string | null; rejection_email_at: string | null; streamer_id: string | null;
   owner_interest_at: string | null; owner_match_labels?: string[]; duplicate_auto: boolean; duplicates?: number; email_confirmed_at: string | null;
-  duplicate_streamer_id?: string | null;
   // Card 614. API antiga não devolve: a tela não afirma nada sobre o conflito.
   conflict?: Conflict | null; reopen_expired?: boolean;
 };
