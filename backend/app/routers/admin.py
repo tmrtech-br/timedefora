@@ -1898,7 +1898,7 @@ def _publish_console_in_transaction(conn, cid, require_assignment=False, owner_v
     require_publish_cloud_binding(conn, cid, owner=owner_view)
     if console['owner_user_id'] and not owner_payouts.has_pix_key(conn, console['owner_user_id']):
         raise conflict('pix_required',
-                       'Cadastre sua chave Pix em Configurações bancárias antes de publicar o console: os repasses são feitos por Pix.'
+                       'Cadastre sua chave Pix em Configurações de recebimento antes de publicar o console: os repasses são feitos por Pix.'
                        if owner_view else
                        'O proprietário ainda não cadastrou uma chave Pix. Sem ela o console não pode ser publicado: os repasses são feitos por Pix.')
     from app.services import stripe_readiness

@@ -265,12 +265,12 @@ async function expectActionFollowsContent(card: Locator, action: Locator, lastBl
   expect(outer.y + outer.height - (button.y + button.height)).toBeLessThan(32);
 }
 
-test('Portal do proprietário > Configurações bancárias: coluna única em acordeão, um cartão por vez', async ({ page }) => {
+test('Portal do proprietário > Configurações de recebimento: coluna única em acordeão, um cartão por vez', async ({ page }) => {
   const state: State = { enabled: true, status: 'pending', links: 0, synced: [] };
   await open(page, state, '/proprietario#recebimento');
   await page.setViewportSize({ width: 1440, height: 900 });
 
-  await expect(page.getByRole('heading', { name: 'Configurações bancárias' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Configurações de recebimento' })).toBeVisible();
   await expect(page.getByText(/Passo 1 concluído \(Pix ••••09\)/)).toBeVisible();
   const pixCard = page.getByRole('region', { name: 'Pix para receber aluguel (proprietário)' });
   const stripeCard = page.getByRole('region', { name: 'Conta Stripe de teste' });

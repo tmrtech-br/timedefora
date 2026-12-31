@@ -20,7 +20,7 @@ from ..core.deps import Principal, authorize_staff, verified_user
 from ..core.errors import conflict, forbidden, not_found, unprocessable
 from ..services import agent_capacity, game_offerings, notifications, owners as owner_program, ps_app_link, ps5_cloud, psapp_cleanup, psapp_flow, psapp_inventory, psn_link_gates, profile_policy
 from ..services import catalog as catalog_service
-from ..services import owner_payouts
+from ..services import owner_payouts, stripe_accounts
 from ..services.owner_payouts import TEST_ONLY_SETTLEMENT
 from ..services.owner_settlements import owner_status_message
 from ..services.consoles import console_ref, retire_console
@@ -258,12 +258,26 @@ class ConsoleIn(BaseModel):
     agent_id: UUID | None = None        # agente da plataforma liberado para proprietários (permite o login PSN já)
 
 
+def _require_payout_setup(conn, user_id) -> None:
+    """Console novo só com o recebimento configurado: Pix sempre; Stripe quando habilitado para a conta."""
+    pix = owner_payouts.has_pix_key(conn, user_id)
+    items = ['Pix: cadastrado' if pix else 'Pix: falta cadastrar']
+    stripe = not stripe_accounts.enabled_for(conn, user_id) or stripe_accounts.account_ready(conn, user_id)
+    if not stripe:
+        row = one(conn, 'select status from stripe_accounts where user_id=%s', (user_id,))
+        items.append('Stripe: pendente' if row and row['status'] == 'restricted' else 'Stripe: falta concluir')
+    if not (pix and stripe):
+        raise conflict('payout_setup_required', 'Antes de cadastrar o console, configure seu recebimento em '
+                       'Configurações de recebimento. ' + '; '.join(items) + '.')
+
+
 @router.post('/consoles', status_code=201)
 def create_console(body: ConsoleIn, p: Principal = Depends(enrolled_owner)):
     if body.platform_code != 'PS5':
         raise unprocessable('platform_not_accepted', 'No momento aceitamos apenas PS5.')
-    if body.agent_id:
-        with tx() as conn:
+    with tx() as conn:
+        _require_payout_setup(conn, p.user_id)
+        if body.agent_id:
             _owner_agent(conn, body.agent_id)
     row = admin.register_console(admin.ConsoleIn(**body.model_dump(exclude={'agent_id'})), p.user_id, p.user_id)
     if body.agent_id:
@@ -860,7 +874,7 @@ def save_payout_destination(body: PayoutIn, p: Principal = Depends(enrolled_owne
     if body.kind != 'pix':
         raise unprocessable(
             'pix_only',
-            'Os repasses são feitos apenas por Pix. Cadastre uma chave Pix em Configurações bancárias.',
+            'Os repasses são feitos apenas por Pix. Cadastre uma chave Pix em Configurações de recebimento.',
         )
     key = _pix_key_ok(body.pix_key, body.pix_key_type)
     if not key:

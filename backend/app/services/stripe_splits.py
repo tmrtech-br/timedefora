@@ -27,7 +27,7 @@ HOLDS = {
     'venda_nao_cobre': 'A venda não cobre as partes.',
     'donos_diferentes': 'A venda envolve consoles de donos diferentes; revise à mão.',
     'sem_conta_no_site': 'Streamer sem conta no site.',
-    'sem_pix': 'Cadastre sua chave Pix nas configurações bancárias do portal.',
+    'sem_pix': 'Cadastre sua chave Pix nas configurações de recebimento do portal.',
     'fora_do_teste': 'Pessoa fora da lista de teste.',
     'conta_nao_ativa': 'Conta no Stripe ainda não está ativa.',
     'aguarda_24h': 'Aguardando 24 horas depois do fim da sessão.',

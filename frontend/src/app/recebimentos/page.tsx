@@ -40,7 +40,7 @@ function Recebimentos() {
   const streamerArchived = Boolean(streamer.linked && streamer.linked.status === 'archived');
   return (
     <div className="stack">
-      <PageHeader title={isOwner || isStreamer ? 'Configurações bancárias' : 'Recebimentos'} subtitle="Situação do seu cadastro para receber repasses.">
+      <PageHeader title={isOwner || isStreamer ? 'Configurações de recebimento' : 'Recebimentos'} subtitle="Situação do seu cadastro para receber repasses.">
         {isOwner ? (
           <Link className="btn" href="/proprietario#recebimento">{isStreamer ? 'Meu portal' : 'Portal do proprietário'}</Link>
         ) : isStreamer ? (

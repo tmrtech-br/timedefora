@@ -191,7 +191,7 @@ def _submit_detections(console_id: UUID, p: Principal):
                              and game_id in ({linked}) limit 1''', (console_id, console_id, now)):
             raise conflict('game_not_detected', 'Reconheça pelo menos um jogo antes de enviar.')
         if not owner_payouts.has_pix_key(conn, p.user_id):
-            raise conflict('pix_required', 'Cadastre sua chave Pix em Configurações bancárias antes de enviar o reconhecimento: '
+            raise conflict('pix_required', 'Cadastre sua chave Pix em Configurações de recebimento antes de enviar o reconhecimento: '
                                            'os repasses são feitos por Pix.')
         stripe_readiness.require(conn, p.user_id, stripe_token)
         sent = conn.execute(f'''update game_launch_scripts set detection_submitted_at=coalesce(detection_submitted_at, %s), detection_notes=null

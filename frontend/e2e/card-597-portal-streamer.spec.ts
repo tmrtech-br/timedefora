@@ -281,7 +281,7 @@ test('Streamer puro: menu, isolamento de /owner/*, dashboard S4, filtros, pagina
 
   // Menu do portal: apenas 3 itens (sem Cadastro e sem Ajuda).
   const nav = page.getByRole('navigation', { name: 'Menu do portal do streamer' });
-  await expect(nav.getByRole('link')).toHaveText(['Resumo cupons', 'Configurações bancárias', 'Suporte']);
+  await expect(nav.getByRole('link')).toHaveText(['Resumo cupons', 'Configurações de recebimento', 'Suporte']);
 
   // Hero, aviso amarelo Stripe, 4 KPIs e gráficos.
   await expect(page.getByText('Meu cupom LIVEMARIA')).toBeVisible();
@@ -334,9 +334,9 @@ test('Streamer puro: menu, isolamento de /owner/*, dashboard S4, filtros, pagina
   }
   await page.setViewportSize({ width: 1280, height: 900 });
 
-  // Configurações bancárias via link do aviso amarelo: cadastro de Pix pelo streamer (S2b).
-  await page.getByRole('button', { name: 'Configurações bancárias' }).click();
-  await expect(page.getByRole('heading', { name: 'Configurações bancárias' })).toBeVisible();
+  // Configurações de recebimento via link do aviso amarelo: cadastro de Pix pelo streamer (S2b).
+  await page.getByRole('button', { name: 'Configurações de recebimento' }).click();
+  await expect(page.getByRole('heading', { name: 'Configurações de recebimento' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Meus repasses dos cupons' })).toHaveCount(0);
   // Card 617: o streamer puro não vê mais o aviso "Seus repasses ficam no fim do Resumo".
   await expect(page.getByText(/Seus repasses ficam no fim do Resumo/)).toHaveCount(0);
@@ -363,7 +363,7 @@ test('Streamer puro: menu, isolamento de /owner/*, dashboard S4, filtros, pagina
   expect(calls.filter((c) => c.startsWith('/api/owner/'))).toEqual([]);
 });
 
-test('Proprietário puro: Resumo aluguel com Meus repasses do aluguel no fim e Configurações bancárias sem a grade', async ({ page }) => {
+test('Proprietário puro: Resumo aluguel com Meus repasses do aluguel no fim e Configurações de recebimento sem a grade', async ({ page }) => {
   assertNotProduction('card-597-s3s4');
   await installMockApi(page, makeUserSession(['client', 'owner'], { is_streamer: false }), async ({ route, path: api }) => {
     if (api === '/api/owner/program-terms') {
@@ -399,7 +399,7 @@ test('Proprietário puro: Resumo aluguel com Meus repasses do aluguel no fim e C
 
   await expect(page.locator('#player-sidebar').getByRole('link', { name: 'Portal do proprietário' })).toBeVisible();
   const nav = page.getByRole('navigation', { name: 'Menu do proprietário' });
-  await expect(nav.getByRole('link')).toHaveText(['Resumo aluguel', 'Cadastro', 'Configurações bancárias', 'Suporte', 'Ajuda']);
+  await expect(nav.getByRole('link')).toHaveText(['Resumo aluguel', 'Cadastro', 'Configurações de recebimento', 'Suporte', 'Ajuda']);
 
   // Meus repasses do aluguel no fim do Resumo aluguel + prints 1280/1024/390.
   await expect(page.getByRole('heading', { name: 'Meus repasses do aluguel' })).toBeVisible();
@@ -410,8 +410,8 @@ test('Proprietário puro: Resumo aluguel com Meus repasses do aluguel no fim e C
   }
   await page.setViewportSize({ width: 1280, height: 900 });
 
-  // Configurações bancárias sem Meus repasses e com aviso.
-  await nav.getByRole('link', { name: 'Configurações bancárias' }).click();
+  // Configurações de recebimento sem Meus repasses e com aviso.
+  await nav.getByRole('link', { name: 'Configurações de recebimento' }).click();
   await expect(page.getByRole('heading', { name: 'Meus repasses do aluguel' })).toHaveCount(0);
   await expect(page.getByText(/Seus repasses ficam no fim do Resumo, na grade Meus repasses do aluguel/)).toBeVisible();
   await maybeShot(page, 'proprietario-banco-1280.png');
@@ -494,7 +494,7 @@ test('Proprietário + streamer: Meu portal, UM Resumo com alternador Console/Cup
 
   await expect(page.locator('#player-sidebar').getByRole('link', { name: 'Meu portal' })).toBeVisible();
   const nav = page.getByRole('navigation', { name: 'Menu do portal' });
-  await expect(nav.getByRole('link')).toHaveText(['Resumo', 'Cadastro', 'Configurações bancárias', 'Suporte', 'Ajuda']);
+  await expect(nav.getByRole('link')).toHaveText(['Resumo', 'Cadastro', 'Configurações de recebimento', 'Suporte', 'Ajuda']);
 
   const switcher = page.getByRole('group', { name: 'O que mostrar no Resumo' });
   await expect(switcher.getByRole('button', { name: 'Console' })).toHaveAttribute('aria-pressed', 'true');
@@ -521,8 +521,8 @@ test('Proprietário + streamer: Meu portal, UM Resumo com alternador Console/Cup
   }
   await page.setViewportSize({ width: 1280, height: 900 });
 
-  // Configurações bancárias no perfil duplo sem grade e com aviso das duas grades.
-  await nav.getByRole('link', { name: 'Configurações bancárias' }).click();
+  // Configurações de recebimento no perfil duplo sem grade e com aviso das duas grades.
+  await nav.getByRole('link', { name: 'Configurações de recebimento' }).click();
   await expect(page.getByText(/uma grade para o aluguel e outra para os cupons/)).toBeVisible();
   await expect(page.getByRole('heading', { name: /^Meus repasses/ })).toHaveCount(0);
   await maybeShot(page, 'dual-banco-1280.png');

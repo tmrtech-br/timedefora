@@ -352,7 +352,7 @@ export function resolveStreamerPixState({
 }
 
 /**
- * Computes the unified top summary banner for a pure streamer account in Configurações bancárias.
+ * Computes the unified top summary banner for a pure streamer account in Configurações de recebimento.
  * @param {{
  *   pixState: ReturnType<typeof resolveStreamerPixState>,
  *   stripeEnabled: boolean,

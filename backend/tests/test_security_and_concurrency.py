@@ -11,7 +11,7 @@ import pyotp
 from app.config import settings
 from app.core import timeutil
 from app.core.db import tx
-from conftest import enrollment_payload, Api, admin_api, at, login, make_user, reserve
+from conftest import add_pix, enrollment_payload, Api, admin_api, at, login, make_user, reserve
 
 
 def test_isolamento_entre_usuarios_reserva_pagamento_sessao_chamado(world, freeze):
@@ -134,6 +134,9 @@ def test_console_proprietario_filtrado_por_dono(world):
     policy = api_a.get('/owner/terms').json()
     for api in (api_a, api_b):
         assert api.post('/owner/enrollment', json=enrollment_payload(policy)).status_code == 200
+    with tx() as conn:
+        for u in (owner_a, owner_b):
+            add_pix(conn, u['id'])
 
     c_a = api_a.post('/owner/consoles', json={
         'code': 'PS5-A1', 'name': 'Console A', 'platform_code': 'PS5',

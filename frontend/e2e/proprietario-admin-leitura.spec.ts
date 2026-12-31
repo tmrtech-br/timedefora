@@ -36,7 +36,7 @@ test('visão da equipe: cadastro, dados bancários e suporte são somente leitur
   await expect(page.getByRole('button', { name: 'Corrigir cadastro' })).toHaveCount(0);
   await page.keyboard.press('Escape');
 
-  await menu.getByRole('link', { name: 'Configurações bancárias' }).click();
+  await menu.getByRole('link', { name: 'Configurações de recebimento' }).click();
   await expect(notice).toBeVisible();
   await page.getByRole('button', { name: /^Pix para receber aluguel \(proprietário\)/ }).click();
   await expect(page.getByRole('textbox', { name: 'Chave Pix', exact: true })).toBeDisabled();

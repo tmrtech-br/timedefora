@@ -9,6 +9,7 @@ import { useAuth } from '@/lib/auth';
 import OwnerDashboard from '@/components/owner/OwnerDashboard';
 import OwnerConsoles from '@/components/owner/OwnerConsoles';
 import OwnerHelp from '@/components/owner/OwnerHelp';
+import { PayoutNotice } from '@/components/owner/PayoutGate';
 import StreamerDashboard from '@/components/streamer/StreamerDashboard';
 import streamerStyles from '@/components/streamer/StreamerDashboard.module.css';
 import { PayoutSetup } from '@/components/StripeOnboarding';
@@ -131,6 +132,7 @@ export default function OwnerInventory({
         </Alert>
       )}
       {readOnly && ['cadastro', 'recebimento', 'suporte'].includes(tab) && <ReadOnlyNotice />}
+      {tab === 'dashboard' && !readOnly && (!isDual || summaryView === 'console') && <PayoutNotice />}
       {tab === 'dashboard' && (
         isDual ? (
           <div className="stack">
@@ -250,7 +252,7 @@ function Support({ onSupport, readOnly, isDual = false }: { onSupport: () => voi
       <ul>
         <li><CircleHelp size={18} aria-hidden /><span>Veja o passo a passo em <a className="link-purple" href="#ajuda">Ajuda</a>.</span></li>
         <li><MonitorSmartphone size={18} aria-hidden /><span>Cadastro recusado? Leia as observações da equipe em Cadastro de console, ajuste e envie de novo.</span></li>
-        <li><Landmark size={18} aria-hidden /><span>Repasse atrasado? Confira se sua chave Pix está cadastrada em Configurações bancárias.</span></li>
+        <li><Landmark size={18} aria-hidden /><span>Repasse atrasado? Confira se sua chave Pix está cadastrada em Configurações de recebimento.</span></li>
       </ul></div>
   </section>;
 }

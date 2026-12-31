@@ -180,7 +180,7 @@ function StreamerSupport({ onSupport, onGoBanking }: { onSupport: () => void; on
             <span>
               Repasse retido ou quer alterar sua chave Pix? Confira o estado da sua conta em{' '}
               <button type="button" className={styles.inlineLinkBtn} onClick={onGoBanking}>
-                Configurações bancárias
+                Configurações de recebimento
               </button>{' '}
               ou peça a troca pelo suporte.
             </span>
