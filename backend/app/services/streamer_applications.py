@@ -104,6 +104,39 @@ def _partner(conn, keys: dict):
     return None
 
 
+def _conflict_finder(conn):
+    """Card 614: o que hoje ainda faz de uma candidatura uma repetida (streamer não arquivado ou candidatura em
+    aberto com o mesmo e-mail ou canal). Lê as duas listas uma vez e devolve a consulta por candidatura."""
+    streamers_now = all_(conn, "select id, name, email, channel_url from streamers where status<>'archived' order by created_at")
+    open_now = all_(conn, """select id, name, email_key, channel_key from streamer_applications
+        where status in ('new','review') order by email_confirmed_at, id""")
+
+    def find(row: dict) -> dict | None:
+        candidates = [('streamer', r, bool(r['email']) and email_key(r['email']) == row['email_key'],
+                       bool(r['channel_url']) and channel_key(r['channel_url']) == row['channel_key'])
+                      for r in streamers_now]
+        if row['status'] != 'approved':      # aprovada sem cadastro só disputa com cadastros
+            candidates += [('application', r, r['email_key'] == row['email_key'], r['channel_key'] == row['channel_key'])
+                           for r in open_now if r['id'] != row['id']]
+        for kind, other, same_email, same_channel in candidates:
+            if same_email or same_channel:
+                return {'kind': kind, 'id': other['id'], 'name': other['name'],
+                        'by': 'e-mail e canal' if same_email and same_channel else 'e-mail' if same_email else 'canal'}
+        return None
+
+    return find
+
+
+def _orphan(row: dict) -> bool:
+    """Aprovada cujo cadastro foi excluído (a chave estrangeira esvazia `streamer_id`)."""
+    return row['status'] == 'approved' and not row['streamer_id']
+
+
+def _expired(row: dict) -> bool:
+    """O prazo sem decisão conta do envio: passada dele, voltar para a fila seria apagar na limpeza seguinte."""
+    return row['created_at'] <= timeutil.now() - UNDECIDED_MAX
+
+
 def _challenge_bits(conn, ip_hash: str) -> int:
     now = timeutil.now()
     seen = one(conn, """select count(*) filter (where created_at > %(hour)s) as hour,
@@ -407,11 +440,13 @@ def _event(conn, application_id, by_user, note: str) -> None:
                                                  'by_user': by_user, 'note': note})
 
 
-def _view(conn, row: dict, *, with_match: bool) -> dict:
+def _view(conn, row: dict, *, with_match: bool, find_conflict) -> dict:
     hidden = ('ip_hash', 'terms_text_hash', 'terms_policy_id', 'email_key', 'channel_key', 'confirm_token_hash',
               'confirm_expires_at', 'confirmation_sent_at', 'confirmation_attempts',
               'confirmation_retry_at')
     out = {k: v for k, v in row.items() if k not in hidden}
+    out['conflict'] = find_conflict(row) if row['status'] == 'duplicate' or _orphan(row) else None
+    out['reopen_expired'] = row['status'] == 'duplicate' and _expired(row)
     # Interesse em alugar (todo admin que abre a fila): o da conta vinculada ao cadastro ou, antes disso, o da
     # conta com o mesmo e-mail confirmado.
     out['owner_interest_at'] = one(conn, '''select min(u.owner_interest_at) at from users u
@@ -430,9 +465,10 @@ def listing(conn, *, include_owner_match: bool) -> list[dict]:
         order by created_at desc, id limit %s""", (CLOSED_LIMIT,))
     duplicates = {r['duplicate_of']: r['n'] for r in all_(conn, """select duplicate_of, count(*) as n
         from streamer_applications where status='duplicate' and duplicate_of is not null group by duplicate_of""")}
+    find_conflict = _conflict_finder(conn)
     # A coincidência só decide algo na fila aberta (e custa várias consultas por linha).
     return [{**_view(conn, r,
-                     with_match=include_owner_match and r['status'] in OPEN),
+                     with_match=include_owner_match and r['status'] in OPEN, find_conflict=find_conflict),
              'duplicates': duplicates.get(r['id'], 0)} for r in rows]
 
 
@@ -448,8 +484,16 @@ def detail(conn, application_id, *, include_owner_match: bool) -> dict:
                if row['duplicate_streamer_id'] else None)
     duplicates = all_(conn, '''select id, name, email, channel_url, created_at from streamer_applications
         where duplicate_of=%s and status='duplicate' order by created_at, id''', (application_id,))
-    return {**_view(conn, row, with_match=include_owner_match),
+    return {**_view(conn, row, with_match=include_owner_match, find_conflict=_conflict_finder(conn)),
             'events': events, 'original': original, 'original_streamer': partner, 'duplicates': duplicates}
+
+
+def _lock_keys(conn, application_id) -> None:
+    """A trava da confirmação (uma por e-mail e uma por canal), sempre antes da trava da linha."""
+    found = one(conn, 'select email_key, channel_key from streamer_applications where id=%s', (application_id,))
+    if found:
+        for value in sorted((found['email_key'], found['channel_key'])):
+            conn.execute('select pg_advisory_xact_lock(hashtextextended(%s, 601))', (value,))
 
 
 def _lock(conn, application_id, allowed: tuple[str, ...] = OPEN) -> dict:
@@ -483,22 +527,36 @@ def mark_duplicate(conn, application_id, original_id, by_user) -> None:
 
 
 def restore(conn, application_id, by_user) -> None:
-    """Duplicada por engano volta para Novas."""
+    """Card 614: reavalia a duplicidade (automática ou manual) e, sem conflito, devolve a candidatura a Novas."""
+    _lock_keys(conn, application_id)
     row = _lock(conn, application_id, ('duplicate',))
+    if _expired(row):
+        raise conflict('reopen_expired', 'Enviada há mais de 30 dias: pelo prazo da Política de Privacidade não pode '
+                                         'voltar para a fila. Peça para a pessoa se candidatar de novo.')
+    other = _conflict_finder(conn)(row)
+    if other:
+        what = 'o streamer' if other['kind'] == 'streamer' else 'a candidatura em aberto de'
+        raise conflict('still_duplicate', f"Não dá para reabrir: {what} {other['name']} usa o mesmo {other['by']}.")
     update(conn, 'streamer_applications', row['id'], {
         'status': 'new', 'duplicate_auto': False, 'duplicate_of': None, 'duplicate_streamer_id': None,
         'decided_at': None, 'decided_by': None})
-    _event(conn, row['id'], by_user, 'Voltou para Novas: não era duplicada')
-    audit_event(conn, 'streamer.application_restored', 'streamer_applications', row['id'])
+    _event(conn, row['id'], by_user, 'Reaberta após reavaliação: nenhum conflito')
+    audit_event(conn, 'streamer.application_reopened', 'streamer_applications', row['id'])
 
 
 def approve(application_id, *, name: str | None, confirm_owner_match: bool, by_user) -> dict:
     """Cria o cadastro (mesma regra da tela de Parceiros) e NÃO envia nada: a comissão nasce em 0 e o convite só
-    sai depois de a equipe definir comissão e cupom (`streamer_email._require_ready`)."""
+    sai depois de a equipe definir comissão e cupom (`streamer_email._require_ready`). Vale também para a aprovada
+    cujo cadastro foi excluído (card 614)."""
     with tx(by_user) as conn:
-        row = _lock(conn, application_id)
+        _lock_keys(conn, application_id)      # duas aprovações do mesmo e-mail ou canal: uma por vez
+        row = _lock(conn, application_id, (*OPEN, 'approved'))
+        again = row['status'] == 'approved'
+        if again and row['streamer_id']:
+            raise conflict('already_decided', 'Esta candidatura já foi decidida. Atualize a lista.')
         if _partner(conn, row):
-            raise conflict('email_taken', 'Já existe um streamer com este e-mail ou canal. Marque como duplicada.')
+            raise conflict('email_taken', 'Já existe um streamer com este e-mail ou canal.'
+                                          + ('' if again else ' Marque como duplicada.'))
         if not confirm_owner_match and streamers.owner_match_reasons(conn, {'email': row['email']}):
             raise conflict('owner_match', 'Esta candidatura pede conferência pela regra de parceria. Confirme para aprovar.')
         created = streamers.create(conn, {
@@ -507,11 +565,14 @@ def approve(application_id, *, name: str | None, confirm_owner_match: bool, by_u
             'email': row['email'], 'channel_url': row['channel_url'], 'contact': row['whatsapp'],
             'invite_same_email': True,
         }, None, by_user, include_owner_match=False)
+        # Recriar não é nova decisão: o prazo de retenção continua contando da aprovação original (LGPD).
         update(conn, 'streamer_applications', row['id'], {
-            'status': 'approved', 'streamer_id': created['id'], 'decided_at': timeutil.now(), 'decided_by': by_user})
-        _event(conn, row['id'], by_user, 'Aprovada: cadastro criado, aguardando comissão e cupom para o convite')
+            'status': 'approved', 'streamer_id': created['id'],
+            **({} if again else {'decided_at': timeutil.now(), 'decided_by': by_user})})
+        _event(conn, row['id'], by_user, 'Novo cadastro criado (o anterior foi excluído)' if again
+               else 'Aprovada: cadastro criado, aguardando comissão e cupom para o convite')
         audit_event(conn, 'streamer.application_approved', 'streamer_applications', row['id'],
-                    details={'streamer_id': str(created['id'])})
+                    details={'streamer_id': str(created['id']), **({'recreated': True} if again else {})})
     return {'ok': True, 'streamer_id': created['id']}
 
 
