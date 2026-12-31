@@ -16,7 +16,7 @@ type Sums = {
   commission_held_cents: number; commission_forecast_cents: number; owner_share_cents: number; profit_cents: number;
 };
 type Item = Sums & { streamer_id: string; name: string; status: string; commission_bps: number; coupon_code: string };
-type Summary = { formula: string; note: string; items: Item[]; totals: Sums & { streamers_count: number } };
+type Summary = { formula: string; note: string; items: Item[]; totals: Sums & { streamers_count: number; refunded_count: number } };
 type Row = Item & { id: string; rank: number };
 type Metric = 'net_paid_cents' | 'sales_count' | 'commission_cents';
 
@@ -64,7 +64,8 @@ export default function StreamerSales() {
       : Number(a[sort.key as keyof Sums]) - Number(b[sort.key as keyof Sums]);
     return sort.direction === 'asc' ? by : -by;
   });
-  const rows: Row[] = ordered.map((item, i) => ({ ...item, id: item.streamer_id, rank: i + 1 }));
+  // Sem o financeiro, quem só tem venda estornada não tem o que mostrar.
+  const rows: Row[] = ordered.filter((item) => seesMoney || item.sales_count > 0).map((item, i) => ({ ...item, id: item.streamer_id, rank: i + 1 }));
   const top = (key: keyof Sums) => Math.max(1, ...rows.map((r) => r[key]));
   const bar = (value: number, max: number, color: string) => <div className="viz-bar-track" aria-hidden>
     <span style={{ width: `${Math.max(0, value / max * 100)}%`, background: color }} /></div>;
@@ -110,9 +111,11 @@ export default function StreamerSales() {
         <p className="small">Amplie o período ou troque a origem dos dados entre pagamentos reais e teste.</p></div>
       : <>
         <div className={`viz-kpis ${styles.kpis}`}>
-          <KpiCard label="Vendas com cupom" value={String(t.sales_count)} icon={Ticket} tone={SERIES[3]} hint={plural(t.streamers_count, 'streamer com venda', 'streamers com venda')} />
+          <KpiCard label="Vendas com cupom" value={String(t.sales_count)} icon={Ticket} tone={SERIES[3]} 
+            hint={[plural(t.streamers_count, 'streamer com venda', 'streamers com venda'),
+              ...(t.refunded_count ? [plural(t.refunded_count, 'estornada fora da conta', 'estornadas fora da conta')] : [])].join(' · ')} />
           {seesMoney && <>
-            <KpiCard index={1} label="Pago pelos clientes" value={money(t.net_paid_cents)} icon={Wallet} hint={`Ticket médio ${money(Math.round(t.net_paid_cents / t.sales_count))}`} />
+            <KpiCard index={1} label="Pago pelos clientes" value={money(t.net_paid_cents)} icon={Wallet} hint={`Ticket médio ${money(t.sales_count ? Math.round(t.net_paid_cents / t.sales_count) : 0)}`} />
             <KpiCard index={2} label="Comissão streamers" value={money(t.commission_cents)} icon={Percent} tone={SERIES[2]} hint={commissionSplit(t)} />
             <KpiCard index={3} label="Lucro Time de Fora" value={money(t.profit_cents)} icon={TrendingUp} tone={SERIES[1]} hint={`${share(t.profit_cents, t.net_paid_cents)} do valor pago`} />
           </>}
@@ -131,12 +134,12 @@ export default function StreamerSales() {
               </div>}
             </header>
             <BarList key={chosen} visible={5} color={METRICS[chosen][2]} format={chosen === 'sales_count' ? (v) => plural(v, 'venda', 'vendas') : money}
-              rows={data.items.map((i) => ({ label: i.name, value: i[chosen], note: `cupom ${i.coupon_code}${seesMoney ? ` · comissão ${bps(i.commission_bps)}` : ''}` }))} />
+              rows={data.items.filter((i) => chosen !== 'sales_count' || i.sales_count > 0).map((i) => ({ label: i.name, value: i[chosen], note: `cupom ${i.coupon_code}${seesMoney ? ` · comissão ${bps(i.commission_bps)}` : ''}` }))} />
           </section>
         </div>
 
         <section className={styles.panel} aria-label="Ranking por streamer">
-          <header><h3>Ranking por streamer</h3><p>{plural(rows.length, 'streamer com venda', 'streamers com venda')} no período</p></header>
+          <header><h3>Ranking por streamer</h3><p>{plural(t.streamers_count, 'streamer com venda', 'streamers com venda')} no período</p></header>
           <div className={styles.table}><DataTable limit={5} rows={rows} cols={cols} sort={sort} onSort={onSort} /></div>
         </section>
       </>}
