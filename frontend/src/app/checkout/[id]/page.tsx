@@ -19,6 +19,22 @@ import type { Reservation } from '@/lib/types';
 import { useFeatures } from '@/lib/features';
 import styles from './checkout.module.css';
 
+/** Textos por quem cobra. Sem a informação (API anterior), nenhum intermediador é nomeado. */
+const PROVIDERS = {
+  mercadopago: {
+    seal: 'Processado por Mercado Pago', logo: '/assets/mercado-pago.svg', page: 'o Mercado Pago',
+    note: (cardEnabled: boolean) => `O pagamento ${cardEnabled ? 'é processado' : 'por Pix é processado'} pelo Mercado Pago.${cardEnabled ? ' A timedefora não guarda os dados do seu cartão.' : ''}`,
+  },
+  stripe: {
+    seal: 'Processado por Stripe (ambiente de teste)', logo: null, page: 'o Stripe',
+    note: () => 'O pagamento por Pix é processado pelo Stripe, em ambiente de teste: nenhuma cobrança real é feita.',
+  },
+  simulated: {
+    seal: 'Pagamento simulado', logo: null, page: null,
+    note: () => 'Pagamento simulado: nenhuma cobrança real é feita.',
+  },
+};
+
 /** Minuta em janela própria; o aceite continua sendo o clique em pagar. */
 function ConnectionTerms({ policy, onClose }: { policy: { title: string; body: string }; onClose: () => void }) {
   const { intro, sections } = policySections(policy.body);
@@ -41,6 +57,7 @@ function Checkout() {
   const router = useRouter();
   const { data: r, error, reload } = useApi<Reservation & {
     connection_policy?: { title: string; body: string; version: string } | null;
+    checkout_provider?: { name: keyof typeof PROVIDERS; environment: 'live' | 'test' } | null;
   }>(`/reservations/${id}`, 5000);
   const now = useServerClock(r?.server_time);
   const [busy, setBusy] = useState(false);
@@ -65,6 +82,8 @@ function Checkout() {
   const waiting = r.status === 'pending_payment' && left > 0;
   const expired = r.status === 'expired' || (r.status === 'pending_payment' && left <= 0);
   const refused = waiting && r.payment?.status === 'rejected';
+  const provider = r.checkout_provider ? PROVIDERS[r.checkout_provider.name] : undefined;
+  const paymentPage = provider ? provider.page : 'a página de pagamento';
   const maxRtt = features?.max_rtt_ms ?? 100;
   const maxJitter = features?.max_jitter_ms ?? 30;
   const slow = netStatus === 'good' && ((netResult?.rttMs ?? 0) > maxRtt || (netResult?.jitterMs ?? 0) > maxJitter);
@@ -164,7 +183,7 @@ function Checkout() {
               {/* só o nome é anunciado: o contador muda a cada segundo */}
               <p className={styles.hold}><Timer size={18} aria-hidden /><span role="status">Reserva provisória</span>
                 <span><span aria-hidden>• </span><strong className={styles.clock}>{duration(left)}</strong> restantes</span></p>
-              <p className="small muted">Depois disso, o horário é liberado. Pague o Pix dentro deste prazo, mesmo que o Mercado Pago mostre um prazo maior: pagamento atrasado pode ser devolvido.</p>
+              <p className="small muted">Depois disso, o horário é liberado.{paymentPage && ` Pague o Pix dentro deste prazo, mesmo que ${paymentPage} mostre um prazo maior: pagamento atrasado pode ser devolvido.`}</p>
               {refused && <Alert inline kind="error"><b>O último pagamento foi recusado.</b> Você pode tentar novamente.</Alert>}
             </>
           ) : expired ? (
@@ -204,11 +223,11 @@ function Checkout() {
             </div>
           )}
           {waiting && <BusyButton className={`btn danger ${styles.cancel}`} busy={cancelling} busyLabel="Cancelando…" disabled={busy} onClick={() => void cancel()}>Cancelar reserva provisória</BusyButton>}
-          {waiting && <span className={styles.provider}>{/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/assets/mercado-pago.svg" alt="" width={22} height={22} />Processado por Mercado Pago</span>}
+          {waiting && provider && <span className={styles.provider}>{/* eslint-disable-next-line @next/next/no-img-element */}
+            {provider.logo && <img src={provider.logo} alt="" width={22} height={22} />}{provider.seal}</span>}
         </section>
       </div>
-      <p className={`small dim ${styles.note}`}>O pagamento {cardEnabled ? 'é processado' : 'por Pix é processado'} pelo Mercado Pago.{cardEnabled ? ' A timedefora não guarda os dados do seu cartão.' : ''} Fechar esta página não cancela um pagamento em andamento.</p>
+      <p className={`small dim ${styles.note}`}>{provider ? `${provider.note(cardEnabled)} ` : ''}Fechar esta página não cancela um pagamento em andamento.</p>
       {testWindow}
       {termsOpen && r.connection_policy && <ConnectionTerms policy={r.connection_policy} onClose={() => setTermsOpen(false)} />}
       {confirmation}

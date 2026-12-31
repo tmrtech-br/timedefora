@@ -37,6 +37,16 @@ test('R6: com pagamentos reais ligados não há selo', async ({ page }) => {
   await expect(page.getByText('simulado', { exact: true })).toHaveCount(0);
 });
 
+test('card 659: Stripe de teste leva selo "teste", mesmo com os pagamentos reais ligados', async ({ page }) => {
+  await mock(page, { simulated: false, list: [
+    { ...payment, provider: 'stripe', provider_environment: 'test' } as typeof payment,
+    { ...payment, id: 'p2', provider: 'mercadopago', provider_environment: 'live' } as typeof payment,
+  ] });
+  await expect(page.getByRole('cell', { name: /15,00/ })).toHaveCount(2);
+  await expect(page.getByText('teste', { exact: true })).toHaveCount(1);
+  await expect(page.getByText('simulado', { exact: true })).toHaveCount(0);
+});
+
 test('R31 e R20: filtro aplica ao mudar e o vazio filtrado limpa', async ({ page }) => {
   const { queries } = await mock(page);
   await page.getByLabel('Status').selectOption('approved');

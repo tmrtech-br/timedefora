@@ -462,7 +462,7 @@ def my_payments(p: Principal = Depends(current_user), q: str = Query('', max_len
         conditions.append('(pm.created_at at time zone %s)::date <= %s')
         params.extend((timeutil.TZ.key, date_to))
     with tx() as conn:
-        rows = all_(conn, f'''select pm.id, pm.status, pm.method, pm.provider, pm.amount_cents, pm.created_at, pm.approved_at,
+        rows = all_(conn, f'''select pm.id, pm.status, pm.method, pm.provider, pm.provider_environment, pm.amount_cents, pm.created_at, pm.approved_at,
                                     r.code reservation_code, g.title game_title,
                                     (select coalesce(sum(amount_cents),0) from refunds rf where rf.payment_id=pm.id and rf.status='completed') refunded_cents
                              from payments pm join reservations r on r.id=pm.reservation_id join games g on g.id=r.game_id

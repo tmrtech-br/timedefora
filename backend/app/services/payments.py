@@ -72,6 +72,15 @@ def active_provider(conn) -> str:
     return 'mercadopago' if live_mode_on(conn) else 'simulated'
 
 
+def checkout_provider(conn, user_id) -> str:
+    """Quem cobraria este usuário agora: a tela informa antes do clique e o checkout usa a mesma regra."""
+    provider = active_provider(conn)
+    # Card 597: Stripe (só teste) vale apenas para a lista de teste e com os pagamentos reais desligados.
+    if provider != 'mercadopago' and stripe_provider.selected_for(conn, user_id):
+        return 'stripe'
+    return provider
+
+
 def _require_simulated_access(user) -> None:
     """Fora dos ambientes locais, só a administração paga de mentira: senão o público jogaria de graça."""
     if settings.is_production or (settings.env.strip().lower() not in LOCAL_ENVS and not user.has('admin')):
@@ -146,17 +155,15 @@ def start_checkout(user, reservation_id, method: str, connection_consent: dict |
         if r['total_cents'] == 0:
             outcome = scheduling.confirm_reservation(conn, r['id'], 'free')
             return {'free': True, 'status': outcome}
-        target_provider = active_provider(conn)
+        target_provider = checkout_provider(conn, user.user_id)
         is_live = target_provider == 'mercadopago'
         allow_account_money = get_settings(conn).get('mp_account_money_enabled') is True
-        # Card 597: Stripe (só teste) vale apenas para a lista de teste e com os pagamentos reais desligados.
-        is_stripe = not is_live and stripe_provider.selected_for(conn, user.user_id)
+        is_stripe = target_provider == 'stripe'
         if is_stripe:
             if method != 'pix':
                 raise bad_request('card_disabled', 'No momento aceitamos apenas Pix.')
             if not stripe_provider.configured():
                 raise AppError(503, 'stripe_unavailable', 'Pagamentos indisponíveis no momento. Tente novamente mais tarde.')
-            target_provider = 'stripe'
         if not is_live:
             if not is_stripe:
                 _require_simulated_access(user)
@@ -260,20 +267,23 @@ def resolve_pending_refund_reservation(conn, r):
     if not changed:
         return
     scheduling.recompute_queue(conn, r['console_id'])
+    paid = conn.execute('''select p.provider from payments p join refunds rf on rf.payment_id=p.id
+        where rf.reservation_id=%s order by rf.created_at desc limit 1''', (r['id'],)).fetchone()
+    label = _provider_label(paid['provider'] if paid else None)
     notifications.notify(conn, str(r['user_id']), 'needs_resolution', {'codigo': r['code']},
                          dedupe=f"refund-needs-resolution:{r['id']}", link='/suporte', template='refund_resolution')
     if _has_retrying_refund(conn, r['id']):
         staff_payload = {
             'incidente': 'Reserva com reembolso em retentativa',
             'detalhe': (f"Reserva {r['code']}: o sistema continua tentando o reembolso automaticamente durante "
-                        'queda do Mercado Pago. Não estorne manualmente enquanto houver retentativa automática, '
+                        f'queda do {label}. Não estorne manualmente enquanto houver retentativa automática, '
                         'porque isso devolveria o valor duas vezes.'),
         }
     else:
         staff_payload = {
             'incidente': 'Reserva com reembolso retido para conciliação',
             'detalhe': (f"Reserva {r['code']}: estorno retido sem retentativa automática. Confira o reembolso "
-                        'no Mercado Pago; se não tiver sido feito, estorne manualmente no Mercado Pago. '
+                        f'no {label}; se não tiver sido feito, estorne manualmente no {label}. '
                         'Após a confirmação, cancele a reserva no painel, se ainda necessário.'),
         }
     preparation.notify_staff(conn, 'staff_incident', staff_payload,
@@ -577,24 +587,31 @@ def dispatch_refunds(payment_id=None, *, limit=20):
     return sum(_dispatch_refund(row['id']) for row in rows)
 
 
+def _provider_label(provider) -> str:
+    return 'Stripe' if provider == 'stripe' else 'Mercado Pago'
+
+
 def _resolve_held_reservation(conn, reservation):
     from . import sessions
     conn.execute('select id from consoles where id=%s for update', (reservation['console_id'],))
     session = conn.execute("""select * from game_sessions where reservation_id=%s
         and status in ('ready','active') for update""", (reservation['id'],)).fetchone()
     if session and session['first_connected_at']:
+        paid = conn.execute("""select p.provider from payments p join refunds rf on rf.payment_id=p.id
+            where rf.reservation_id=%s order by rf.created_at desc limit 1""", (reservation['id'],)).fetchone()
+        label = _provider_label(paid['provider'] if paid else None)
         if _has_retrying_refund(conn, reservation['id']):
             staff_payload = {
                 'incidente': 'Reembolso em retentativa em sessão em andamento',
                 'detalhe': (f"Reserva {reservation['code']}: o sistema continua tentando o reembolso automaticamente "
-                            'durante queda do Mercado Pago; a sessão continua. Não estorne manualmente enquanto '
+                            f'durante queda do {label}; a sessão continua. Não estorne manualmente enquanto '
                             'houver retentativa automática, porque isso devolveria o valor duas vezes.'),
             }
         else:
             staff_payload = {
                 'incidente': 'Reembolso sem confirmação em sessão em andamento',
                 'detalhe': (f"Reserva {reservation['code']}: estorno retido sem retentativa automática; confira no "
-                            'Mercado Pago e estorne manualmente apenas se não tiver sido feito. A sessão continua.'),
+                            f'{label} e estorne manualmente apenas se não tiver sido feito. A sessão continua.'),
             }
         preparation.notify_staff(conn, 'staff_incident', staff_payload,
                                  dedupe=f"refund-resolution:{reservation['id']}", link='/admin/sessoes')
@@ -618,7 +635,8 @@ def _hold_reversed_refund(conn, p, rf, *, sent=False, pid=None, own_unsent=False
         reservation = conn.execute('select code from reservations where id=%s', (p['reservation_id'],)).fetchone()
         preparation.notify_staff(conn, 'staff_incident', {
             'incidente': 'Estorno retido para conciliação',
-            'detalhe': f"Reserva {reservation['code']}: confira o pagamento e o estorno {rf['id']} no Mercado Pago antes de qualquer ação."},
+            'detalhe': (f"Reserva {reservation['code']}: confira o pagamento e o estorno {rf['id']} no "
+                        f"{_provider_label(p['provider'])} antes de qualquer ação.")},
             dedupe=f"refund-unconfirmed:{rf['id']}", link='/admin/financeiro')
     audit_event(conn, 'refund.payment_reversed', 'refunds', rf['id'], reason=reason,
                 details={'payment_status': p['status'], 'refund_status': status,
@@ -723,14 +741,14 @@ def _dispatch_refund(refund_id):
                         preparation.notify_staff(conn, 'staff_incident', {
                             'incidente': 'Estorno retido sem confirmação do provedor',
                             'detalhe': (f"Reserva {reservation['code']}: o estorno {rf['id']} foi retido sem "
-                                        'retentativa automática. Confira no Mercado Pago; se não tiver sido feito, '
-                                        'estorne manualmente no Mercado Pago.')},
+                                        f"retentativa automática. Confira no {_provider_label(p['provider'])}; se não tiver "
+                                        f"sido feito, estorne manualmente no {_provider_label(p['provider'])}.")},
                             dedupe=f"refund-unconfirmed:{rf['id']}", link='/admin/financeiro')
                     else:
                         preparation.notify_staff(conn, 'staff_incident', {
-                            'incidente': 'Estorno em retentativa (Mercado Pago indisponível)',
+                            'incidente': f"Estorno em retentativa ({_provider_label(p['provider'])} indisponível)",
                             'detalhe': (f"Reserva {reservation['code']}: o sistema continua tentando o estorno "
-                                        f"{rf['id']} automaticamente durante queda do Mercado Pago. Não estorne "
+                                        f"{rf['id']} automaticamente durante queda do {_provider_label(p['provider'])}. Não estorne "
                                         'manualmente enquanto houver retentativa automática, porque isso devolveria '
                                         'o valor duas vezes.')},
                             dedupe=f"refund-retrying:{rf['id']}", link='/admin/financeiro')
