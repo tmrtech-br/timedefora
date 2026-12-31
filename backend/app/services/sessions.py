@@ -496,6 +496,21 @@ def end_session(conn, s: dict, reason: str, status: str = 'ended', *, automatic_
     s = lock_session(conn, s['id'])
     if not s or s['status'] not in ('ready', 'active'):
         return
+    # Uma ausência só é atribuída ao jogador quando não há evidência de console indisponível.
+    console_failed = False
+    if reason == 'no_show' and not s['first_connected_at']:
+        console_failed = bool(conn.execute('''select 1 from service_incidents
+            where console_id=%s and kind in ('agent_offline', 'console_failure')
+              and started_at <= %s and (resolved_at is null or resolved_at >= %s)
+            union all select 1 from consoles where id=%s and status='offline'
+            union all select 1 from console_connection_configs cfg
+                left join console_agents a on a.id=cfg.agent_id
+                where cfg.console_id=%s and cfg.method <> 'simulated'
+                  and (a.last_heartbeat_at is null or a.last_heartbeat_at < %s)
+            limit 1''', (s['console_id'], n, s['contract_starts_at'], s['console_id'], s['console_id'],
+                          n - timedelta(seconds=int(get_settings(conn)['agent_heartbeat_timeout_seconds'])))).fetchone())
+        if console_failed:
+            reason, status = 'failure', 'ended'
     # Card 422: quem passou no teste de conexão direta e não recebeu vídeo é falha nossa, com devolução.
     direct_failed = (bool(s.get('direct_only_sale')) and reason in ('time_up', 'user_ended', 'no_show', 'failure')
                      and direct_test.never_reached_player(conn, s))
@@ -516,6 +531,8 @@ def end_session(conn, s: dict, reason: str, status: str = 'ended', *, automatic_
     new_res_status = 'no_show' if reason == 'no_show' else 'completed'
     conn.execute('update reservations set status=%s where id=%s and status in (%s,%s)', (new_res_status, s['reservation_id'], 'active', 'confirmed'))
     _event(conn, s['id'], 'ended', {'reason': reason})
+    if reason == 'no_show':
+        _event(conn, s['id'], 'absence_policy_657', {})
     multiplayer_failure = False
     if reason == 'failure' or s['uncredited_seconds'] > 0:
         r = conn.execute('select * from reservations where id=%s', (s['reservation_id'],)).fetchone()
@@ -526,8 +543,10 @@ def end_session(conn, s: dict, reason: str, status: str = 'ended', *, automatic_
                 recovery.refund_multiplayer_failure(conn, r)
     if reason == 'failure' or s['uncredited_seconds'] > 0:
         incident(conn, s)
-    if direct_failed and (not multiplayer_failure or automatic_multiplayer_refund):
-        direct_test.refund_failed_sale(conn, s['reservation_id'])
+    if (direct_failed or console_failed) and (not multiplayer_failure or automatic_multiplayer_refund):
+        direct_test.refund_failed_sale(conn, s['reservation_id'], **(
+            {'reason': 'Falha do console antes da entrada', 'problem': 'console indisponível antes da entrada',
+             'dedupe': 'console-offline-refund'} if console_failed else {}))
     owner_settlements.refresh(conn, s['reservation_id'])
     # Reserva concluída deixa de ocupar a agenda (status fora de OCCUPYING): o restante do intervalo fica livre.
     scheduling.recompute_queue(conn, s['console_id'])

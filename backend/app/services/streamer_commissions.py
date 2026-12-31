@@ -47,16 +47,18 @@ def _chain(conn, root_id) -> list:
 
 def _delivered_session(conn, chain: list):
     """Última sessão da cadeia em que o cliente usou o que comprou (falha sem um segundo jogado não conta)."""
-    return one(conn, '''select id, reservation_id, ended_at, end_reason from game_sessions
-        where reservation_id = any(%s) and ended_at is not null and end_reason<>'no_show'
+    return one(conn, '''select s.id, s.reservation_id, s.ended_at, s.end_reason,
+            exists (select 1 from session_events e where e.session_id=s.id and e.event_type='absence_policy_657') absence_policy_657
+        from game_sessions s where reservation_id = any(%s) and ended_at is not null and end_reason<>'no_show'
           and (end_reason='user_ended' or coalesce(seconds_used,0) > 0)
         order by ended_at desc, id limit 1''', (chain,))
 
 
 def _evaluated_session(conn, chain: list):
     """A sessão que decide a comissão: a última, salvo ausência numa reposição de venda já entregue."""
-    last = one(conn, '''select id, reservation_id, ended_at, end_reason from game_sessions
-        where reservation_id = any(%s) and ended_at is not null order by ended_at desc, id limit 1''', (chain,))
+    last = one(conn, '''select s.id, s.reservation_id, s.ended_at, s.end_reason,
+            exists (select 1 from session_events e where e.session_id=s.id and e.event_type='absence_policy_657') absence_policy_657
+        from game_sessions s where reservation_id = any(%s) and ended_at is not null order by ended_at desc, id limit 1''', (chain,))
     if last and last['end_reason'] == 'no_show':
         return _delivered_session(conn, chain) or last
     return last
@@ -104,7 +106,7 @@ def _facts(conn, root_id, chain: list) -> dict:
     }
 
 
-def _incident_cap(amount: int, base: int, share_bps: int, incidents: list) -> int:
+def _incident_cap(amount: int, base: int, share_bps: int, incidents: list, *, no_show: bool = False) -> int:
     """Falha do console com valor aprovado ao proprietário: a comissão encolhe na mesma proporção.
 
     A proporção é sempre sobre o preço cheio da venda: a reserva remarcada é gratuita e não tem base própria."""
@@ -114,7 +116,9 @@ def _incident_cap(amount: int, base: int, share_bps: int, incidents: list) -> in
         ceiling = (base * (i['owner_share_bps'] or 0) + 5000) // 10000
         if ceiling:
             approved = min(i['owner_approved_cents'], ceiling)
-            amount = min(amount, (base * share_bps * approved + 5000 * ceiling) // (10000 * ceiling))
+            cap = ((base * share_bps * approved) // (20000 * ceiling) if no_show else
+                   (base * share_bps * approved + 5000 * ceiling) // (10000 * ceiling))
+            amount = min(amount, cap)
     return amount
 
 
@@ -123,14 +127,20 @@ def _outcome(reservation, session, facts: dict, share_bps: int, released: set[st
     """(valor, status, causa da retenção)."""
     total, refunded = reservation['total_cents'], facts['refunded']
     incidents, statuses, replacement = facts['incidents'], facts['statuses'], facts['replacement']
-    amount = commission_cents(reservation['price_cents'], share_bps, total, refunded)
-    if replacement != 'awaiting':
-        # Só o incidente da sessão apurada limita o valor: falha já compensada por remarcação jogada não conta.
-        amount = _incident_cap(amount, reservation['price_cents'], share_bps,
-                               [i for i in incidents if i['reservation_id'] == session['reservation_id']])
     no_show = replacement == 'no_show' or (replacement is None and session['end_reason'] == 'no_show')
+    if no_show and not session.get('absence_policy_657'):
+        return 0, 'cancelled', None  # venda anterior à publicação conserva a regra original
     if no_show:
-        amount = (amount + 1) // 2  # metade da comissão apurada, com meio centavo para cima
+        kept, whole = (max(0, total - refunded), total) if total else (1, 1)
+        # Metade exata, sem arredondar antes; fração de centavo permanece na plataforma.
+        amount = (reservation['price_cents'] * share_bps * kept) // (20000 * whole)
+    else:
+        amount = commission_cents(reservation['price_cents'], share_bps, total, refunded)
+    if replacement != 'awaiting':
+        # Só o incidente da sessão apurada limita o valor.
+        amount = _incident_cap(amount, reservation['price_cents'], share_bps,
+                               [i for i in incidents if i['reservation_id'] == session['reservation_id']],
+                               no_show=no_show)
     if (total and refunded >= total) or any(
             i['resolved_at'] and i['owner_fault'] == 'renter' for i in incidents):
         return 0, 'cancelled', None

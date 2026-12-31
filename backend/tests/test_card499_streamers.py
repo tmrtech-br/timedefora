@@ -218,6 +218,7 @@ def test_ausencia_gera_metade_da_comissao(world, freeze):
     _play(freeze, player, rid)
     with tx() as conn:
         conn.execute("update game_sessions set end_reason='no_show' where reservation_id=%s", (rid,))
+        conn.execute("insert into session_events(session_id, event_type) select id, 'absence_policy_657' from game_sessions where reservation_id=%s", (rid,))
         streamer_commissions.refresh(conn, rid)
     assert (_commission(rid)['amount_cents'], _commission(rid)['status']) == (150, 'eligible')
 

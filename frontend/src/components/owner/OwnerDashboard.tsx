@@ -135,7 +135,7 @@ export default function OwnerDashboard() {
     </section>}
     <div className="card"><h3 style={{ marginTop: 0 }}>Reservas do período</h3>
       <ul className="small muted owner-effects" aria-label="Efeito de cada situação no ganho">
-        <li><b>Ausência:</b> o jogador não apareceu; o valor fica retido até a equipe analisar, e só então é liberado ou não.</li>
+        <li><b>Ausência:</b> o jogador não apareceu; sua parte é apurada como em uma sessão realizada, sujeita às demais regras de análise e estorno.</li>
         <li><b>Em resolução:</b> houve um problema na reserva; nada é liberado até a decisão, e o ganho pode ser mantido, reduzido ou não ocorrer.</li>
       </ul>
       <DataTable limit={10} rows={rep.data?.rows ?? null} error={rep.error?.message} empty="Nenhuma reserva no período."

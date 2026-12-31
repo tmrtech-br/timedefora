@@ -10,7 +10,7 @@ Este termo regula a parceria de divulgação por cupom entre você ('Streamer') 
 
 ## 2. Não comparecimento do jogador (no-show)
 
-2.1. Se o jogador não comparecer sem ter usado a compra e a Plataforma retiver o valor integral da venda, você recebe 50% da comissão que receberia se a sessão tivesse ocorrido. Se qualquer parte do valor for devolvida ao jogador, a comissão é calculada proporcionalmente sobre a parte retida, no mesmo percentual de 50%.
+2.1. Se o jogador não comparecer sem ter usado a compra e a Plataforma retiver o valor integral da venda, você recebe 50% da comissão que receberia se a sessão tivesse ocorrido. Se qualquer parte do valor for devolvida ao jogador, a comissão é calculada proporcionalmente sobre a parte retida, no mesmo percentual de 50%. Frações de centavo são desprezadas e ficam com a Plataforma. A regra se aplica a ausências encerradas após sua publicação.
 
 2.2. Esta regra é exibida com destaque no cadastro do streamer, antes do aceite.
 
