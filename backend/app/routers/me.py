@@ -3,7 +3,7 @@ estatísticas, notificações, LGPD (exportação e solicitações)."""
 import logging
 import re
 import uuid
-from datetime import date
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field
@@ -36,7 +36,17 @@ def _profile(conn, user_id: str) -> dict:
                 'mfa_enabled': bool(mfa and mfa['confirmed_at']), 'has_password': u['password_hash'] is not None,
                 'adult_confirmed': True if 'adult_confirmed_at' not in u else u['adult_confirmed_at'] is not None,
                 'terms_pending': legal.terms_pending(conn, user_id)})
+    # Card 655: o site nunca tira da tela quem está em sessão (ou prestes a entrar) para pedir o aceite.
+    out['active_session'] = bool(out['terms_pending'] and _in_session(conn, user_id))
     return out
+
+
+def _in_session(conn, user_id: str) -> bool:
+    now = timeutil.now()
+    return one(conn, '''select 1 from reservations
+                        where user_id=%s and (status='active' or (status in ('confirmed','needs_resolution')
+                              and starts_at <= %s and ends_at > %s))
+                        limit 1''', (user_id, now + timedelta(minutes=30), now)) is not None
 
 
 @router.get('/session', tags=['perfil'])
@@ -72,6 +82,7 @@ class AcceptTermsIn(BaseModel):
     accept_terms: bool = False
     accept_privacy: bool = False
     confirm_adult: bool = False
+    documents: dict[str, str] = Field(default_factory=dict)   # tipo -> text_hash exibido
 
 
 @router.post('/accept-terms')
@@ -86,11 +97,20 @@ def accept_terms(body: AcceptTermsIn, request: Request, p: Principal = Depends(c
     if errors:
         raise unprocessable('validation_error', 'Aceite os Termos de Uso, a Política de Privacidade e confirme ter 18 anos ou mais para continuar.', fields=errors)
     with tx(actor_id=p.user_id) as conn:
-        now = timeutil.now()
-        if legal.has_column(conn, 'users', 'adult_confirmed_at'):
-            conn.execute('update users set adult_confirmed_at=coalesce(adult_confirmed_at, %s) where id=%s', (now, p.user_id))
-        legal.accept_current_terms(conn, p.user_id, client_ip(request), context='signup', extra={'adult_confirmed': True})
-        audit_event(conn, 'user.adult_confirmed', 'users', p.user_id, details={'source': 'accept_terms'})
+        # Trava a conta: dois envios simultâneos não gravam aceites repetidos.
+        user = one(conn, 'select to_jsonb(u) as data from users u where id=%s for update', (p.user_id,))['data']
+        if legal.shown_documents_outdated(conn, body.documents):
+            raise conflict('outdated_terms', 'Os documentos mudaram. Leia a versão atual e aceite novamente.')
+        if 'adult_confirmed_at' in user and user['adult_confirmed_at'] is None:
+            conn.execute('update users set adult_confirmed_at=%s where id=%s', (timeutil.now(), p.user_id))
+            audit_event(conn, 'user.adult_confirmed', 'users', p.user_id, details={'source': 'accept_terms'})
+        previous = one(conn, '''select 1 from policy_acceptances a join policy_documents d on d.id=a.policy_id
+                                where a.user_id=%s and d.kind in ('terms','privacy') limit 1''', (p.user_id,))
+        legal.accept_current_terms(conn, p.user_id, client_ip(request), context='update' if previous else 'signup',
+                                   extra={'adult_confirmed': True})
+        # Só as chaves conhecidas vão para a auditoria; o restante do corpo do cliente é descartado.
+        shown = {kind: body.documents[kind] for kind in ('terms', 'privacy', 'cancellation') if kind in body.documents}
+        audit_event(conn, 'user.terms_accepted', 'users', p.user_id, details={'documents': shown})
     return {'ok': True, 'terms_pending': False, 'adult_confirmed': True}
 
 
