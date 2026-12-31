@@ -67,12 +67,16 @@ export default function AceiteTermosPage() {
 
   return (
     <div className="stack">
-      <AuthCard title={blocked ? 'Acesso restrito' : 'Aceite os termos para usar a timedefora'}>
+      <AuthCard title={blocked ? 'Acesso restrito' : me?.terms_update ? 'Nossos termos mudaram' : 'Aceite os termos para usar a timedefora'}>
         <Alert inline kind="warn">
           <span><b>Sem aceitar os termos, você não consegue usar o sistema.</b> Jogos, reservas, sessões e pagamentos ficam bloqueados.</span>
         </Alert>
         {error && <Alert inline kind="error">{error}</Alert>}
         <BlockError what="os documentos vigentes" error={loadError} onRetry={reloadDocuments} />
+        {!!me?.terms_changes?.length && <section className={styles.changes} aria-labelledby="terms-changes">
+          <h2 id="terms-changes">O que mudou</h2>
+          <ul>{me.terms_changes.map((line) => <li key={line}>{line}</li>)}</ul>
+        </section>}
         <p className={styles.phrase}>
           Ao clicar em <b>Aceitar</b>, declaro ter 18 anos ou mais e aceito os{' '}
           <Link href="/termos" {...DOC_LINK}>Termos de Uso</Link>, a{' '}

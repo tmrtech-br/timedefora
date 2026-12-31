@@ -1,0 +1,12 @@
+.page { width: min(880px, 100%); margin: 0 auto; display: flex; flex-direction: column; gap: 16px; overflow-wrap: anywhere; }
+.page h1 { margin: 0; font-size: 26px; line-height: 1.25; }
+.intro { text-align: center; }
+.tabs, .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.tabs { justify-content: center; }
+.version { display: flex; flex-direction: column; gap: 10px; }
+.current { border-color: var(--purple2); border-width: 2px; }
+.head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.head h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 18px; }
+.version ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13.5px; }
+.clause { border-top: 1px solid var(--line); padding-top: 12px; }
+.clause h2 { font-size: 17px; margin: 0 0 6px; }

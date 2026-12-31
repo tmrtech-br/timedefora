@@ -4271,6 +4271,7 @@ class PolicyIn(BaseModel):
     requires_legal_review: bool = False
     immediate: bool = False       # só Termos do Streamer: vale já, sem o prazo de aviso
     reason: str = Field(default='', max_length=500)
+    change_summary: str = Field(default='', max_length=2000)   # card 655: "o que mudou"
 
 
 class PolicyDraftUpdateIn(BaseModel):
@@ -4278,6 +4279,18 @@ class PolicyDraftUpdateIn(BaseModel):
     body: str = Field(min_length=20, max_length=50000)
     requires_legal_review: bool | None = None
     reason: str = Field(default='', max_length=500)
+    change_summary: str | None = Field(default=None, max_length=2000)   # ausente: mantém o que está salvo
+
+
+def _summary_column(conn, summary: str | None) -> dict:
+    """Card 655: o resumo depende da migração 152; nunca é descartado em silêncio."""
+    if summary is None:
+        return {}
+    if not legal.has_column(conn, 'policy_documents', 'change_summary'):
+        if summary.strip():
+            raise conflict('migration_pending', 'O campo "O que mudou" ainda não está disponível neste banco.')
+        return {}
+    return {'change_summary': summary.strip() or None}
 
 
 class PolicyPublishIn(BaseModel):
@@ -4348,14 +4361,17 @@ def publish_policy(body: PolicyIn, p: Principal = Depends(SUPER)):
                 'kind': body.kind, 'version': version, 'title': title, 'body': body.body,
                 'is_current': False, 'requires_legal_review': body.requires_legal_review, 'published_at': None,
             }
+        data.update(_summary_column(conn, body.change_summary))
         try:
             row = insert(conn, 'policy_documents', data)
         except psycopg.errors.UniqueViolation:
             raise conflict('version_exists', 'Versão já publicada ou existente.')
         if scheduled:
             row = streamer_terms.publish(conn, row['id'], p.user_id, immediate=body.immediate, reason=reason)
-        elif body.publish and body.kind == 'owner_terms' and payout_deadline._numeric_version_at_least(version, (2, 4)):
-            payout_deadline.notify_terms_rollout(conn)
+        elif body.publish:
+            legal.archive_current(conn, body.kind)
+            if body.kind == 'owner_terms' and payout_deadline._numeric_version_at_least(version, (2, 4)):
+                payout_deadline.notify_terms_rollout(conn)
     return jsonable(row)
 
 
@@ -4384,6 +4400,7 @@ def update_policy_draft(policy_id: uuid.UUID, body: PolicyDraftUpdateIn, p: Prin
             'title': title,
             'body': body.body,
             'requires_legal_review': next_review,
+            **_summary_column(conn, body.change_summary),
         })
     return jsonable(row)
 
@@ -4429,6 +4446,7 @@ def publish_policy_draft(policy_id: uuid.UUID, body: PolicyPublishIn | None = No
             conn.execute('update policy_documents set is_current=false where kind=%s', (doc['kind'],))
             frozen_body = payout_deadline.freeze_policy_body(conn, doc['kind'], doc['version'], doc['body'])
             row = update(conn, 'policy_documents', policy_id, {'is_current': True, 'published_at': timeutil.now(), 'body': frozen_body})
+            legal.archive_current(conn, doc['kind'])
             if doc['kind'] == 'owner_terms' and payout_deadline._numeric_version_at_least(doc['version'], (2, 4)):
                 payout_deadline.notify_terms_rollout(conn)
     return jsonable(row)

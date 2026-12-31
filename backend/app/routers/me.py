@@ -37,6 +37,7 @@ def _profile(conn, user_id: str) -> dict:
                 'mfa_enabled': bool(mfa and mfa['confirmed_at']), 'has_password': u['password_hash'] is not None,
                 'adult_confirmed': True if 'adult_confirmed_at' not in u else u['adult_confirmed_at'] is not None,
                 'terms_pending': legal.terms_pending(conn, user_id)})
+    out['terms_update'], out['terms_changes'] = legal.pending_changes(conn, user_id) if out['terms_pending'] else (False, [])
     # Card 655: o site nunca tira da tela quem está em sessão para pedir o aceite.
     out['active_session'] = bool(out['terms_pending'] and play_sessions.in_progress(conn, user_id))
     return out

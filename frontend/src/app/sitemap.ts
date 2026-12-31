@@ -13,5 +13,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { url: `${BASE_URL}/termos`, changeFrequency: 'yearly', priority: 0.3 },
     { url: `${BASE_URL}/privacidade`, changeFrequency: 'yearly', priority: 0.3 },
     { url: `${BASE_URL}/politica-cancelamento`, changeFrequency: 'yearly', priority: 0.3 },
+    { url: `${BASE_URL}/historico-termos`, changeFrequency: 'yearly', priority: 0.2 },
   ];
 }
