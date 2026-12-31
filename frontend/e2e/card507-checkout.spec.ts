@@ -11,7 +11,8 @@ async function open(page: Page, url: string, overrides: object = {}) {
   const reservation = { id: 'r1', code: 'LP-EX4MPL', status: 'pending_payment', mode: 'queue', minutes: 10, starts_at: at(60), ends_at: at(70),
     server_time: at(0), hold_expires_at: at(5), price_cents: 1000, discount_cents: 0, total_cents: 1000, refund_min_minutes: 120,
     game: { title: 'Nome do jogo reservado', slug: 'jogo', cover_url: null }, console_name: 'PS5-0001', payment: null,
-    connection_policy: { title: 'Requisitos de conexão e pagamento', body: 'Texto.', version: 'v1' }, ...overrides };
+    connection_policy: { title: 'Requisitos de conexão e pagamento', body: 'Texto.', version: 'v1' },
+    checkout_provider: { name: 'mercadopago', environment: 'live' }, ...overrides };
   await installMockApi(page, makeUserSession(), async ({ route, path }) => {
     if (path !== '/api/reservations/r1') return false;
     await route.fulfill({ json: reservation });
@@ -22,6 +23,24 @@ async function open(page: Page, url: string, overrides: object = {}) {
 
 const noSideScroll = async (page: Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+
+// Card 659: selo, aviso do prazo e rodapé seguem quem cobra de verdade.
+for (const [label, checkout_provider, seal, note] of [
+  ['Stripe de teste', { name: 'stripe', environment: 'test' }, 'Processado por Stripe (ambiente de teste)', 'processado pelo Stripe, em ambiente de teste'],
+  ['simulado', { name: 'simulated', environment: 'test' }, 'Pagamento simulado', 'Pagamento simulado: nenhuma cobrança real é feita.'],
+  ['API sem a informação', null, null, 'Fechar esta página não cancela um pagamento em andamento.'],
+] as const) {
+  test(`pagamento com ${label}: nenhum texto atribui a cobrança ao Mercado Pago`, async ({ page }) => {
+    await open(page, '/checkout/r1', { checkout_provider });
+    const pay = page.getByRole('region', { name: 'Pagamento da reserva' });
+    await expect(pay).toContainText('Depois disso, o horário é liberado.');
+    if (seal) await expect(pay.getByText(seal, { exact: true })).toBeVisible();
+    else await expect(pay).not.toContainText('Processado por');
+    await expect(page.getByText(note)).toBeVisible();
+    await expect(pay.locator('img')).toHaveCount(0);
+    await expect(page.getByRole('main')).not.toContainText('Mercado Pago');
+  });
+}
 
 for (const width of [390, 820, 1440]) {
   test(`pagamento em ${width}px: prazo, total, Pagar e Cancelar num cartão só`, async ({ page }) => {

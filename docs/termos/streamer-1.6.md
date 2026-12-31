@@ -30,7 +30,7 @@ Este termo regula a parceria de divulgação por cupom entre você ('Streamer') 
 
 5.1. {prazo_streamer}
 
-Este prazo se aplica a novas vendas após o aceite deste termo. O envio é feito no repasse semanal, pelo intermediador ativo para a sua conta (Stripe, quando ativo) ou por Pix à chave cadastrada.
+Este prazo se aplica a novas vendas após o aceite deste termo. O envio é feito no repasse semanal, pelo intermediador ativo em operação real para a sua conta (Stripe, quando ativo em operação real) ou por Pix à chave cadastrada.
 
 5.2. Percentual, prazo e meio vigentes no momento da venda valem para aquela venda; alterações posteriores não modificam vendas já realizadas.
 
@@ -40,7 +40,7 @@ Este prazo se aplica a novas vendas após o aceite deste termo. O envio é feito
 
 ## 6. Para receber — cadastro, retenção e crédito reclamável
 
-6.1. Para receber, é obrigatório ter chave Pix cadastrada no portal do streamer, em campo próprio com confirmação, mesmo quando o repasse é feito pelo Stripe. O envio da chave ao suporte é exceção, com verificação de identidade. Quando o repasse pelo Stripe estiver ativo para a sua conta, também é preciso ter a conta Stripe vinculada e ativa.
+6.1. Para receber, é obrigatório ter chave Pix cadastrada no portal do streamer, em campo próprio com confirmação, mesmo quando o repasse é feito pelo Stripe. O envio da chave ao suporte é exceção, com verificação de identidade. Quando o repasse pelo Stripe estiver ativo em operação real para a sua conta, também é preciso ter a conta Stripe vinculada e ativa.
 
 6.2. Sem esses dados, o valor fica retido. Não há correção monetária nem juros sobre o valor retido. Falha da Plataforma é a falha do nosso lado (por exemplo, um erro de sessão causado por nós) e não é tratada como falta de dados da sua parte.
 

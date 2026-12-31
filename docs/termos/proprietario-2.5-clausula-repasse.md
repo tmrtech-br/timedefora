@@ -2,7 +2,7 @@
 
 1. A comissão da Plataforma é de {parcela_plataforma} sobre o preço da sessão, antes de cupom de desconto de parceiro. O proprietário recebe {parcela_proprietario} do preço da sessão realizada sem incidente.
 
-2. Para vendas realizadas após o aceite deste termo, o repasse é liberado {prazo_repasse_novo}. O envio é feito no repasse semanal de {dia_repasse_stripe}, às {hora_repasse_stripe}h (horário de Brasília), pelo intermediador ativo ou por Pix à chave cadastrada no portal.
+2. Para vendas realizadas após o aceite deste termo, o repasse é liberado {prazo_repasse_novo}. O envio é feito no repasse semanal de {dia_repasse_stripe}, às {hora_repasse_stripe}h (horário de Brasília), pelo intermediador ativo em operação real ou por Pix à chave cadastrada no portal.
 
 3. Percentual, prazo e meio vigentes no momento da venda valem para aquela venda. Vendas realizadas sob a regra anterior (liberação em 24 horas, por Pix) mantêm aquela regra. Mudanças futuras de comissão ou de prazo só valem após aviso de 30 dias e novo aceite.
 

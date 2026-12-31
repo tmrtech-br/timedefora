@@ -9,7 +9,7 @@ import { dateTime, moneyWithCents, PAYMENT_STATUS } from '@/lib/format';
 import styles from './payments.module.css';
 import table from '@/components/ResponsiveTable.module.css';
 
-type Payment = { id: string; status: string; method: string | null; provider: string; amount_cents: number; created_at: string; reservation_code: string; game_title: string; refunded_cents: number };
+type Payment = { id: string; status: string; method: string | null; provider: string; provider_environment?: string | null; amount_cents: number; created_at: string; reservation_code: string; game_title: string; refunded_cents: number };
 const METHODS: Record<string, string> = { pix: 'Pix', card: 'Cartão', unknown: 'Não informado' };
 const INITIAL = { q: '', method: '', status: '', date_from: '', date_to: '' };
 
@@ -78,6 +78,9 @@ function Pagamentos() {
                 <td role="cell" data-label="Meio"><div className={styles.method}>
                   <span>{METHODS[payment.method ?? 'unknown'] || METHODS.unknown}</span>
                   {payment.provider === 'simulated' && testMode && <span className="pill amber">simulado</span>}
+                  {/* Cobrança de teste num intermediador segue marcada mesmo depois de ligar o real. */}
+                  {(payment.provider_environment === 'test' || (payment.provider === 'stripe' && !payment.provider_environment))
+                    && <span className="pill amber">teste</span>}
                 </div></td>
                 <td role="cell" data-label="Valor">{moneyWithCents(payment.amount_cents)}</td>
                 <td role="cell" data-label="Reembolsado">{payment.refunded_cents ? moneyWithCents(payment.refunded_cents) : '—'}</td>
