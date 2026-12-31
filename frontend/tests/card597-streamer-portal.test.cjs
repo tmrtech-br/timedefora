@@ -19,15 +19,15 @@ test('S3: perfis, menus do portal, entrada única na barra lateral e sem piscar 
 
   assert.deepEqual(
     portalMenuItems('streamer').map((m) => m.label),
-    ['Resumo cupons', 'Configurações de recebimento', 'Suporte'],
+    ['Resumo cupons', 'Valor retido', 'Configurações de recebimento', 'Suporte'],
   );
   assert.deepEqual(
     portalMenuItems('owner').map((m) => m.label),
-    ['Resumo aluguel', 'Cadastro', 'Configurações de recebimento', 'Suporte', 'Ajuda'],
+    ['Resumo aluguel', 'Cadastro', 'Valor retido', 'Configurações de recebimento', 'Suporte', 'Ajuda'],
   );
   assert.deepEqual(
     portalMenuItems('dual').map((m) => m.label),
-    ['Resumo', 'Cadastro', 'Configurações de recebimento', 'Suporte', 'Ajuda'],
+    ['Resumo', 'Cadastro', 'Valor retido', 'Configurações de recebimento', 'Suporte', 'Ajuda'],
   );
 
   assert.deepEqual(

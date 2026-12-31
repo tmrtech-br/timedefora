@@ -18,7 +18,7 @@ log = logging.getLogger('locaplay.notifications')
 SENDING_LEASE = timedelta(minutes=5)   # prazo da reserva 'sending' antes de a entrega voltar à fila
 
 # Eventos cujo e-mail é transacional essencial (não depende de preferência opcional).
-ESSENTIAL_EMAIL = {'payout_delay_changed', 'verify_email', 'email_change', 'password_reset', 'password_changed', 'payout_destination_changed', 'payout_destination_confirmation', 'payment_approved', 'stripe_onboarding_code', 'stripe_account_status', 'stripe_money_alert', 'stripe_payout_summary', 'streamer_access', 'streamer_retention', 'streamer_terms',
+ESSENTIAL_EMAIL = {'payout_delay_changed', 'verify_email', 'email_change', 'password_reset', 'password_changed', 'payout_destination_changed', 'payout_destination_confirmation', 'payment_approved', 'stripe_onboarding_code', 'stripe_account_status', 'stripe_money_alert', 'stripe_payout_summary', 'streamer_access', 'streamer_retention', 'retained_value', 'streamer_terms',
                    'payment_rejected', 'hold_expired', 'turn_soon_5', 'turn_ready', 'reservation_cancelled',
                    'refund_completed', 'needs_resolution', 'multiplayer_resolution', 'multiplayer_free_cancelled', 'multiplayer_preparation_failed', 'console_failure', 'schedule_changed', 'new_login',
                    'console_not_ready', 'staff_incident', 'owner_sale_completed', 'owner_interest', 'owner_enrolled', 'profile_adequacy_expired',
@@ -320,6 +320,16 @@ def _template(conn, code: str, channel: str) -> dict | None:
              ('p', 'Se não foi você, revise as sessões no seu perfil e entre em contato com o suporte '
                    'imediatamente.')],
             account_button),
+        'retained_value': (
+            '{assunto}',
+            'Olá, {nome_usuario}! {frase} Total esperando por você: {valor}. {prazo}',
+            [('p', '{frase}'),
+             ('callout', '<strong>Total esperando por você: {valor}</strong><br>{quantidade}'),
+             ('p', 'Para receber, entre no site, abra Configurações de recebimento e {como}. O valor sai no '
+                   'repasse seguinte.'),
+             ('p', '{prazo} Esse dinheiro não fica com o Time de Fora.'),
+             ('p', 'Nunca pedimos sua senha por e-mail. Dúvidas? Fale com o suporte pelo site.')],
+            ('{link}', 'Ver meu extrato')),
         'owner_settlement_rejected': (
             'Atualização sobre apuração de repasse',
             'A apuração da reserva {codigo} foi encerrada sem repasse após revisão da equipe. '

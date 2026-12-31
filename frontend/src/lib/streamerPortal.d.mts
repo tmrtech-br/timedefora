@@ -37,6 +37,10 @@ export declare function resolvePortalProfile(input: {
 
 export declare function portalMenuItems(profile: 'owner' | 'streamer' | 'dual'): { id: PortalTabId; label: string }[];
 
+export declare function isRetainedData(data: unknown): boolean;
+
+export declare function visibleMenuItems<T extends { id: string }>(items: T[], hasRetained: boolean): T[];
+
 export declare function sidebarPortalEntry(input: {
   roles?: string[];
   isStreamer?: boolean;
