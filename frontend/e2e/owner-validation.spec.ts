@@ -78,6 +78,7 @@ test('o cadastro salva um rascunho incompleto e libera somente etapas j√° alcan√
       pending: {}, pending_windows: [], missing: ['Conclua o login Sony.'],
       step2: { account_selected: false, sony_linked: false, sony_tested: false, psapp_linked: false, ps5_queried: false, profile_filled: false, can_continue: false } });
     if (path === '/api/features') return reply({ ps5_psn_enabled: false, signup_enabled: true, sales_paused: false });
+    if (path === '/api/owner/payout-destination') return reply({ kind: 'pix' });
     return reply([]);
   });
   await page.goto('/proprietario#cadastro');

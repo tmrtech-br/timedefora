@@ -327,5 +327,5 @@ test('componentes usam DigitCodeField (8 dígitos, one-time-code), toast sem dup
   assert.match(onboardingSrc, /Cadastro adicional de recebimento/);
   // RV-861 B6: docs atualizados para "Como você recebe".
   assert.doesNotMatch(docsSrc, /Onde receber/);
-  assert.match(docsSrc, /Configurações bancárias/);
+  assert.match(docsSrc, /Configurações de recebimento/);
 });

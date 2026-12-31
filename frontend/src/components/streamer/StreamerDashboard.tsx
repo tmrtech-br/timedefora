@@ -473,10 +473,10 @@ export default function StreamerDashboard({
             <b>Há valor retido porque sua conta Stripe não está ativa.</b> Conclua o cadastro em{' '}
             {onGoBanking ? (
               <button type="button" className={styles.inlineLinkBtn} onClick={onGoBanking}>
-                Configurações bancárias
+                Configurações de recebimento
               </button>
             ) : (
-              <a className="link-purple" href="#recebimento">Configurações bancárias</a>
+              <a className="link-purple" href="#recebimento">Configurações de recebimento</a>
             )}{' '}
             para o valor sair no próximo repasse.
           </span>

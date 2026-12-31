@@ -11,6 +11,7 @@ import { toast } from '@/components/Toaster';
 import { OwnerConsoleHistory } from '@/components/OwnerReviewPanel';
 import { DataTable, DropdownActions, useAction, useDelete } from '@/components/admin/common';
 import OwnerRegistration, { RegistrationSummary } from './OwnerRegistration';
+import { PayoutNotice } from './PayoutGate';
 import { ConnectionPendingNotice, type ConnectionSettings } from './OwnerConnection';
 import { useApi } from '@/lib/hooks';
 import { readRegistrationDrafts, type RegistrationDraft, type RegistrationDrafts } from './registrationDraft';
@@ -107,6 +108,7 @@ export default function OwnerConsoles({ consoles, accounts, reload, reloadAccoun
       <h2 id="owner-registrations-title">Meus cadastros</h2>
       {!readOnly && <button className="btn primary" onClick={() => setOpen({ id: `draft-${crypto.randomUUID()}` })}><Plus size={17} aria-hidden /> Novo cadastro</button>}
     </div>
+    {!readOnly && <PayoutNotice />}
     {msg}{deletion.dialog}
     <BusyOverlay active={deleting} level={2} title="Exclusão" message="Excluindo…" />
     {removing && <ConsoleDeleteDialog console={removing} consoles={consoles ?? []} accounts={accounts ?? []}

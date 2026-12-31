@@ -9,7 +9,7 @@ const STEPS = [
     text: 'Cadastre o jogo com capa, banner e descrição (ou escolha um do catálogo), defina o período em que ele fica disponível e o preço por minuto ou por hora.' },
   { icon: CalendarClock, color: '#5ee8a8', title: 'Defina os dias e horários', tag: 'Disponibilidade',
     text: 'Marque os dias da semana e os horários em que o console pode ser alugado.' },
-  { icon: Landmark, color: '#f6c453', title: 'Informe onde receber', tag: 'Configurações bancárias',
+  { icon: Landmark, color: '#f6c453', title: 'Informe onde receber', tag: 'Configurações de recebimento',
     text: 'Cadastre a chave Pix em seu nome. O repasse de cada sessão concluída é calculado pelo percentual vigente e processado manualmente pela equipe, com acompanhamento nesta aba.' },
   { icon: Send, color: '#a98bff', title: 'Envie para análise', tag: 'Revisão',
     text: 'Com tudo preenchido, clique em "Enviar para análise". A equipe confere o cadastro e as artes e vincula o console e a conta PSN ao agente.' },

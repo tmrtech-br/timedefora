@@ -82,6 +82,11 @@ test('cadastro de console do proprietario aceita apenas PS5 e mantem PS4 existen
       return;
     }
 
+    if (path === '/owner/payout-destination') {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ kind: 'pix' }) });
+      return;
+    }
+
     if (path === '/owner/consoles' && req.method() === 'GET') {
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(consoles) });
       return;

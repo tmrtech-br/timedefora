@@ -1,5 +1,5 @@
 /**
- * Pure helpers for Card 599: Configurações bancárias (títulos claros, resumo mascarado no cartão fechado,
+ * Pure helpers for Card 599: Configurações de recebimento (títulos claros, resumo mascarado no cartão fechado,
  * aviso informativo de destinos diferentes, fluxo "usar a mesma chave para os dois" e 7 linhas com ícone no Stripe).
  */
 

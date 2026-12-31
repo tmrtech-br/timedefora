@@ -41,7 +41,9 @@ _STREAMER_RECEIVES = """(s.status<>'archived' or exists (select 1 from streamer_
 
 def is_payee(conn, user_id) -> bool:
     return conn.execute(f"""select 1 from users u where u.id=%s and u.deleted_at is null and u.status<>'deleted' and (
-            exists (select 1 from consoles c where c.owner_user_id=u.id and c.deleted_at is null)
+            exists (select 1 from role_assignments ra join roles r on r.id=ra.role_id and r.code='owner'
+                      where ra.user_id=u.id and ra.revoked_at is null)
+            or exists (select 1 from consoles c where c.owner_user_id=u.id and c.deleted_at is null)
             or exists (select 1 from streamers s where {_STREAMER_RECEIVES} and {_STREAMER_USER}=u.id))""",
                         (user_id,)).fetchone() is not None
 
