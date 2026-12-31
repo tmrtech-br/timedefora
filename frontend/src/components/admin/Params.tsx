@@ -114,6 +114,7 @@ const NUMBERS: { key: string; title: string; unit: string; min: number; max: num
   { key: 'max_pending_holds_per_user', title: 'Reservas aguardando pagamento por cliente', unit: 'reservas', min: 1, max: 10 },
   { key: 'max_future_reservations_per_user', title: 'Reservas futuras por cliente', unit: 'reservas', min: 1, max: 50 },
   { key: 'cancel_full_refund_min_minutes_before', title: 'Reembolso integral se cancelar com antecedência de', unit: 'min', min: 0, max: 10080 },
+  { key: 'cancel_late_retention_pct', title: 'Percentual retido no cancelamento sem essa antecedência, em compra com mais de 7 dias (só superadministrador altera)', unit: '%', min: 0, max: 100 },
   { key: 'no_show_tolerance_minutes', title: 'Tolerância de ausência', unit: 'min', min: 0, max: 60 },
   { key: 'featured_window_days', title: 'Período para calcular o "mais jogado"', unit: 'dias', min: 1, max: 90 },
   { key: 'console_reconnect_timeout_seconds', title: 'Prazo para reconectar ao console durante uma sessão', unit: 's', min: 15, max: 300 },

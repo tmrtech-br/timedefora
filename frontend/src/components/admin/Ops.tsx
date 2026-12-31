@@ -135,7 +135,9 @@ export function Reservations() {
         <DataTable rows={crs.data} error={crs.error?.message} empty="Nenhuma solicitação." cols={[['Reserva', (r) => String(r.code)], ['Jogador', (r) => String(r.username)], ['Início', (r) => dateTime(String(r.starts_at))],
           ['Motivo', (r) => String(r.reason)], ['Status', (r) => <StatusPill status={String(r.status)} map={CANCEL_REQUEST_STATUS} tone={({ requested: 'amber', approved: 'green', denied: 'red' } as Record<string, string>)[String(r.status)]} />], ['', (r) => r.status === 'requested' ? <DropdownActions label={`Ações da solicitação ${String(r.code)}`} actions={[
             { id: 'approve', label: 'Aprovar', execute: async () => {
-              const notes = await ask({ title: `Aprovar o cancelamento de ${r.code}?`, label: 'Observação para o cliente', confirm: 'Aprovar e reembolsar', message: 'A reserva é cancelada com reembolso integral e o cliente é avisado.' });
+              const notes = await ask({ title: `Aprovar o cancelamento de ${r.code}?`, label: 'Observação para o cliente', confirm: 'Aprovar e reembolsar', message: r.policy_text
+                ? `Sugestão da regra: ${String(r.policy_text)} Aprovar cancela a reserva, devolve todo o saldo ainda não devolvido${r.refundable_cents === undefined ? '' : ` (${money(Number(r.refundable_cents))})`} e avisa o cliente.`
+                : 'A reserva é cancelada com devolução do saldo ainda não devolvido e o cliente é avisado.' });
               if (notes) run(async () => { await post(`/admin/cancellation-requests/${r.id}/decide`, { approve: true, notes }); crs.reload(); list.reload(); }, 'Aprovada.');
             } },
             { id: 'deny', label: 'Negar', execute: async () => {

@@ -56,7 +56,7 @@ _GUIDE = (
     'Controle Bluetooth: pareie o controle no Bluetooth do computador ou celular (configurações do aparelho), abra a sessão, aperte um botão para o navegador reconhecê-lo e confira no teste de entrada da sala de espera. '
     'Configurar controles: menu Teclado e mouse (quando disponível) para ver e personalizar o mapeamento; o menu do jogador também permite ajustar durante a sessão. '
     'Cancelamento e arrependimento: em Sessões, abra a reserva para cancelar ou exercer o direito de arrependimento (art. 49 do CDC, até 7 dias, sem exigência de justificativa). '
-    'Com pelo menos {refund} minutos de antecedência o reembolso integral é automático; abaixo disso ou após o início, a equipe analisa individualmente sem negativa automática, preservando os direitos legais aplicáveis. '
+    'Antes do início a devolução é automática: integral em até 7 dias da compra ou com pelo menos {refund} minutos de antecedência; fora disso, parcial, com o valor mostrado na reserva antes de confirmar. Depois do início não há devolução automática, e esquecer o horário ou não comparecer não dá direito a devolução; a equipe analisa pedidos individualmente, preservando os direitos legais aplicáveis. '
     'Falha da plataforma, do console ou da transmissão não consome seu tempo injustamente: a equipe oferece extensão (quando disponível), remarcação ou reembolso integral conforme o caso, sem impor crédito como única opção. Não prometa prazos nem valores específicos. '
     'Problemas de conexão: peça dispositivo, navegador, tipo de conexão (Wi-Fi, cabo, dados móveis), jogo e mensagem de erro; sugira aproximar do roteador, Wi-Fi 5 GHz ou cabo, '
     'pausar downloads e usar o teste de velocidade/latência (que é opcional e apenas indicativo, nunca negando estorno automaticamente; quando o limite de retransmissão estiver esgotado, o checkout pode exigir a confirmação prévia de conexão direta antes do pagamento — sem confirmação, não há cobrança). Recomendado: download de pelo menos {mbps} Mbps, latência até {rtt} ms e variação até {jitter} ms. Persistindo, abrir chamado com esse resumo. '
@@ -105,7 +105,7 @@ def _public_rules(conn) -> str:
     methods = 'Pix ou cartão' if s.get('card_payments_enabled') is True else 'somente Pix'
     return ('Regras públicas: contratação apenas 18+; '
             f"reserva provisória expira em {s.get('hold_minutes', 5)} min; "
-            f"cancelamento com reembolso total automático até {s.get('cancel_full_refund_min_minutes_before', 120)} min antes "
+            f"cancelamento antes do início com devolução automática: integral até 7 dias da compra ou até {s.get('cancel_full_refund_min_minutes_before', 120)} min antes, parcial fora disso; sem devolução por ausência "
             '(direito de arrependimento art. 49 CDC preservado sem negativa automática); '
             f"pagamento por {methods}; repasse manual ao proprietário ({_fmt_pct(int(s.get('owner_share_bps', 3000)))}); "
             f"{s.get('support_hours_text', '')}")

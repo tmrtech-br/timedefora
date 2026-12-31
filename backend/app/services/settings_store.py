@@ -41,6 +41,7 @@ DEFAULTS = {
     'max_pending_holds_per_user': 2,
     'max_future_reservations_per_user': 6,
     'cancel_full_refund_min_minutes_before': 120,
+    'cancel_late_retention_pct': 50,          # card 657: % retido ao cancelar sem a antecedência, compra > 7 dias
     'no_show_tolerance_minutes': 0,           # 0 = intervalo continua alocado até o fim (sem extensão)
     'reminder_minutes': [15, 10, 5, 1],
     'session_end_warnings_seconds': [600, 300, 60, 30],
