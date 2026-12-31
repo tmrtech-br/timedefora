@@ -13,6 +13,7 @@ test('a tela do streamer não mostra o aviso de versão futura dos termos', () =
 
 test('termos de streamer e proprietário usam a mesma largura de leitura', () => {
   const css = read('src/app/public.css');
-  assert.match(css, /\.enroll\s*\{[^}]*max-width:\s*600px/);
-  assert.match(css, /\.streamer-terms\s*\{[^}]*max-width:\s*600px/);
+  const width = (selector) => css.match(new RegExp(`^\\${selector} \\{[^}]*?max-width: (\\d+)px`, 'm'))?.[1];
+  assert.ok(width('.streamer-terms'));
+  assert.equal(width('.enroll'), width('.streamer-terms'));
 });
