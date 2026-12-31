@@ -4,6 +4,7 @@ import { useSearchParams } from 'next/navigation';
 import { Printer } from 'lucide-react';
 import { policySections } from './PolicyPage';
 import { Alert, BlockError, Skeleton } from './ui';
+import type { ApiError } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import styles from './PolicyHistory.module.css';
 
@@ -55,7 +56,10 @@ function VersionText({ doc, version }: { doc: string; version: string }) {
 
 function VersionList({ doc }: { doc: string }) {
   const { data, error, reload } = useApi<Version[]>(`/policies/${doc}/versions`);
-  if (error && !data) return <BlockError what="o histórico" error={error} onRetry={reload} />;
+  // 404: o servidor ainda não tem o histórico (o site é publicado antes do reinício da API).
+  if (error && !data) return (error as ApiError).status === 404
+    ? <Alert inline kind="info">O histórico ainda não está disponível. Os documentos vigentes estão nos links do rodapé.</Alert>
+    : <BlockError what="o histórico" error={error} onRetry={reload} />;
   if (!data) return <Skeleton h={200} />;
   if (!data.length) return <Alert inline kind="info">Ainda não há versão publicada deste documento.</Alert>;
   return (

@@ -418,9 +418,11 @@ def pending_changes(conn, user_id: str) -> tuple[bool, list[str]]:
                                    where a.user_id=%s and d.kind in ('terms','privacy') limit 1""", (user_id,))
     if not accepted_before:
         return False, []
-    rows = all_(conn, """select to_jsonb(d)->>'change_summary' summary from policy_documents d
+    rows = all_(conn, """select d.kind, to_jsonb(d)->>'change_summary' summary from policy_documents d
                          where d.is_current and d.kind in ('terms','privacy','cancellation')
                            and not exists (select 1 from policy_acceptances a where a.user_id=%s and a.policy_id=d.id)
                          order by array_position(array['terms','cancellation','privacy'], d.kind)""", (user_id,))
+    if not any(row['kind'] != 'cancellation' for row in rows):   # falta só a maioridade: nada mudou
+        return False, []
     lines = [line.strip().lstrip('-•').strip() for row in rows for line in (row['summary'] or '').splitlines()]
     return True, [line for line in lines if line]

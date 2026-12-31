@@ -111,3 +111,13 @@ def test_sem_a_migracao_o_resumo_e_recusado_e_o_historico_mostra_a_vigente(world
     assert refused.status_code == 409 and refused.json()['code'] == 'migration_pending'
     _publish(admin, '9.7')
     assert Api().get('/policies/terms/versions').json()[0]['version'] == '9.7'
+
+
+def test_falta_so_a_maioridade_nao_conta_como_termos_novos(world, freeze):
+    user = make_user('maior655')
+    api = login(user)
+    with tx() as conn:
+        conn.execute('update users set adult_confirmed_at=null where id=%s', (user['id'],))
+    me = api.get('/me').json()
+    assert me['terms_pending'] is True and me['terms_update'] is False
+

@@ -27,3 +27,13 @@ for (const width of [390, 1440]) {
     await page.screenshot({ path: testInfo.outputPath(`antiga-${width}.png`), fullPage: true });
   });
 }
+
+test('servidor sem o histórico mostra aviso, não erro', async ({ page }) => {
+  await page.route('**/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/versions')) return route.fulfill({ status: 404, json: { detail: 'Not Found' } });
+    return route.fulfill({ json: path === '/api/me/session' ? { authenticated: false } : path === '/api/maintenance' ? { state: 'off' } : [] });
+  });
+  await page.goto('/historico-termos');
+  await expect(page.getByText('O histórico ainda não está disponível.')).toBeVisible();
+});
