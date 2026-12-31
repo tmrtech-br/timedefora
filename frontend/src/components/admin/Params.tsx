@@ -195,6 +195,8 @@ export default function Params() {
   const [reason, setReason] = useState('');
   const [payoutDraft, setPayoutDraft] = useState<string | null>(null);
   const [payoutError, setPayoutError] = useState('');
+  const [cooldownDraft, setCooldownDraft] = useState<string | null>(null);
+  const [cooldownError, setCooldownError] = useState('');
   const [nums, setNums] = useState<Record<string, string>>({});
   const [pausedReason, setPausedReason] = useState<string | null>(null);
   // Filtros e seções recolhíveis com preferência do navegador.
@@ -238,13 +240,14 @@ export default function Params() {
   const consoleCount = (code: string) => (consoles || []).filter((c) => c.platform_code === code).length;
 
   function ask(key: string, value: unknown, label: string) {
-    if ((key.startsWith('spectator_') || key === 'screen_guard_enabled' || key === 'payment_gateway' || key === 'stripe_required_to_publish' || key.startsWith('stripe_payout_') || key.startsWith('streamer_retained_') || key === 'payments_live' || key === 'checkout_connection_consent_enabled' || key === 'checkout_connection_policy_version') && !isSuper) return;
+    if ((key.startsWith('spectator_') || key === 'screen_guard_enabled' || key === 'payment_gateway' || key === 'stripe_required_to_publish' || key.startsWith('stripe_payout_') || key.startsWith('streamer_retained_') || key === 'streamer_pix_mfa_cooldown_hours' || key === 'payments_live' || key === 'checkout_connection_consent_enabled' || key === 'checkout_connection_policy_version') && !isSuper) return;
     setConfirmError(null);
     setReason('');
     setPending({ key, value, label });
   }
   function closePending() {
     if (pending?.key === 'payout_delay_days') setPayoutDraft(null);
+    if (pending?.key === 'streamer_pix_mfa_cooldown_hours') setCooldownDraft(null);
     setConfirmError(null);
     setPending(null);
   }
@@ -275,6 +278,7 @@ export default function Params() {
     }, 'Parâmetro salvo.');
     if (ok) {
       if (pending.key === 'payout_delay_days') setPayoutDraft(null);
+      if (pending.key === 'streamer_pix_mfa_cooldown_hours') setCooldownDraft(null);
       setConfirmError(null);
       setPending(null);
     }
@@ -342,12 +346,12 @@ export default function Params() {
           </button>);
         const spectatorCount = textOk('Modo Espectador', ...SPECTATOR_FIELDS.flatMap((field) => [field.title, field.desc]), ...(consoles ?? []).filter((c) => c.platform_code === 'PS5').map((c) => c.name || c.code))
           && (state === 'all' || SPECTATOR_FIELDS.some((field) => typeof v[field.key] === 'boolean' && stateOk(v[field.key] === true))) ? SPECTATOR_FIELDS.length : 0;
-        const showPaymentAccount = isAdmin && kind === 'all' && state === 'all' && textOk('Pagamentos e recebimentos', 'Provedor de pagamento', 'Mercado Pago', 'Stripe', 'Pix', 'webhook');
+        const showPaymentAccount = isAdmin && kind === 'all' && state === 'all' && textOk('Pagamentos e recebimentos', 'Provedor de pagamento', 'Mercado Pago', 'Stripe', 'Pix', 'webhook', ...(isSuper ? ['Carência do Pix após ativar o MFA'] : []));
         const nothing = !showPaymentAccount && !show('spectator', spectatorCount) && !show('platforms', families.length) && !show('features', toggles.length) && !show('power', power.length) && !show('rules', numbers.length)
           && !show('games', gameToggles.length) && !show('advanced', advanced.length);
         return <div className="parameter-cards">
       {showPaymentAccount && <section className="card stack" aria-label="Pagamentos e recebimentos" style={{ minWidth: 0 }}>
-        {head('paymentAccount', 'Pagamentos e recebimentos', 9)}
+        {head('paymentAccount', 'Pagamentos e recebimentos', isSuper ? 10 : 9)}
         {!isClosed('paymentAccount') && (<>
           <fieldset className="param param-advanced param-gateway" disabled={busy || !isSuper}>
             <div className="param-gateway-copy"><h3>Provedor de pagamento<span className="pill amber" style={{ marginLeft: 8 }}>crítico</span></h3>
@@ -423,6 +427,23 @@ export default function Params() {
               </label>
             </div>
           </fieldset>
+          {isSuper && <fieldset className="param param-advanced" style={{ margin: 0, minWidth: 0 }} disabled={busy}>
+            <div><h3>Carência do Pix após ativar o MFA<span className="pill amber" style={{ marginLeft: 8 }}>crítico</span></h3>
+              <p>Quanto tempo o streamer espera para alterar o Pix depois de ativar o MFA (1 a 720 horas; padrão 24).</p></div>
+            <div className="param-ctrl">
+              <label className="field" style={{ flex: 1, minWidth: 0 }}>Horas
+                <input type="number" min={1} max={720} aria-label="Carência do Pix após ativar o MFA (horas)" value={cooldownDraft ?? String(v.streamer_pix_mfa_cooldown_hours ?? 24)} aria-invalid={!!cooldownError}
+                  onChange={(e) => { setCooldownDraft(e.target.value); setCooldownError(''); }}
+                  onBlur={(e) => { const hours = Number(e.target.value);
+                    if (e.target.value === '' || !Number.isInteger(hours) || hours < 1 || hours > 720) {
+                      setCooldownError('Informe um número inteiro de 1 a 720 horas.'); setCooldownDraft(null); return;
+                    }
+                    if (hours !== Number(v.streamer_pix_mfa_cooldown_hours ?? 24)) ask('streamer_pix_mfa_cooldown_hours', hours, `Carência do Pix após ativar o MFA: ${hours} ${hours === 1 ? 'hora' : 'horas'}`);
+                  }} />
+                {cooldownError && <small role="alert">{cooldownError}</small>}
+              </label>
+            </div>
+          </fieldset>}
           {/* Card 597: o provedor em uso fica aberto; o outro, recolhido. */}
           <GatewayBlock title="Mercado Pago" active={v.payment_gateway !== 'stripe'}>
             <PaymentAccountSection
