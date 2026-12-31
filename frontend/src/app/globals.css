@@ -1968,3 +1968,9 @@ body > .toaster { --notice-top: max(calc(var(--header-h) + 12px + env(safe-area-
 .streamer-form .streamer-auth { display: flex; flex-direction: column; gap: 6px; }
 .streamer-form .streamer-auth-label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .streamer-form .streamer-auth-note { margin: 0; line-height: 1.35; }
+
+/* Card 657: comprovante impresso sai só com o conteúdo. */
+@media print {
+  .topbar, .sidebar, footer, .no-print { display: none !important; }
+  .shell { display: block; }
+}

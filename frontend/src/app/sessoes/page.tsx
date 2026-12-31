@@ -50,7 +50,7 @@ function DetailsModal({ id, onClose }: { id: string; onClose: () => void }) {
       <div><StatusPill status={r.status} map={RESERVATION_STATUS} /></div>
       {r.preparation?.message && <Alert inline kind="warn">{r.preparation.message}</Alert>}
       {(r.resolution_notes || r.cancel_reason) && <StatusPanel kind="warn" title={r.status === 'needs_resolution' ? 'Em análise pela equipe' : 'Motivo do encerramento'}><p>{r.resolution_notes || r.cancel_reason}</p></StatusPanel>}
-      {r.recovery && <RecoveryPanel reservationId={r.id} gameTitle={r.game.title} />}
+      {r.recovery && <RecoveryPanel reservationId={r.id} gameTitle={r.game.title} totalMinutes={r.minutes} paidCents={r.total_cents} />}
       <ReservationDetails reservation={r} />
       {r.cancellation_request && <StatusPanel kind="info" title={`Solicitação de cancelamento: ${CANCEL_REQUEST_STATUS[r.cancellation_request.status] || r.cancellation_request.status}`}>
         {r.cancellation_request.decision_notes && <p>{r.cancellation_request.decision_notes}</p>}
