@@ -292,6 +292,9 @@ def get_reservation(rid: uuid.UUID, p: Principal = Depends(current_user)):
                 cp = {**cp, 'body': legal.render(conn, cp['body'])}
         v['cancellation_policy'] = jsonable(cp)
         v['connection_policy'] = jsonable(legal.checkout_connection_policy(conn))
+        if r['status'] == 'pending_payment' and str(r['user_id']) == p.user_id:
+            name = payments.checkout_provider(conn, p.user_id)
+            v['checkout_provider'] = {'name': name, 'environment': 'live' if name == 'mercadopago' else 'test'}
         v['refund_min_minutes'] = int(get_settings(conn)['cancel_full_refund_min_minutes_before'])
         return v
 
