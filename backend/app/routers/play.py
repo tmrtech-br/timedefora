@@ -24,7 +24,7 @@ from ..core.money import scrub_money, scrub_support_money
 from ..core.db import all_, audit_event, get_pool, insert, one, tx
 from ..core.deps import Principal, authorize_staff, client_ip, current_user as authenticated_user, optional_user, verified_user as verified_account
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
-from ..services import agent_incidents, agent_metrics, console_power, direct_test, legal, notifications, owner_settlements, payments, preparation, recovery, scheduling, session_feedback, sessions, settings_store, spectators, stripe_accounts, stripe_gateway, stripe_provider, stripe_statement, support, support_attachments, video_diag_store
+from ..services import agent_incidents, agent_metrics, console_power, direct_test, legal, multiplayer, notifications, owner_settlements, payments, preparation, recovery, scheduling, session_feedback, sessions, settings_store, spectators, stripe_accounts, stripe_gateway, stripe_provider, stripe_statement, support, support_attachments, video_diag_store
 from ..services.payment_providers import verify_mp_signature
 from ..services.payment_config import PaymentConfigError, get_effective_mp_config
 from ..services.settings_store import get_settings, require_enabled
@@ -67,6 +67,7 @@ class ReservationIn(BaseModel):
     accept_policy: bool = False
     console_id: uuid.UUID | None = None
     date: DateType | None = None
+    player_count: int = Field(default=1, ge=1, le=2, strict=True)
 
 
 _RESERVATION_FIELDS = (
@@ -87,6 +88,8 @@ def _build_reservation_view(
     server_time: str,
 ) -> dict:
     out = jsonable({k: r[k] for k in _RESERVATION_FIELDS})
+    if r.get('player_count', 1) == 2:
+        out['player_count'] = 2
     out.update({
         'game': jsonable(game),
         'console_name': console_name,
@@ -112,6 +115,7 @@ def _reservation_view(conn, r: dict) -> dict:
 
 
 @router.post('/reservations', status_code=201)
+@multiplayer.translate_conflicts
 def create_reservation(body: ReservationIn, request: Request, background: BackgroundTasks,
                        p: Principal = Depends(verified_user)):
     security.rate_limit(f'reserve:{p.user_id}', 20, 600)
@@ -125,6 +129,16 @@ def create_reservation(body: ReservationIn, request: Request, background: Backgr
         if not legal.adult_confirmed(read_conn, p.user_id):
             raise AppError(403, 'adult_confirmation_required', 'A contratação é exclusiva para maiores de 18 anos. Confirme sua maioridade na conta antes de reservar.')
         candidates = scheduling.eligible_consoles(read_conn, body.game_id, body.console_id)
+        multiplayer_refs = {}
+        if body.player_count == 2:
+            from ..services.consoles import console_ref
+            multiplayer.require_access(read_conn, p.user_id)
+            multiplayer_refs = {str(row['id']): console_ref(read_conn, row['id']) for row in candidates}
+    if multiplayer_refs:
+        from ..gamebridge.registry import get_adapter
+        multiplayer_refs = {key: ref for key, ref in multiplayer_refs.items()
+                            if callable(getattr(get_adapter(ref.method), 'multiplayer_supported', None))
+                            and get_adapter(ref.method).multiplayer_supported(ref)}
     stripe_tokens = {str(uid): stripe_readiness.prepare(uid) for uid in
                      {row['owner_user_id'] for row in candidates if row['owner_user_id']}}
     with tx() as conn:
@@ -137,7 +151,8 @@ def create_reservation(body: ReservationIn, request: Request, background: Backgr
             raise AppError(403, 'adult_confirmation_required', 'A contratação é exclusiva para maiores de 18 anos. Confirme sua maioridade na conta antes de reservar.')
         r = scheduling.create_reservation(p, body.game_id, body.minutes, body.mode, body.start_at, body.coupon_code,
                                           body.accept_policy, body.console_id, client_ip(request), conn, target_date=body.date,
-                                          stripe_tokens=stripe_tokens)
+                                          stripe_tokens=stripe_tokens, player_count=body.player_count,
+                                          multiplayer_refs=multiplayer_refs)
         out = _reservation_view(conn, r)
     return out
 

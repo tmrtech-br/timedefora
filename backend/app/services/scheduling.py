@@ -698,8 +698,14 @@ def _code() -> str:
 
 def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetime | None, coupon_code: str | None,
                        accept_policy: bool, console_id=None, ip: str | None = None, conn=None,
-                       target_date: date | None = None, stripe_tokens=None) -> dict:
+                       target_date: date | None = None, stripe_tokens=None, player_count=1,
+                       multiplayer_refs=None) -> dict:
     validate_booking_minutes(minutes)
+    if type(player_count) is not int or player_count not in (1, 2):
+        raise unprocessable('validation_error', 'Número de jogadores inválido.')
+    if player_count == 2:
+        from . import multiplayer
+        multiplayer.require_access(conn, user.user_id)
     owner_terms.lock(conn)
     if mode not in ('queue', 'scheduled'):
         raise unprocessable('validation_error', 'Modo de reserva inválido.')
@@ -740,6 +746,22 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
     lock_consoles_for_capacity(conn, console_ids)
     game_offerings.lock_recognition(conn, console_ids)
     candidates = [row for row in eligible_consoles(conn, game_id, console_id) if row['id'] in console_ids]
+    if player_count == 2:
+        from .consoles import console_ref
+        approved = []
+        for row in candidates:
+            ref = (multiplayer_refs or {}).get(str(row['id']))
+            if not ref or ref != console_ref(conn, row['id']):
+                continue
+            if not mel0049_gate.storage_present(conn) or mel0049_gate.gate_for_operation(conn, row['id']) is None:
+                continue
+            try:
+                multiplayer.prepare_guest_context(conn, {'player_count': 2, 'user_id': user.user_id,
+                    'game_id': game_id, 'console_id': row['id']}, ref)
+            except AppError:
+                continue
+            approved.append(row)
+        candidates = approved
     from app.services import stripe_readiness
     tokens = stripe_tokens or {}
     candidates = [row for row in candidates if stripe_readiness.booking_ready(
@@ -773,6 +795,8 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
             continue
         pkg = resolve_package(conn, game, s.console_id, inventory['platform_id'], minutes, s.start)
         if pkg and runtime_slot_available(conn, s.console_id, s.start, s.blocked_until):
+            if player_count == 2:
+                pkg = {**pkg, 'price_cents': pkg['price_cents'] * 2}
             chosen = s
             break
     if not chosen:
@@ -791,6 +815,7 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
                 'code': _code(), 'user_id': user.user_id, 'game_id': game['id'], 'console_id': chosen.console_id,
                 'assignment_id': chosen.assignment_id, 'package_id': pkg['id'], 'coupon_id': coupon['id'] if coupon else None,
                 'owner_user_id': inventory['owner_user_id'],
+                'player_count': player_count,
                 'owner_share_bps': st['owner_share_bps'] if inventory['owner_user_id'] else None,
                 **payout_deadline.sale_snapshot(conn, inventory['owner_user_id'], coupon.get('streamer_user_id') if coupon else None),
                 'mode': mode, 'minutes': minutes, 'setup_minutes': int(st['setup_minutes']),

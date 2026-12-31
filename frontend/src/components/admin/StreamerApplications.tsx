@@ -217,7 +217,7 @@ function ApplicationDetail({ id, rows, onOpen, onStreamer, onClose, onChanged }:
 export default function StreamerApplications({ rows, error, reload, onChanged, onStreamer }: {
   rows: Application[] | null; error: ApiError | Error | null; reload: () => void; onChanged: (message: string) => void; onStreamer: (id: string) => void;
 }) {
-  const [filter, setFilter] = useState<Status | ''>('new');
+  const [filter, setFilter] = useState<Status | ''>('');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
   const { run, msg } = useAction();

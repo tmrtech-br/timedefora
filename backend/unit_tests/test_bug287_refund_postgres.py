@@ -98,6 +98,32 @@ def test_multiple_refunds_reconcile_atomically(financial, last_amount, expected,
         assert error.value.code == 'payout_cancelled'
 
 
+def test_multiplayer_coupon_refund_recalculates_owner_settlement_once(financial):
+    """Preço dobrado, cupom e estorno parcial usam o ledger real, sem provedor."""
+    f = financial
+    f.monitor.execute('''alter table reservations add column player_count smallint default 1,
+        add column price_cents integer, add column coupon_id uuid''')
+    f.monitor.execute('''update reservations set player_count=2, price_cents=20000,
+        total_cents=18000, coupon_id=%s, owner_share_bps=5000 where id=%s''', (uuid4(), f.rid))
+    f.monitor.execute('update payments set amount_cents=18000 where id=%s', (f.pid,))
+    f.monitor.execute('''update owner_settlements set base_cents=20000, owner_share_bps=5000,
+        owner_cents=10000 where id=%s''', (f.stid,))
+    f.monitor.execute('update owner_payouts set amount_cents=10000 where id=%s', (f.poid,))
+    with f.transaction() as conn:
+        f.finish(conn, 9000)
+    settlement = f.monitor.execute('select * from owner_settlements where id=%s', (f.stid,)).fetchone()
+    payout = f.monitor.execute('select * from owner_payouts where id=%s', (f.poid,)).fetchone()
+    assert (settlement['base_cents'], settlement['owner_cents'], settlement['status']) == (20000, 5000, 'eligible')
+    assert (payout['amount_cents'], payout['status']) == (5000, 'scheduled')
+    assert f.monitor.execute("select count(*) n, sum(amount_cents) amount from refunds where status='completed'").fetchone() == {'n': 1, 'amount': 9000}
+    prior_audits = len(f.audits)
+    with f.transaction() as conn:
+        owner_settlements.refresh(conn, f.rid)
+    assert len(f.audits) == prior_audits
+    assert f.monitor.execute('select owner_cents, version from owner_settlements where id=%s', (f.stid,)).fetchone() == {
+        'owner_cents': 5000, 'version': settlement['version']}
+
+
 @pytest.mark.parametrize('refund,share,approvals,pending,fault,expected,status', [
     (2000, 10000, [1500], False, 'console', 0, 'cancelled'),
     (1000, 5000, [1500], False, 'console', 500, 'eligible'),

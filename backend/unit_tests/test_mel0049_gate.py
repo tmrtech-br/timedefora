@@ -146,3 +146,21 @@ def test_enrollment_starts_blocked_and_is_audited(monkeypatch):
     assert g.enroll_locked(Connection(), 'one', 'Identidade física conferida') == 0
     assert any("values (%s,%s,'blocked')" in sql for sql, _ in statements)
     assert audit[0][0][1] == 'console.multiplayer_gate_enrolled'
+
+
+def test_enrollment_accepts_owner_on_physical_alias(monkeypatch):
+    audit = []
+    monkeypatch.setitem(sys.modules, 'app.core.db', SimpleNamespace(audit_event=lambda *a, **kw: audit.append(a)))
+    monkeypatch.setitem(sys.modules, 'app.core.errors', SimpleNamespace(conflict=lambda *a: RuntimeError(a[0])))
+    class Connection:
+        def execute(self, sql, params=()):
+            if 'select id,physical_device_id' in sql:
+                return SimpleNamespace(fetchall=lambda: [
+                    {'id': 'one', 'physical_device_id': 'physical', 'owner_user_id': None},
+                    {'id': 'alias', 'physical_device_id': 'physical', 'owner_user_id': 'owner'},
+                ])
+            if 'insert into multiplayer_session_gates' in sql:
+                return SimpleNamespace(fetchone=lambda: {'generation': 0})
+            return SimpleNamespace(fetchone=lambda: None)
+    assert g.enroll_locked(Connection(), 'one', 'Identidade física conferida') == 0
+    assert audit[0][1] == 'console.multiplayer_gate_enrolled'
