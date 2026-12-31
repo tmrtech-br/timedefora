@@ -35,9 +35,9 @@ def _img(variant: str = 'a') -> Image.Image:
     im = Image.new('L', (1280, 720), 20)
     draw = ImageDraw.Draw(im)
     if variant == 'a':
-        draw.rectangle((250, 165, 500, 195), fill=230)
+        draw.text((250, 175), 'Boas-vindas', fill=230)  # título em traço fino, como na tela
     elif variant == 'b':
-        draw.rectangle((550, 165, 800, 195), fill=230)
+        draw.text((550, 175), 'PlayStation Store', fill=230)
     elif variant == 'prompt':
         draw.rectangle((300, 300, 900, 380), fill=220)
     return im
@@ -135,6 +135,7 @@ def test_controls_ps5_psn_envia_um_toque_ps_e_reconfere_passa(monkeypatch):
         _frame('a1', 'a'),           # after PS tap: tela limpa
         _frame('a2', 'a'),           # idle
         _frame('b1', 'b'),           # after dpad_right
+        _frame('b1', 'b'),           # 2º aperto: ponta, nada muda
         _frame('a3', 'a'),           # restored after dpad_left
     ]
     pad = FakePad()
@@ -181,6 +182,7 @@ def test_controls_ps5_psn_aviso_durante_ciclo_envia_no_maximo_um_ps_e_retesta(mo
         _frame('a3', 'a'),           # recheck after PS tap -> limpo
         _frame('a4', 'a'),           # idle do reteste
         _frame('b1', 'b'),           # after dpad_right do reteste
+        _frame('b1', 'b'),           # 2º aperto: ponta
         _frame('a5', 'a'),           # restored do reteste
     ]
     pad = FakePad()
@@ -222,7 +224,7 @@ def test_controls_nao_envia_ps_em_ps4_lan_chiaki_frase_parcial_ou_sessao_ativa(m
 
     # 4) Frase parcial (sem frase completa): nunca envia PS
     pad_partial = FakePad()
-    rt_partial = ConsoleRuntime(_cfg(), Deps(link=FakeLink([_frame('a1', 'a'), _frame('a2', 'a'), _frame('b1', 'b'), _frame('a3', 'a')], pad_partial)))
+    rt_partial = ConsoleRuntime(_cfg(), Deps(link=FakeLink([_frame('a1', 'a'), _frame('a2', 'a'), _frame('b1', 'b'), _frame('b1', 'b'), _frame('a3', 'a')], pad_partial)))
     monkeypatch.setattr(vision, 'read_text', lambda im: ['Pressione para continuar'])
     res_partial = server._test_controls(_cfg(), rt_partial, _ps5_psn_target())
     assert res_partial['ok'] is True
