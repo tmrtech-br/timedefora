@@ -47,7 +47,9 @@ for (const width of [320, 390]) {
       const card = el.closest('.enroll-hero')!;
       const range = document.createRange();
       range.selectNodeContents(el);
-      const right = Math.max(...Array.from(range.getClientRects(), (rect) => rect.right));
+      const rights = Array.from(range.getClientRects(), (rect) => rect.right);
+      if (!rights.length) return Infinity; // sem texto medido, o teste não pode passar
+      const right = Math.max(...rights);
       return right - (card.getBoundingClientRect().right - parseFloat(getComputedStyle(card).paddingRight));
     });
     expect(excess).toBeLessThanOrEqual(1);
