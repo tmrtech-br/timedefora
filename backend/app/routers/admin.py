@@ -4008,8 +4008,8 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
                                              'com o mesmo valor na API e na Vercel antes de ligar a candidatura.')
     if key == 'streamer_retained_expiry_days' and (type(body.value) is not int or not 0 <= body.value <= 3650):
         raise unprocessable('validation_error', 'Informe um número inteiro de 0 a 3650 dias (0 desliga).')
-    if key == 'streamer_terms_notice_days' and (type(body.value) is not int or not 1 <= body.value <= 90):
-        raise unprocessable('validation_error', 'Informe um número inteiro de 1 a 90 dias.')
+    if key == 'streamer_terms_notice_days' and (type(body.value) is not int or not streamer_terms.MIN_NOTICE_DAYS <= body.value <= 90):
+        raise unprocessable('validation_error', 'Informe de 30 a 90 dias.')
     if key == 'payment_gateway' and body.value not in ('mercadopago', 'stripe'):
         raise unprocessable('validation_error', 'Provedor de pagamento: mercadopago ou stripe.')
     if key == 'payout_provider':

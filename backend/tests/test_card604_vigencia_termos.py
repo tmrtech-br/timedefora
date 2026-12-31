@@ -112,15 +112,26 @@ def test_versao_agendada_nao_se_aceita_nem_se_edita_antes(boss, person):
     assert r.status_code == 409 and r.json()['code'] == 'already_scheduled'
 
 
-def test_prazo_e_parametro_do_superadmin_de_1_a_90(boss, world):
+def test_prazo_e_parametro_do_superadmin_de_30_a_90(boss, world):
     staff, _ = admin_api('adm604', role='admin')
-    assert _set(staff, 'streamer_terms_notice_days', 10).status_code == 403
-    for value in (0, 91, '10'):
-        assert _set(boss, 'streamer_terms_notice_days', value).status_code == 422, value
-    assert _set(boss, 'streamer_terms_notice_days', 10).status_code == 200
-    assert _publish(boss).json()['scheduled_for'].startswith((NOW + timedelta(days=10)).date().isoformat())
+    assert _set(staff, 'streamer_terms_notice_days', 45).status_code == 403
+    assert _set(boss, 'streamer_terms_notice_days', '45').status_code == 422
+    for value in (0, 1, 29, 91):
+        r = _set(boss, 'streamer_terms_notice_days', value)
+        assert r.status_code == 422 and r.json()['detail'] == 'Informe de 30 a 90 dias.', (value, r.text)
+    for value in (30, 90):
+        assert _set(boss, 'streamer_terms_notice_days', value).status_code == 200, value
+    assert _publish(boss).json()['scheduled_for'].startswith((NOW + timedelta(days=90)).date().isoformat())
     assert staff.get('/admin/policies/streamer-terms').status_code == 403
     assert _publish(staff, '9.1', immediate=True, reason='pressa').status_code == 403
+
+
+def test_valor_antigo_abaixo_de_30_nao_encurta_o_aviso(boss, world):
+    with tx() as conn:
+        conn.execute("""insert into global_settings(key, value) values ('streamer_terms_notice_days', %s)
+                        on conflict (key) do update set value=excluded.value""", (Jsonb(10),))
+    assert _publish(boss).json()['scheduled_for'].startswith((NOW + timedelta(days=30)).date().isoformat())
+    assert boss.get('/admin/policies/streamer-terms').json()['notice_days'] == 30
 
 
 def test_vigencia_imediata_exige_motivo_e_antecipa_a_agendada(boss, person):
