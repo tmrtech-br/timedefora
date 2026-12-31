@@ -96,6 +96,28 @@ def test_api_routes_agent_observation_to_existing_ledger(monkeypatch, result, pa
     apply.assert_not_called()
 
 
+@pytest.mark.parametrize('result', ['ok', 'inconclusivo'])
+def test_guest_loss_reaches_ledger_with_error_guard(monkeypatch, result):
+    from contextlib import nullcontext
+    from app.services import console_reconnect as r, console_error_guard as guard
+    conn = Mock()
+    conn.execute.return_value.fetchone.return_value = {'player_count': 2}
+    session = dict(id='s', reservation_id='r', user_id='u', status='active',
+                   profile_guard_enabled=False, console_observed_at=None)
+    monkeypatch.setattr(r, 'tx', lambda: nullcontext(conn))
+    monkeypatch.setattr(r, 'lock_session', lambda *a, **k: session)
+    monkeypatch.setattr(r, 'get_settings', lambda c: {'console_error_guard_enabled': True})
+    monkeypatch.setattr(guard, 'report_inconclusive', Mock())
+    apply = Mock()
+    monkeypatch.setattr(r, '_apply_status', apply)
+    data = dict(session_id='s', session_active=True, streaming=False,
+                guest_seat_state='lost', guest_lost_seconds=12,
+                console_error=dict(result=result, seconds=0))
+    r.apply_console_status('s', data, NOW)
+    assert apply.call_args.args[1]['streaming'] is False
+    assert apply.call_args.args[1]['seconds_without_video'] == 12
+
+
 def test_disabled_api_preserves_legacy_path(monkeypatch):
     from contextlib import nullcontext
     from app.services import console_reconnect as r

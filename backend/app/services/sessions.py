@@ -475,6 +475,8 @@ def _continue_with_next(conn, s: dict, n):
                        r1['blocked_until'] + timedelta(minutes=1))).fetchone()
     if not r2:
         return None
+    if r1.get('player_count', 1) == 2 or r2.get('player_count', 1) == 2:
+        return None  # Cada reserva multiplayer exige preparo e limpeza próprios.
     if r2['starts_at'] > n:                              # antecipa para agora (o intervalo do anterior já foi liberado)
         conn.execute('update reservations set starts_at=%s, ends_at=%s, blocked_until=%s where id=%s',
                      (n, n + (r2['ends_at'] - r2['starts_at']), n + (r2['blocked_until'] - r2['starts_at']), r2['id']))
@@ -488,7 +490,7 @@ def _continue_with_next(conn, s: dict, n):
     return s2
 
 
-def end_session(conn, s: dict, reason: str, status: str = 'ended') -> None:
+def end_session(conn, s: dict, reason: str, status: str = 'ended', *, automatic_multiplayer_refund=True) -> None:
     n = timeutil.now()
     s = lock_session(conn, s['id'])
     if not s or s['status'] not in ('ready', 'active'):
@@ -514,15 +516,16 @@ def end_session(conn, s: dict, reason: str, status: str = 'ended') -> None:
     conn.execute('update reservations set status=%s where id=%s and status in (%s,%s)', (new_res_status, s['reservation_id'], 'active', 'confirmed'))
     _event(conn, s['id'], 'ended', {'reason': reason})
     multiplayer_failure = False
-    if reason == 'failure':
+    if reason == 'failure' or s['uncredited_seconds'] > 0:
         r = conn.execute('select * from reservations where id=%s', (s['reservation_id'],)).fetchone()
         if r and r.get('player_count', 1) == 2:
             multiplayer_failure = True
-            from . import recovery
-            recovery.refund_multiplayer_failure(conn, r)
+            if automatic_multiplayer_refund:
+                from . import recovery
+                recovery.refund_multiplayer_failure(conn, r)
     if reason == 'failure' or s['uncredited_seconds'] > 0:
         incident(conn, s)
-    if direct_failed and not multiplayer_failure:
+    if direct_failed and (not multiplayer_failure or automatic_multiplayer_refund):
         direct_test.refund_failed_sale(conn, s['reservation_id'])
     owner_settlements.refresh(conn, s['reservation_id'])
     # Reserva concluída deixa de ocupar a agenda (status fora de OCCUPYING): o restante do intervalo fica livre.
@@ -750,5 +753,6 @@ def admin_terminate(conn, session_id, reason: str, compensation: str | None) -> 
     s = lock_session(conn, session_id)
     if not s:
         raise not_found()
-    end_session(conn, s, 'admin' if compensation in (None, 'none') else 'failure')
+    end_session(conn, s, 'admin' if compensation in (None, 'none') else 'failure',
+                automatic_multiplayer_refund=False)
     audit_event(conn, 'session.admin_terminated', 'game_sessions', session_id, reason=reason, details={'compensation': compensation})

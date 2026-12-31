@@ -224,7 +224,12 @@ def _apply_console(session_id, data, observed_at):
                     and isinstance(evidence.get('outages'), list)):
                 apply_guarded_history(conn, s, evidence['outages'], observed_at,
                                       **screen_kwargs(data))
-            status = billing_status(data, session_id)
+            multiplayer = False
+            if data.get('guest_seat_state') == 'lost':
+                reservation = conn.execute('select player_count from reservations where id=%s',
+                                           (s['reservation_id'],)).fetchone()
+                multiplayer = bool(reservation and reservation['player_count'] == 2)
+            status = billing_status(data, session_id, multiplayer=multiplayer)
             if status is not None:
                 _apply_status(session_id, status, observed_at, existing_conn=conn)
             return

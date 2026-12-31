@@ -7,6 +7,13 @@ from app.core.errors import AppError
 from app.routers import admin
 
 
+def test_gate_management_remains_superadmin_only():
+    routes = {route.path: route for route in admin.router.routes if hasattr(route, 'dependant')}
+    for operation in ('enroll', 'release', 'recover'):
+        route = next(route for path, route in routes.items() if path.endswith(f'/multiplayer-gate/{operation}'))
+        assert any(getattr(dep.call, 'minimum_role', None) == 'superadmin' for dep in route.dependant.dependencies)
+
+
 def test_recovery_dispatch_is_audited_and_uses_internal_authority(monkeypatch):
     ref = SimpleNamespace(platform_code='PS5', method='remote_play_native',
                           settings={'network_route': 'internet_psn', 'central_exclusion_enabled': True})

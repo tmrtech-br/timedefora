@@ -26,10 +26,14 @@ def test_owner_gate_recovery_release_require_superadmin_and_are_audited(monkeypa
 
     class Connection:
         def execute(self, sql, params=()):
+            if 'select id,physical_device_id' in sql:
+                return Result(rows=[{'id': console_id, 'physical_device_id': 'physical', 'owner_user_id': 'owner'}])
             if 'select id from consoles' in sql:
                 return Result(rows=[{'id': console_id}])
             if 'update multiplayer_session_gates' in sql:
                 return Result(row={'generation': 8})
+            if 'insert into multiplayer_session_gates' in sql:
+                return Result(row={'generation': 0})
             return Result()
 
     @contextmanager
@@ -71,7 +75,7 @@ def test_owner_gate_recovery_release_require_superadmin_and_are_audited(monkeypa
 
     with TestClient(application) as client:
         application.dependency_overrides[deps.current_user] = lambda: principal('admin')
-        for action in ('release', 'recover'):
+        for action in ('release', 'recover', 'enroll'):
             response = client.post(f'/admin/consoles/{console_id}/multiplayer-gate/{action}', json={'reason': reason})
             assert response.status_code == 403
         assert not actors and not audit and not dispatched
@@ -91,4 +95,6 @@ def test_owner_gate_recovery_release_require_superadmin_and_are_audited(monkeypa
         assert dispatched == [ref]
 
         response = client.post(f'/admin/consoles/{console_id}/multiplayer-gate/enroll', json={'reason': reason})
-        assert response.status_code == 403
+        assert response.status_code == 200, response.text
+        assert audit[-1][0] == 'console.multiplayer_gate_enrolled'
+        assert audit[-1][2]['reason'] == reason

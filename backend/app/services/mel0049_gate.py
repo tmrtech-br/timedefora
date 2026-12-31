@@ -299,8 +299,6 @@ def enroll_locked(conn, console_id, reason):
     selected = next((row for row in aliases if row['id'] == console_id), None)
     if not selected:
         raise conflict('gate_console_invalid', 'Identidade física indisponível.')
-    if any(row.get('owner_user_id') is not None for row in aliases):
-        raise conflict('gate_owner_console', 'A trava não pode ser cadastrada em aparelho de proprietário.')
     ids = [row['id'] for row in aliases]
     if conn.execute("""select 1 from game_sessions where console_id=any(%s)
                        and status in ('ready','active') limit 1""", (ids,)).fetchone():

@@ -39,7 +39,7 @@ def owner_status_message(status: str | None) -> str | None:
 def settlement_base(reservation) -> int:
     """Com cupom, o proprietário recebe sobre o preço cheio (o desconto sai da parte da plataforma).
     Sem cupom vale o total: a reposição gratuita de uma sessão tem desconto integral e não gera repasse.
-    Para multiplayer, manter esta base é uma decisão provisória pendente de confirmação do dono.
+    O dono confirmou a manutenção desta base para multiplayer, segundo o coordenador.
     """
     return reservation['price_cents'] if reservation.get('coupon_id') else reservation['total_cents']
 

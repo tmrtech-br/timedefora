@@ -713,16 +713,23 @@ def blocked_by_maintenance(conn, r: dict) -> bool:
 
 
 def defer_for_maintenance(conn, r: dict, n) -> None:
-    note = ('A manutenção impediu a preparação do console. Seu tempo não foi consumido. '
-            'A equipe vai remarcar ou reembolsar a reserva.')
+    note = ('A manutenção impediu a preparação do console. Seu tempo não foi consumido. ' +
+            ('A equipe vai tratar a resolução da reserva.' if r.get('player_count', 1) == 2 else
+             'A equipe vai remarcar ou reembolsar a reserva.'))
     conn.execute("""update reservations set status='needs_resolution', resolution_notes=%s,
                     resolution_maintenance_start=%s where id=%s""",
                  (note, maintenance.status(conn)['starts_at'], r['id']))
     conn.execute("""update console_preparations set status='failed', failed_at=%s, last_message=%s
                     where reservation_id=%s and status='pending'""", (n, note, r['id']))
+    outcome = None
+    if r.get('player_count', 1) == 2:
+        from . import recovery
+        outcome = recovery.refund_multiplayer_failure(conn, r)
     scheduling.recompute_queue(conn, r['console_id'])
-    notifications.notify(conn, str(r['user_id']), 'needs_resolution', {'codigo': r['code']},
-                         dedupe=f"needs_resolution:{r['id']}", link='/sessoes')
+    if not outcome or outcome.get('status') != 'free_cancelled':
+        event = 'multiplayer_preparation_failed' if r.get('player_count', 1) == 2 else 'needs_resolution'
+        notifications.notify(conn, str(r['user_id']), event, {'codigo': r['code']},
+                             dedupe=f"needs_resolution:{r['id']}", link='/sessoes')
 
 
 def _fail(conn, r: dict, p: dict, message: str, *, completed_attempt=False) -> None:
@@ -740,15 +747,21 @@ def _fail(conn, r: dict, p: dict, message: str, *, completed_attempt=False) -> N
                     incident_id=%s, attempt_until=case when last_message like %s and attempt_until>%s
                     then attempt_until else null end where id=%s""",
                  (n, CLOUD_PAUSED + '%', n, message[:500], inc['id'], CLOUD_PAUSED + '%', n, p['id']))
+    resolution = (' Seu tempo não foi consumido: o reembolso será tratado pela equipe.'
+                  if r.get('player_count', 1) == 2 else
+                  ' Seu tempo não foi consumido: a equipe vai remarcar ou reembolsar a reserva.')
     conn.execute("""update reservations set status='needs_resolution', resolution_notes=%s where id=%s and status='confirmed'""",
-                 (public_message(message) + ' Seu tempo não foi consumido: a equipe vai remarcar ou reembolsar a reserva.', r['id']))
+                 (public_message(message) + resolution, r['id']))
+    outcome = None
     if r.get('player_count', 1) == 2:
         from . import recovery
-        recovery.refund_multiplayer_failure(conn, r)
+        outcome = recovery.refund_multiplayer_failure(conn, r)
     scheduling.recompute_queue(conn, r['console_id'])
-    notifications.notify(conn, str(r['user_id']), 'console_not_ready',
-                         {'jogo': info.get('title', ''), 'codigo': r['code'], 'console': info.get('console_name', '')},
-                         dedupe=f"console_not_ready:{r['id']}", link='/suporte')
+    if not outcome or outcome.get('status') != 'free_cancelled':
+        event = 'multiplayer_preparation_failed' if r.get('player_count', 1) == 2 else 'console_not_ready'
+        notifications.notify(conn, str(r['user_id']), event,
+                             {'jogo': info.get('title', ''), 'codigo': r['code'], 'console': info.get('console_name', '')},
+                             dedupe=f"console_not_ready:{r['id']}", link='/suporte')
     notify_staff(conn, 'staff_incident', {'incidente': f"Console {info.get('code', '?')} não ficou pronto",
                                           'detalhe': f"Reserva {r['code']} · {info.get('title', '?')} · cliente {info.get('username', '?')} · {message}"},
                  dedupe=f"staff_incident:{inc['id']}", link='/admin/sessoes')

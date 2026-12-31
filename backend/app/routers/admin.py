@@ -1288,7 +1288,6 @@ class ReleaseConsoleIn(BaseModel):
 def enroll_multiplayer_gate(cid: uuid.UUID, body: ReleaseConsoleIn, p: Principal = Depends(SUPER)):
     from ..services import mel0049_gate
     with tx(p.user_id) as conn:
-        _deny_owner_console(cid, conn)
         ref = console_ref(conn, cid)
         if (ref.platform_code != 'PS5' or ref.method != 'remote_play_native'
                 or ref.settings.get('network_route') != 'internet_psn'

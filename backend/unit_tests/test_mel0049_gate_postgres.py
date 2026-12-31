@@ -156,7 +156,7 @@ def test_manual_release_requires_no_session_or_lease_on_any_alias(postgres):
             assert waiting.value.code == 'gate_not_blocked'
 
 
-def test_enroll_rejects_owner_on_another_alias(postgres):
+def test_enroll_allows_owner_on_alias_but_requires_no_active_session(postgres):
     from app.core.errors import AppError
     psycopg, dsn = postgres
     console, alias, physical, owner = uuid4(), uuid4(), uuid4(), uuid4()
@@ -164,14 +164,19 @@ def test_enroll_rejects_owner_on_another_alias(postgres):
         conn.execute('insert into physical_console_devices(id) values (%s)', (physical,))
         conn.execute('insert into consoles(id,physical_device_id,owner_user_id) values (%s,%s,null),(%s,%s,%s)',
                      (console, physical, alias, physical, owner))
+        conn.execute('create table game_sessions (console_id uuid, status text)')
+        conn.execute("insert into game_sessions values (%s,'active')", (alias,))
         with pytest.raises(AppError) as error:
             gate.enroll_locked(conn, console, 'Identidade física conferida')
-        assert error.value.code == 'gate_owner_console'
-        assert conn.execute('select count(*) as n from multiplayer_session_gates').fetchone()['n'] == 0
+        assert error.value.code == 'active_session'
+        conn.execute("update game_sessions set status='ended' where console_id=%s", (alias,))
+        assert gate.enroll_locked(conn, console, 'Identidade física conferida') == 0
+        row = conn.execute('select state,physical_device_id from multiplayer_session_gates').fetchone()
+        assert row == {'state': 'blocked', 'physical_device_id': physical}
 
 
 def test_multiplayer_refund_serializes_duplicate_requests(postgres, monkeypatch):
-    from app.services import recovery
+    from app.services import forced_end, owner_settlements, recovery
     psycopg, dsn = postgres
     reservation, payment = uuid4(), uuid4()
     with psycopg.connect(dsn) as conn:
@@ -180,16 +185,18 @@ def test_multiplayer_refund_serializes_duplicate_requests(postgres, monkeypatch)
             rescheduled_from uuid)''')
         conn.execute('''create table payments (id uuid primary key, reservation_id uuid, status text,
             is_duplicate boolean, amount_cents integer, approved_at timestamptz)''')
-        conn.execute('create table refunds (payment_id uuid, status text, amount_cents integer)')
+        conn.execute('''create table refunds (id uuid primary key default gen_random_uuid(), payment_id uuid,
+            reservation_id uuid, status text, amount_cents integer, reason text, requested_by uuid,
+            incident_id uuid, intent_id uuid, cancellation_request_id uuid, created_at timestamptz default now())''')
         conn.execute('''create table game_sessions (reservation_id uuid, status text, end_reason text,
             seconds_used integer, uncredited_seconds integer)''')
         conn.execute("insert into reservations values (%s,2,'completed',30,null,false,null)", (reservation,))
         conn.execute("insert into payments values (%s,%s,'approved',false,18000,now())", (payment, reservation))
         conn.execute("insert into game_sessions values (%s,'ended','failure',600,0)", (reservation,))
-    def refund(conn, payment_id, amount, *args):
-        conn.execute("insert into refunds values (%s,'requested',%s)", (payment_id, amount))
-        return {'amount_cents': amount}
-    monkeypatch.setattr(recovery.payments, 'create_refund', refund)
+    # SQL real de create_refund, sem envio ao provedor e sem gravar liquidação fora do esquema mínimo.
+    monkeypatch.setattr(recovery.payments, 'refund_after_commit', lambda conn, refund: refund)
+    monkeypatch.setattr(owner_settlements, 'refresh', lambda *args, **kwargs: None)
+    monkeypatch.setattr(forced_end, 'sync', lambda *args, **kwargs: None)
     barrier = threading.Barrier(2)
     def attempt():
         with psycopg.connect(dsn, row_factory=psycopg.rows.dict_row) as conn:
