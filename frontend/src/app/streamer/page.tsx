@@ -92,8 +92,8 @@ function TermsForm({ terms, onDone, askRent = false }: { terms: Terms; onDone: (
     } finally { setPassword(''); setBusy(false); }
   }
   return <form className="enroll" onSubmit={submit}>
-    <header><h2>{terms.title}</h2><p className="small muted">Versão {terms.version}. Leia cada cláusula, marque o aceite e confirme com a senha da sua conta.</p></header>
-    {intro.map((p, i) => <p key={i}>{p}</p>)}
+    <header className="enroll-head"><h2>{terms.title}</h2><p className="small muted">Versão {terms.version}. Leia cada cláusula, marque o aceite e confirme com a senha da sua conta.</p></header>
+    {intro.map((p, i) => <p key={i} className="enroll-lead">{p}</p>)}
     <ol className="enroll-list">
       {sections.map((s, i) => <li key={s.title} className={`enroll-item${accepted[i] ? ' ok' : ''}`}>
         <div className="enroll-item-head"><span className="enroll-num">{i + 1}</span><h3>{s.title.replace(/^\d+\.\s*/, '')}</h3></div>
@@ -120,7 +120,7 @@ function UpcomingTerms({ terms }: { terms: LinkedStreamerAccess['upcoming_terms'
   if (!terms) return null;
   const { intro, sections } = policySections(terms.body);
   return (
-    <div className="stack" style={{ gap: 8 }}>
+    <div className="stack terms-upcoming">
       <Alert inline kind="warn"><span>Os Termos do Streamer mudam em {dateTime(terms.effective_at)} (versão {terms.version}). Até lá vale a versão atual; a partir dessa data você precisará aceitar a nova.</span></Alert>
       <details className="card">
         <summary>Ler a nova versão</summary>
