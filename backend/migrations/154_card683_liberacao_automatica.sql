@@ -1,5 +1,39 @@
 -- Card 683 P3: evidências e substituições auditáveis sem alterar fotografias históricas.
 set local lock_timeout='3s';
+alter table public.streamer_review_history
+  add column linked_event_id uuid references public.streamer_review_history(id) on delete restrict;
+alter table public.streamer_review_history drop constraint streamer_review_history_event_check;
+alter table public.streamer_review_history add constraint streamer_review_history_event_check
+  check (event in ('held', 'reason_changed', 'closed', 'platform_delay', 'platform_delay_revoked', 'external_evidence'));
+create unique index streamer_review_delay_revocation_key on public.streamer_review_history(hold_id,idempotency_key)
+  where event='platform_delay_revoked';
+create unique index streamer_review_external_evidence_key on public.streamer_review_history(hold_id)
+  where event='external_evidence';
+create function public.streamer_review_record_external() returns trigger
+language plpgsql set search_path=pg_catalog,public as $$
+declare root_id uuid;
+begin
+  if tg_op='UPDATE' and new.status is not distinct from old.status then return new; end if;
+  if tg_table_name='payments' then
+    if new.status not in ('charged_back','refunded') or new.is_duplicate then return new; end if;
+    root_id := new.reservation_id;
+  else
+    if new.status<>'failed' then return new; end if;
+    select p.reservation_id into root_id from public.payments p where p.id=new.payment_id and not p.is_duplicate;
+    if root_id is null then return new; end if;
+  end if;
+  insert into public.streamer_review_history(hold_id,event,status,actor_user_id)
+    select h.id,'external_evidence','held',nullif(current_setting('app.actor_id',true),'')::uuid
+    from public.streamer_commissions c join public.streamer_review_holds h on h.commission_id=c.id
+    where c.reservation_id=root_id and c.status='held' and h.ended_at is null
+    on conflict do nothing;
+  return new;
+end $$;
+revoke execute on function public.streamer_review_record_external() from public;
+create trigger streamer_review_payment_external after insert or update of status on public.payments
+  for each row execute function public.streamer_review_record_external();
+create trigger streamer_review_refund_external after insert or update of status on public.refunds
+  for each row execute function public.streamer_review_record_external();
 create table public.streamer_review_basis (
   hold_id uuid primary key references public.streamer_review_holds(id) on delete restrict,
   basis text not null check (basis in ('general','bank_dispute','unknown')),

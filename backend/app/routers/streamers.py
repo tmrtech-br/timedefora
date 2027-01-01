@@ -192,6 +192,20 @@ class ReviewCalendarIn(BaseModel):
     reason: str = Field(min_length=5, max_length=200)
 
 
+class ReviewCalendarBatchIn(ReviewCalendarIn):
+    commission_ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
+
+
+@router.post('/streamers/commissions/review-calendars')
+def correct_streamer_review_calendars(body: ReviewCalendarBatchIn, p: Principal = Depends(SUPER)):
+    if len(set(body.commission_ids)) != len(body.commission_ids):
+        raise unprocessable('validation_error', 'Não repita comissões.')
+    with tx(p.user_id) as conn:
+        results = [streamer_commissions.correct_review_calendar(conn, item, holidays=body.holidays,
+                   reason=body.reason, actor_user_id=p.user_id) for item in sorted(body.commission_ids)]
+    return jsonable({'ok': True, 'corrections': results})
+
+
 @router.post('/streamers/commissions/{commission_id}/review-calendar')
 def correct_streamer_review_calendar(commission_id: uuid.UUID, body: ReviewCalendarIn, p: Principal = Depends(SUPER)):
     with tx(p.user_id) as conn:
@@ -204,6 +218,14 @@ def record_streamer_platform_delay(commission_id: uuid.UUID, body: PlatformDelay
     with tx(p.user_id) as conn:
         return jsonable(streamer_commissions.record_platform_delay(
             conn, commission_id, actor_user_id=p.user_id, reason=body.reason, idempotency_key=body.idempotency_key))
+
+
+@router.post('/streamers/commissions/{commission_id}/platform-delay/{event_id}/revoke')
+def revoke_streamer_platform_delay(commission_id: uuid.UUID, event_id: uuid.UUID, body: PlatformDelayIn,
+                                   p: Principal = Depends(ADMIN)):
+    with tx(p.user_id) as conn:
+        return jsonable(streamer_commissions.revoke_platform_delay(
+            conn, commission_id, event_id, actor_user_id=p.user_id, reason=body.reason, idempotency_key=body.idempotency_key))
 
 
 def _decide(commission_id, action: str, body: CommissionDecisionIn, p: Principal):

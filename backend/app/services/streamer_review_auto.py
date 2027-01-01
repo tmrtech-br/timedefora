@@ -66,9 +66,7 @@ def _release(commission_id):
         row = one(conn, 'select * from streamer_commissions where id=%s for update skip locked', (commission_id,))
         if not row or row['status'] != 'held':
             return False
-        hold = one(conn, '''select h.*, b.basis, coalesce(cal.holidays,h.original_holidays) effective_holidays,
-                    exists(select 1 from streamer_review_history e where e.hold_id=h.id and e.event='platform_delay'
-                           and e.actor_user_id is not null and length(btrim(e.reason)) >= 5) platform_delay
+        hold = one(conn, '''select h.*, b.basis, coalesce(cal.holidays,h.original_holidays) effective_holidays
             from streamer_review_holds h join streamer_review_basis b on b.hold_id=h.id
             left join lateral (select holidays from streamer_review_calendar_corrections where hold_id=h.id
                                order by created_at desc,id desc limit 1) cal on true
@@ -78,14 +76,26 @@ def _release(commission_id):
         holidays = _calendar(hold['effective_holidays'])
         if holidays is None:
             return False
-        external = hold['basis'] == 'bank_dispute'
-        days = hold['original_external_days'] if external else hold['original_days']
+        external_now = one(conn, f"select {streamer_commissions.external_facts_sql('c')} as is_external from streamer_commissions c where c.id=%s", (commission_id,))['is_external']
+        # Um fato bancário surgido depois da abertura requer decisão humana, mesmo após o prazo externo.
+        late_external = one(conn, "select 1 from streamer_review_history where hold_id=%s and event='external_evidence' limit 1", (hold['id'],))
+        if late_external or (external_now and hold['basis'] != 'bank_dispute'):
+            return False
+        cause_event = streamer_commissions.current_review_cause(conn, hold['id'], row['hold_reason'])
+        if not cause_event:
+            return False
+        delay = one(conn, '''select 1 from streamer_review_history e where e.hold_id=%s and e.event='platform_delay'
+            and e.linked_event_id=%s and e.actor_user_id is not null and length(btrim(e.reason)) >= 5
+            and not exists(select 1 from streamer_review_history x where x.event='platform_delay_revoked'
+                           and x.linked_event_id=e.id and x.hold_id=e.hold_id) limit 1''', (hold['id'], cause_event['id']))
+        external = hold['basis'] == 'bank_dispute' or external_now
+        days = max(30, hold['original_external_days']) if external else hold['original_days']
         kind = 'calendar' if external else hold['original_day_type']
         due = checked_deadline(hold['held_at'], days, kind, holidays)
         facts = streamer_commissions._facts(conn, root, chain)
         open_refund = bool(one(conn, '''select 1 from refunds rf join payments p on p.id=rf.payment_id
              where p.reservation_id=any(%s) and not p.is_duplicate and rf.status in ('requested','processing') limit 1''', (chain,)))
-        if not eligible_for_automatic_review(enabled=True, platform_delay=hold['platform_delay'],
+        if not eligible_for_automatic_review(enabled=True, platform_delay=bool(delay),
              incident_open=any(i['resolved_at'] is None for i in facts['incidents']),
              cancellation_open=facts['pending_cancel'] or open_refund,
              reschedule_open=facts['replacement'] in ('awaiting','undelivered'), due_date=due, now=timeutil.now()):
@@ -97,8 +107,8 @@ def _release(commission_id):
         failed = owner_settlements._uncovered_failed_refunds(conn, root, released)
         _, status, cause = streamer_commissions._outcome(reservation, session, facts, row['share_bps'], released, bool(failed))
         # Liberar só causas analisáveis, nunca um fato ambíguo ou uma segunda causa pendente.
-        soft = {'chargeback', 'provider_reversal', 'failed_refund', 'session_end_review', 'missing_payment'}
-        if status == 'held' and cause not in soft:
+        soft = {'chargeback', 'provider_reversal', 'failed_refund', 'session_end_review'}
+        if status != 'held' or cause not in soft or streamer_commissions.CAUSE_MESSAGES.get(cause) != row['hold_reason']:
             return False
         if cause == 'failed_refund':
             released.update(f'failed_refund:{rid}' for rid in failed)

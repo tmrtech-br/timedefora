@@ -238,6 +238,7 @@
     "streamer.commission_expired": 90,
     "streamer.commission_paid_refund_after": 90,
     "streamer.commission_platform_delay": 90,
+    "streamer.commission_platform_delay_revoked": 90,
     "streamer.commission_rejected": 90,
     "streamer.commission_released": 90,
     "streamer.commission_review_notice": 90,

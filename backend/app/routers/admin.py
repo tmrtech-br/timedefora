@@ -4031,6 +4031,9 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
                 raise unprocessable('validation_error', 'Informe usuários diferentes.')
     if key in ('payments_real_since', 'streamer_retained_expiry_since'):
         raise forbidden('A data de corte é definida automaticamente.')
+    if key == 'streamer_review_auto_release_enabled':
+        if not p.has('superadmin') or not is_allowed(p.permissions, 'level:superadmin') or not p.mfa_enabled or not p.mfa_verified:
+            raise forbidden('Somente superadministrador com MFA recente pode alterar esta configuração.')
     if key in ('payments_live', 'stripe_required_to_publish'):
         if not p.has('superadmin') or not is_allowed(p.permissions, 'level:superadmin') or not p.mfa_enabled or not p.mfa_verified:
             raise forbidden('Somente superadministrador com MFA confirmado pode alterar esta configuração.')
@@ -4169,6 +4172,13 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         if type(body.value) is not int or not 0 <= body.value <= 10000:
             raise unprocessable('validation_error', 'Parcela do proprietário: use de 0 a 10000 pontos-base.')
     with tx() as conn:
+        if key == 'streamer_review_auto_release_enabled':
+            session = one(conn, '''select mfa_verified_at from auth_sessions where id=%s and user_id=%s
+                and revoked_at is null and expires_at>%s for update''', (p.session_id, p.user_id, timeutil.now()))
+            verified = session['mfa_verified_at'] if session else None
+            age = timeutil.now() - verified if verified else None
+            if age is None or age < timedelta(0) or age > timedelta(minutes=10):
+                raise forbidden('Confirme o MFA nos últimos 10 minutos para alterar esta configuração.')
         if key in ('multiplayer_enabled', 'multiplayer_test_users'):
             conn.execute("select pg_advisory_xact_lock(hashtext('mel0049-access'))")
         from ..services import owner_terms
@@ -4252,7 +4262,7 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
             if stuck:
                 raise conflict('payout_in_progress', f"Aguarde ou concilie a transferência pendente da venda {stuck['payment_id']}.")
         schedule_key = key in ('payment_gateway', 'stripe_payout_weekday', 'stripe_payout_hour')
-        previous_value = one(conn, 'select value from global_settings where key=%s', (key,)) if schedule_key or key == 'payout_delay_days' else None
+        previous_value = one(conn, 'select value from global_settings where key=%s', (key,)) if schedule_key or key in ('payout_delay_days', 'streamer_review_auto_release_enabled', 'streamer_review_holidays') else None
         conn.execute('''insert into global_settings(key, value, updated_by) values (%s,%s,%s)
                         on conflict (key) do update set value=excluded.value, updated_by=excluded.updated_by''', (key, Jsonb(body.value), p.user_id))
         if schedule_key and (not previous_value or previous_value['value'] != body.value):
@@ -4266,7 +4276,7 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
                                           body.value, timeutil.now().isoformat())
         for agent_id, before in occupancy_before.items():
             agent_capacity.validate(conn, agent_id, previous=before)
-        audit_event(conn, 'settings.changed', 'global_settings', key, reason=body.reason, details={'value': body.value, **({'previous_value': previous_value['value'] if previous_value else DEFAULTS[key]} if key == 'payout_delay_days' else {})})
+        audit_event(conn, 'settings.changed', 'global_settings', key, reason=body.reason, details={'value': body.value, **({'previous_value': previous_value['value'] if previous_value else DEFAULTS[key]} if key in ('payout_delay_days', 'streamer_review_auto_release_enabled', 'streamer_review_holidays') else {})})
         if key == 'payout_delay_days':
             audit_event(conn, 'owner.payout_delay_changed', 'global_settings', key, reason=body.reason,
                         details={'previous_value': previous_value['value'] if previous_value else DEFAULTS[key], 'value': body.value})
