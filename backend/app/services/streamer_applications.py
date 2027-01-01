@@ -371,6 +371,12 @@ def confirm(token: str) -> None:
 
 
 # ------------------------------------------------------------------ avisos da equipe (card 612)
+def can_open_queue(permissions: dict[str, bool], superadmin: bool) -> bool:
+    """Quem abre a fila: menu Financeiro (dispensado ao superadministrador) e a própria rota."""
+    return is_allowed(permissions, 'level:admin', None if superadmin else menu_key('financeiro'),
+                      action_key('GET', '/admin/streamers/applications'))
+
+
 def _team(conn) -> list:
     """Administradores e superadministradores ativos que conseguem abrir a fila (menu Financeiro e a própria rota)."""
     rows = all_(conn, f"""select u.id, bool_or(ro.code='superadmin') superadmin,
@@ -378,9 +384,7 @@ def _team(conn) -> list:
         from users u join role_assignments ra on ra.user_id=u.id and ra.revoked_at is null
         join roles ro on ro.id=ra.role_id
         where ro.code in ('admin','superadmin') and u.status='active' and u.deleted_at is null group by u.id""")
-    action = action_key('GET', '/admin/streamers/applications')
-    return [str(r['id']) for r in rows if is_allowed(
-        r['permissions'], 'level:admin', None if r['superadmin'] else menu_key('financeiro'), action)]
+    return [str(r['id']) for r in rows if can_open_queue(r['permissions'], r['superadmin'])]
 
 
 def _notify_bell(conn, application_id) -> None:

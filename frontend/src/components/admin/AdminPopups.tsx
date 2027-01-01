@@ -18,7 +18,7 @@ const PHONE = '(max-width: 640px)';
 const QUEUE_MAX = 20;    // os mais antigos saem da fila
 const SEEN_MAX = 200;
 
-const ACTIONS: Record<string, string> = { incident: 'Ver incidente', console: 'Analisar console', game: 'Analisar jogo' };
+const ACTIONS: Record<string, string> = { incident: 'Ver incidente', console: 'Analisar console', game: 'Analisar jogo', streamer_application: 'Ver candidatura' };
 
 const storageKey = (userId: string) => `lp_admin_popups:${userId}`;
 const EMPTY: Store = { since: '', sticky: false, seen: [], queue: [] };
