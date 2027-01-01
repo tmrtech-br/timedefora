@@ -15,7 +15,7 @@ PENDING_CANCEL_HOLD_REASON = 'Cancelamento ou estorno pendente de conclusão.'
 PENDING_REFUND_HOLD_REASON = 'Há estorno pendente ou com falha aguardando conclusão.'
 MISSING_PAYMENT_HOLD_REASON = 'Pagamento não identificado ou não aprovado.'
 FAILED_REFUND_HOLD_REASON = ('Estorno recusado pelo provedor: o valor pode não ter voltado ao jogador. '
-                             'Confira no Mercado Pago antes de liberar ou rejeitar.')
+                             'Confira no provedor do pagamento antes de liberar ou rejeitar.')
 ORIGIN_CHECK_HOLD_REASON = 'Origem do pagamento a conferir'
 ORIGIN_TEST_HOLD_REASON = 'Pagamento de teste ou simulação.'
 CHARGEBACK_HOLD_REASON = 'Pagamento contestado (chargeback).'
