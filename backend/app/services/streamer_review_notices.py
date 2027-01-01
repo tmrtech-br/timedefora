@@ -18,6 +18,7 @@ _CATEGORIES = {
     'replacement_not_delivered': 'remarcação em análise',
     'session_end_review': 'análise operacional da sessão',
     'missing_payment': 'análise operacional do pagamento',
+    'no_retained_value': 'análise operacional do pagamento',
 }
 _RESULTS = {
     'open_incident': 'incidente técnico na sessão',
@@ -29,6 +30,7 @@ _RESULTS = {
     'replacement_not_delivered': 'sessão remarcada não realizada',
     'session_end_review': 'encerramento da sessão',
     'missing_payment': 'pagamento não identificado ou não aprovado',
+    'no_retained_value': 'não comparecimento sem valor retido da compra',
 }
 _GENERIC = 'análise pela equipe'
 _RESULT_GENERIC = 'decisão da equipe após análise; peça o detalhamento ao suporte'

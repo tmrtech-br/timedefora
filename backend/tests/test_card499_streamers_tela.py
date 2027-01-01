@@ -10,7 +10,7 @@ from app.core import timeutil
 from app.core.db import all_, insert, one, tx
 from app.services import email_provider, email_quota, sessions, streamer_arts, streamer_email
 
-from conftest import admin_api, at, login, make_user, reserve
+from conftest import admin_api, at, login, make_user, reserve, publish_absence_terms
 from test_card499_streamers import _commission, _coupon, _fail_and_reschedule, _resolve, _setup, _streamer
 from test_repasses import _console_do_dono
 
@@ -112,6 +112,7 @@ def test_contas_de_proprietario_e_conta_inexistente(world, freeze):
 
 
 def test_tempo_esgotado_sem_um_segundo_nao_conta_como_entrega(world, freeze):
+    publish_absence_terms(at(1, 12, 0))
     admin, _, player, rid, new = _fail_and_reschedule(world, freeze)
     with tx() as conn:
         conn.execute("""update game_sessions set end_reason='time_up', seconds_used=0, first_connected_at=null

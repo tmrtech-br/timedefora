@@ -1,11 +1,14 @@
 """Card 499: comissão do streamer sobre sessões compradas com o cupom dele.
 
 Regras: percentual sobre o preço cheio (o desconto e as taxas do provedor saem da parte da plataforma), liberada
-24 h depois da sessão concluída sem problema. Ausência paga metade; reembolso reduz na proporção devolvida (cancelamento
+24 h depois da sessão concluída sem problema. Ausência paga metade (card 660: só as encerradas a partir da publicação
+dos Termos do Streamer que trazem a regra; as anteriores ficam sem comissão); reembolso reduz na proporção devolvida (cancelamento
 aprovado segue o dinheiro: sem devolução, comissão cheia); chargeback ou estorno feito no provedor retém para revisão.
 Há uma comissão por venda, guardada na reserva original e apurada na última sessão da cadeia de remarcações.
 """
 from __future__ import annotations
+
+from psycopg.types.json import Jsonb
 
 from ..core import timeutil
 from ..core.db import all_, audit_event, insert, one
@@ -22,7 +25,11 @@ CAUSE_MESSAGES = {
     'missing_payment': 'Pagamento não identificado ou não aprovado.',
     'awaiting_replacement': 'Aguardando a sessão remarcada.',
     'replacement_not_delivered': 'A sessão remarcada não foi jogada; confira antes de liberar ou rejeitar.',
+    'no_retained_value': 'Ausência sem valor retido da compra: não há comissão a calcular. Confira antes de encerrar.',
 }
+ABSENCE_TERMS_EVENT = 'absence_terms_660'
+# Frases da cláusula 2.1 que identificam uma versão dos Termos do Streamer com a regra.
+_ABSENCE_RULE_PHRASES = ('%você recebe 50\\% da comissão%', '%se aplica a ausências encerradas após sua publicação%')
 # Liberados pela revisão, estes dois deixam o pagamento fora do estado 'approved' e ainda assim devido.
 _REVERSAL_CAUSES = ('chargeback', 'provider_reversal')
 
@@ -77,6 +84,44 @@ def _evaluated_session(conn, chain: list):
     if last and last['end_reason'] == 'no_show':
         return _delivered_session(conn, chain) or last
     return last
+
+
+def _absence_terms_mark(conn, ended_at) -> dict | None:
+    """Primeira versão dos Termos do Streamer com a regra que já valia quando a sessão encerrou.
+
+    Vale a versão publicada (nunca a descartada antes de valer) ou a agendada cuja data já chegou, mesmo que a virada
+    ainda não tenha rodado. Versões publicadas são imutáveis: uma redação posterior não desloca o marco."""
+    return one(conn, """select d.id, d.version, coalesce(d.scheduled_for, d.published_at) effective_at
+        from policy_documents d
+        where d.kind='streamer_terms' and d.superseded_at is null
+          and regexp_replace(d.body, '\\s+', ' ', 'g') ilike %s
+          and regexp_replace(d.body, '\\s+', ' ', 'g') ilike %s
+          and coalesce(d.scheduled_for, d.published_at) <= %s
+          and (d.scheduled_for is null or d.replaces_id is not distinct from
+               (select id from policy_documents where kind='streamer_terms' and is_current))
+        order by effective_at, d.id limit 1""", (*_ABSENCE_RULE_PHRASES, ended_at))
+
+
+def _apply_absence_terms(conn, session):
+    """Para a comissão, a marca de ausência (card 657, que segue valendo para o proprietário) só conta a partir do
+    marco dos termos. A primeira apuração grava a decisão na sessão; as seguintes apenas a leem.
+
+    Chamar com a trava da venda (`_lock_sale`): é o que impede dois registros."""
+    if not session or session['end_reason'] != 'no_show' or not session.get('absence_policy_657'):
+        return session
+    recorded = one(conn, 'select details from session_events where session_id=%s and event_type=%s order by id limit 1',
+                   (session['id'], ABSENCE_TERMS_EVENT))
+    if recorded:
+        details = recorded['details']
+    else:
+        mark = _absence_terms_mark(conn, session['ended_at'])
+        details = {'applies': bool(mark), 'policy_id': str(mark['id']) if mark else None,
+                   'version': mark['version'] if mark else None,
+                   'effective_at': mark['effective_at'].isoformat() if mark else None,
+                   'ended_at': session['ended_at'].isoformat()}
+        insert(conn, 'session_events', {'session_id': session['id'], 'event_type': ABSENCE_TERMS_EVENT,
+                                        'details': Jsonb(details), 'created_at': timeutil.now()})
+    return {**session, 'absence_policy_657': details['applies']}
 
 
 def _replacement_state(conn, root_id, chain: list) -> str | None:
@@ -145,10 +190,11 @@ def _outcome(reservation, session, facts: dict, share_bps: int, released: set[st
     no_show = replacement == 'no_show' or (replacement is None and session['end_reason'] == 'no_show')
     if no_show and not session.get('absence_policy_657'):
         return 0, 'cancelled', None  # venda anterior à publicação conserva a regra original
+    no_retained = no_show and total <= 0 and 'no_retained_value' not in released
     if no_show:
-        kept, whole = (max(0, total - refunded), total) if total else (1, 1)
         # Metade exata, sem arredondar antes; fração de centavo permanece na plataforma.
-        amount = (reservation['price_cents'] * share_bps * kept) // (20000 * whole)
+        # Sem valor retido não há comissão: a venda vai para revisão.
+        amount = (reservation['price_cents'] * share_bps * max(0, total - refunded)) // (20000 * total) if total > 0 else 0
     else:
         amount = commission_cents(reservation['price_cents'], share_bps, total, refunded)
     if replacement != 'awaiting':
@@ -168,6 +214,8 @@ def _outcome(reservation, session, facts: dict, share_bps: int, released: set[st
         cause = 'open_incident'
     elif facts['pending_cancel']:
         cause = 'pending_cancellation'
+    elif no_retained:
+        cause = 'no_retained_value'
     elif 'charged_back' in statuses and 'chargeback' not in released:
         cause = 'chargeback'
     elif 'refunded' in statuses and 'provider_reversal' not in released:
@@ -178,7 +226,7 @@ def _outcome(reservation, session, facts: dict, share_bps: int, released: set[st
         cause = 'session_end_review'
     elif not statuses & {'approved', 'refunded', 'charged_back'}:
         cause = 'missing_payment'
-    if not amount:
+    if not amount and not no_retained:
         return 0, 'cancelled', None
     return amount, 'held' if cause else 'eligible', cause
 
@@ -223,6 +271,7 @@ def refresh(conn, reservation_id, *, refund_refused: bool = False) -> None:
     failed = ((refund_refused or not previous or previous['status'] != 'eligible')
               and bool(os_._uncovered_failed_refunds(conn, root_id, released)))
     share = link['streamer_share_bps']
+    session = _apply_absence_terms(conn, session)
     amount, status, cause = _outcome(reservation, session, facts, share, released, failed)
     if reservation.get('status') == 'cancelled' and len(chain) == 1 and os_.kept_by_platform(conn, root_id):
         amount, status, cause = 0, 'cancelled', None       # card 657: cancelada antes de jogar
@@ -281,6 +330,7 @@ def decide(conn, commission_id, *, action: str, actor_user_id: str, reason: str,
         exists (select 1 from session_events e where e.session_id=s.id
                 and e.event_type='absence_policy_657') absence_policy_657
         from game_sessions s where s.id=%s''', (row['session_id'],))
+    session = _apply_absence_terms(conn, session)
     facts = _facts(conn, row['reservation_id'], _chain(conn, row['reservation_id']))
     released = set(row['released_causes'])
     failed = os_._uncovered_failed_refunds(conn, row['reservation_id'], released)

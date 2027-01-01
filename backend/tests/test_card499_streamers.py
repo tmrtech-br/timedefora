@@ -10,7 +10,7 @@ from app import migrate, worker
 from app.core.db import all_, insert, one, tx
 from app.services import payments, sessions, streamer_commissions
 
-from conftest import admin_api, at, login, make_user, pay, reserve
+from conftest import admin_api, at, login, make_user, pay, reserve, publish_absence_terms
 from test_repasses import _console_do_dono, _real_sale
 
 PIX = {'pix_key_type': 'email', 'pix_key': 'streamer@exemplo.com'}
@@ -214,6 +214,7 @@ def test_remarcacao_depois_de_falha_leva_a_comissao_para_a_nova_sessao(world, fr
 
 def test_ausencia_gera_metade_da_comissao(world, freeze):
     _setup(world, freeze)
+    publish_absence_terms(at(1, 12, 0))
     player, rid, _ = _buy(world, freeze)
     _play(freeze, player, rid)
     with tx() as conn:
@@ -499,6 +500,7 @@ def test_remarcada_cancelada_sem_jogar_fica_retida(world, freeze, by_admin):
 
 
 def test_ausencia_na_remarcada_de_falha_total_paga_metade(world, freeze):
+    publish_absence_terms(at(1, 12, 0))
     admin, _, player, rid, new = _fail_and_reschedule(world, freeze)
     with tx() as conn:                                          # falha total: nada foi jogado
         conn.execute('update game_sessions set seconds_used=0, first_connected_at=null where reservation_id=%s', (rid,))
