@@ -79,7 +79,7 @@ def test_rascunho_publicado_leva_o_resumo_e_vai_para_o_arquivo(world, freeze):
     freeze(at(2, 8, year=2027, month=2))
     admin, _ = admin_api('publica655')
     draft = admin.post('/admin/policies', json={'kind': 'privacy', 'version': '9.4', 'title': 'Privacidade',
-                                                'body': BODY, 'publish': False, 'change_summary': 'Envio à Stripe'}).json()
+                                                'body': BODY.replace('{version}', '9.4'), 'publish': False, 'change_summary': 'Envio à Stripe'}).json()
     assert admin.post(f"/admin/policies/{draft['id']}/publish", json={}).status_code == 200
     first = Api().get('/policies/privacy/versions').json()[0]
     assert first['version'] == '9.4' and first['changes'] == ['Envio à Stripe']
@@ -107,7 +107,7 @@ def test_sem_a_migracao_o_resumo_e_recusado_e_o_historico_mostra_a_vigente(world
     monkeypatch.setattr(legal, 'has_column', lambda conn, table, column:
                         False if column in ('change_summary', 'archived_body') else real(conn, table, column))
     refused = admin.post('/admin/policies', json={'kind': 'terms', 'version': '9.6', 'title': 'Termos de Uso',
-                                                  'body': BODY, 'change_summary': 'algo'})
+                                                  'body': BODY.replace('{version}', '9.6'), 'change_summary': 'algo'})
     assert refused.status_code == 409 and refused.json()['code'] == 'migration_pending'
     _publish(admin, '9.7')
     assert Api().get('/policies/terms/versions').json()[0]['version'] == '9.7'
