@@ -21,3 +21,18 @@ test('selos independentes podem ficar juntos ou separados e marcam empates', () 
   assert.deepEqual(recommendedAgents([a, { ...a, id: 'c' }]).map(x => [x.bestHours, x.mostConsoleSpace]), [[true, true], [true, true]]);
   assert.deepEqual(recommendedAgents([{ ...a, worst_free: 0, linked_consoles: 4 }])[0], { id: 'a', bestHours: false, mostConsoleSpace: false });
 });
+
+test('linha do tempo recorta faixas e mostra lacunas, lotação e excesso', () => {
+  const { offerTimeline } = mod.exports;
+  const date = hours => new Date(Date.UTC(2026, 11, 2, hours)).toISOString();
+  const bands = [
+    { starts_at: date(9), ends_at: date(10), consoles: ['a'] },
+    { starts_at: date(10), ends_at: date(11), consoles: ['a', 'b'] },
+    { starts_at: date(11), ends_at: date(12), consoles: ['a', 'b', 'c'] },
+  ];
+  const result = offerTimeline(bands, 2, Date.parse(date(8)), Date.parse(date(13)), Date.parse(date(8)));
+  assert.deepEqual(result.map(x => x.kind), ['idle', 'free', 'full', 'excess', 'idle']);
+  assert.deepEqual(result.map(x => x.remaining), [2, 1, 0, -1, 2]);
+  assert.equal(offerTimeline(bands, 2, Date.parse(date(8)), Date.parse(date(9)), Date.parse(date(10))).length, 0);
+  assert.equal(offerTimeline(bands, 2, Date.parse(date(8)), Date.parse(date(10)), Date.parse(date(9)))[0].start, Date.parse(date(9)));
+});

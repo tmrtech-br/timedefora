@@ -12,6 +12,7 @@ import { dateKey, dateTime, shortDateTime, shortDay, shortRange, shortTime } fro
 import { useAuth } from '@/lib/auth';
 import { DataTable, DropdownActions, need, NewRecord, useAction, useDelete } from './common';
 import styles from './agents.module.css';
+import { offerTimeline } from '@/lib/agentCapacity';
 
 const AGENT_STATUS: Record<string, string> = { online: 'online', offline: 'offline', degraded: 'instável', unknown: 'aguardando primeiro sinal' };
 
@@ -76,6 +77,7 @@ const CONFIG_HELP = 'Selecione a pasta que contém o config.json no PC do Consol
 type AgentOccupancy = {
   capacity: number;
   peak: number;
+  observed_from: string;
   consoles: { id: string; code: string; name: string; unrestricted_hours: boolean }[];
   intervals: { starts_at: string; ends_at: string; consoles: string[] }[];
 };
@@ -268,7 +270,7 @@ function AgentCloudOrphans({ agentId, isSimulated }: { agentId: string; isSimula
   );
 }
 
-function AgentCapacity({ value, id }: { value?: AgentOccupancy; id: string }) {
+function AgentCapacity({ value, id, defaultOpen = false }: { value?: AgentOccupancy; id: string; defaultOpen?: boolean }) {
   const { me } = useAuth();
   const [tab, setTab] = useState<'week' | 'recent'>('week');
   const tabsId = useId();
@@ -279,7 +281,7 @@ function AgentCapacity({ value, id }: { value?: AgentOccupancy; id: string }) {
   );
   if (!value) return null;
   const start = weekStart(week);
-  return <details className={styles.capacitySection}>
+  return <details className={styles.capacitySection} open={defaultOpen || undefined}>
     <summary>Vagas por horário · pico de ofertas: {value.peak}/{value.capacity}</summary>
     {value.peak > value.capacity && <p role="status">Há horários com mais ofertas do que a capacidade do agente.</p>}
     <ul>{value.consoles.map(console => <li key={console.id}>
@@ -315,27 +317,27 @@ function AgentCapacity({ value, id }: { value?: AgentOccupancy; id: string }) {
         </div>
       </div>
       <div className={styles.capacityWeek} aria-label="Ocupação semanal">
+        <div className={styles.timelineLegend} aria-label="Legenda">
+          <span><i className={styles.timelineFree} />Vaga livre</span><span><i className={styles.timelineFull} />Lotado</span>
+          <span><i className={styles.timelineExcess} />Excesso</span><span><i className={styles.timelineIdle} />Sem oferta: vagas ociosas</span>
+        </div>
         {Array.from({ length: 7 }, (_, day) => {
           const startDay = start + day * dayMs;
           const endDay = startDay + dayMs;
-          const bands = value.intervals.filter(span => Date.parse(span.starts_at) < endDay && Date.parse(span.ends_at) > startDay);
+          const bands = offerTimeline(value.intervals, value.capacity, startDay, endDay, Date.parse(value.observed_from));
           return <section key={startDay} className={styles.capacityDay}>
             <strong className={styles.capacityDayLabel}>{shortDay(startDay)}</strong>
-            {bands.length ? <ul className={styles.capacityBands}>{bands.map(span => {
-              const remaining = value.capacity - span.consoles.length;
-              const starts = Math.max(Date.parse(span.starts_at), startDay);
-              const ends = Math.min(Date.parse(span.ends_at), endDay);
-              const fullDay = starts === startDay && ends === endDay;
-              const timeLabel = fullDay ? 'Dia inteiro' : `${shortTime(starts)} – ${ends === endDay ? '24:00' : shortTime(ends)}`;
-              return <li key={span.starts_at} className={styles.capacityBand}>
-                <span className={styles.capacityTime}>{timeLabel}</span>
-                <span className={`muted ${styles.capacityConsoles}`}>{span.consoles.join(', ')}</span>
-                <span className={styles.capacityStatus}>
-                  <span className="muted">{span.consoles.length}/{value.capacity}</span>
-                  <span className={remaining <= 0 ? styles.capacityFull : undefined}>{remaining < 0 ? `Excesso de ${-remaining}` : remaining === 0 ? 'Lotado' : `${remaining} vaga(s)`}</span>
-                </span>
-              </li>;
-            })}</ul> : <span className={`small muted ${styles.capacityEmpty}`}>Sem ocupação</span>}
+            {bands.length ? <div className={styles.timelineDay}>
+              <div className={styles.timelineTrack} aria-hidden="true">{bands.map(band => {
+                const label = band.kind === 'idle' ? `${band.remaining} ociosa(s)` : band.kind === 'excess' ? `+${-band.remaining} excesso` : band.kind === 'full' ? 'Lotado' : `${band.remaining} vaga(s)`;
+                const className = band.kind === 'idle' ? styles.timelineIdle : band.kind === 'excess' ? styles.timelineExcess : band.kind === 'full' ? styles.timelineFull : styles.timelineFree;
+                return <span key={band.start} className={className} style={{ flex: `${band.end - band.start} 1 0` }} title={label}>{label}</span>;
+              })}</div>
+              <ul className={styles.timelineBands}>{bands.map(band => {
+                const label = band.kind === 'idle' ? `${band.remaining} vaga(s) ociosa(s)` : band.kind === 'excess' ? `excesso de ${-band.remaining}` : band.kind === 'full' ? 'lotado' : `${band.remaining} vaga(s)`;
+                return <li key={band.start}><b>{shortTime(band.start)}–{band.end === endDay ? '24:00' : shortTime(band.end)}:</b> {label}{band.consoles.length > 0 && ` (${band.consoles.join(', ')})`}</li>;
+              })}</ul>
+            </div> : <span className={`small muted ${styles.capacityEmpty}`}>Período anterior à consulta ou indisponível</span>}
           </section>;
         })}
       </div>
@@ -720,9 +722,15 @@ export default function Agents() {
           }],
           ['Último heartbeat', (r) => dateTime(r.last_heartbeat_at as string)], ['Ações', (r) => <DropdownActions label={`Ações de ${String(r.name)}`} actions={[{ id: 'manage', label: 'Gerenciar agente', execute: () => setSelectedAgent({ row: r }) }]} />]]} />
         <p className="small muted">Vaga de console é a capacidade menos consoles vinculados ativos. As vagas por horário descontam os consoles que oferecem cada faixa.</p>
-        {agents.data?.map(agent => <article key={String(agent.id)} className="card"><h3>{String(agent.name)}</h3>
+        {agents.data?.map(agent => <article key={String(agent.id)} className="card stack">
+          <div className="spread"><h3>{String(agent.name)}</h3><div className="row"><StatusPill status={String(agent.status)} map={AGENT_STATUS} tone={({ online: 'green', offline: 'red', degraded: 'amber', unknown: '' } as Record<string, string>)[String(agent.status)]} />
+            <button type="button" className="btn sm" onClick={() => setSelectedAgent({ row: agent })}>Gerenciar agente</button></div></div>
+          <dl className={styles.timelineFacts}><div><dt>Capacidade</dt><dd>{String(agent.max_simultaneous_consoles)} simultâneos</dd></div>
+            <div><dt>Consoles vinculados ativos</dt><dd>{String(agent.linked_consoles ?? '—')}</dd></div>
+            <div><dt>Vaga de console</dt><dd>{Math.max(0, Number(agent.max_simultaneous_consoles) - Number(agent.linked_consoles ?? 0))} vaga(s)
+              {Number(agent.linked_consoles) > Number(agent.max_simultaneous_consoles) && ` · ${Number(agent.linked_consoles) - Number(agent.max_simultaneous_consoles)} além da capacidade`}</dd></div></dl>
           {Number(agent.linked_consoles) < Number(agent.max_simultaneous_consoles) && <p role="status">Até {Number(agent.max_simultaneous_consoles) - Number(agent.linked_consoles)} vaga(s) podem ficar ociosas por falta de consoles vinculados.</p>}
-          <AgentCapacity id={String(agent.id)} value={agent.occupancy as AgentOccupancy | undefined} />
+          <AgentCapacity id={String(agent.id)} value={agent.occupancy as AgentOccupancy | undefined} defaultOpen />
         </article>)}
       </section>
       <section className={`card stack ${styles.captureCard}`}>

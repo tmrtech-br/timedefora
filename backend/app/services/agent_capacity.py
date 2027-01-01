@@ -136,7 +136,10 @@ def report(conn, agent_id, capacity, *, candidate=None, candidate_hours=None, fr
             spans[row['code']].append((max(now, row['starts_at'] - prep), row['blocked_until']))
     intervals = occupancy(spans)
     peak = max((len(row['consoles']) for row in intervals), default=0)
-    return {'capacity': capacity, 'peak': peak, 'consoles': consoles, 'intervals': intervals}
+    result = {'capacity': capacity, 'peak': peak, 'consoles': consoles, 'intervals': intervals}
+    if offers_only:
+        result['observed_from'] = now
+    return result
 
 
 def added_conflicts(result, previous=None):

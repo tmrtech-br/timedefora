@@ -7,3 +7,30 @@ export function recommendedAgents(agents: { id: string; worst_free: number | nul
     mostConsoleSpace: consoles > 0 && agent.max_simultaneous_consoles - agent.linked_consoles === consoles,
   }));
 }
+
+export type OfferInterval = { starts_at: string; ends_at: string; consoles: string[] };
+export type OfferBand = { start: number; end: number; consoles: string[]; remaining: number; kind: 'idle' | 'free' | 'full' | 'excess' };
+
+/** Intervalos omitidos pela API representam ausência de oferta, somente após a observação. */
+export function offerTimeline(intervals: OfferInterval[], capacity: number, start: number, end: number, observedFrom: number): OfferBand[] {
+  const bands: OfferBand[] = [];
+  let cursor = Math.max(start, observedFrom);
+  if (!Number.isFinite(cursor) || !Number.isFinite(end) || cursor >= end) return bands;
+  const add = (a: number, b: number, consoles: string[]) => {
+    if (a >= b) return;
+    const remaining = capacity - consoles.length;
+    bands.push({ start: a, end: b, consoles, remaining,
+      kind: consoles.length === 0 ? 'idle' : remaining < 0 ? 'excess' : remaining === 0 ? 'full' : 'free' });
+  };
+  const ordered = intervals.map(item => ({ ...item, start: Date.parse(item.starts_at), end: Date.parse(item.ends_at) }))
+    .filter(item => Number.isFinite(item.start) && Number.isFinite(item.end) && item.end > cursor && item.start < end)
+    .sort((a, b) => a.start - b.start);
+  for (const item of ordered) {
+    if (item.start > cursor) add(cursor, Math.min(item.start, end), []);
+    add(Math.max(cursor, item.start), Math.min(item.end, end), item.consoles);
+    cursor = Math.max(cursor, item.end);
+    if (cursor >= end) break;
+  }
+  add(cursor, end, []);
+  return bands;
+}

@@ -360,6 +360,7 @@ def test_relatorio_ofertas_sem_margens_operacionais(world):
         result = report(conn, world['agent']['id'], 4, offers_only=True)
     assert result['intervals'][0]['starts_at'] == at(2, 8)
     assert result['intervals'][0]['ends_at'] == at(2, 10)
+    assert result['observed_from'] == at(2, 7)
 
 
 def test_reducao_concorrente_serializa_reserva_no_agente(world):
