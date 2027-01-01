@@ -34,3 +34,26 @@ export function offerTimeline(intervals: OfferInterval[], capacity: number, star
   add(cursor, end, []);
   return bands;
 }
+
+/** Pior oferta por minuto do dia nas datas ofertadas pelo console, no fuso UTC-3. */
+export function dailyOfferTimeline(bands: { starts_at: string; ends_at: string; offered: number }[]) {
+  const minutes: (number | null)[] = Array(1440).fill(null);
+  for (const band of bands) {
+    const start = Math.floor(Date.parse(band.starts_at) / 60000) - 180;
+    const end = Math.ceil(Date.parse(band.ends_at) / 60000) - 180;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+    const count = Math.min(end - start, 1440);
+    for (let i = 0; i < count; i++) {
+      const minute = ((start + i) % 1440 + 1440) % 1440;
+      minutes[minute] = Math.max(minutes[minute] ?? 0, band.offered);
+    }
+  }
+  const result: { start: number; end: number; offered: number }[] = [];
+  minutes.forEach((offered, minute) => {
+    if (offered === null) return;
+    const last = result[result.length - 1];
+    if (last && last.end === minute && last.offered === offered) last.end++;
+    else result.push({ start: minute, end: minute + 1, offered });
+  });
+  return result;
+}

@@ -42,6 +42,8 @@ def send_once(cfg: AgentConfig, client: httpx.Client | None = None, metrics=None
                 if type(capacity) is int and 1 <= capacity <= 2147483647:
                     from .n12_slots import NVENC_SLOTS
                     NVENC_SLOTS.set_capacity(capacity)
+                else:
+                    log.warning('Heartbeat com capacidade inválida; mantendo último limite conhecido.')
             except ValueError:
                 log.warning('Heartbeat sem capacidade válida; mantendo último limite conhecido.')
             return True, 'ok'

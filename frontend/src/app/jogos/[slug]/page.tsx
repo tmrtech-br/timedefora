@@ -107,7 +107,7 @@ export default function GamePage() {
   const startParameter = startLocal + ':00-03:00';
   const limitQuery = new URLSearchParams({ mode: 'scheduled', minutes: '10', start_at: startParameter, duration_limit: 'true' });
   const limit = useApi<{ start_at?: string; max_minutes?: number; message?: string }>(
-    mode === 'scheduled' && assignmentEnd ? `/catalog/games/${slug}/quote?${limitQuery}` : null, 10000);
+    mode === 'scheduled' && startLocal && startDate === todayDate ? `/catalog/games/${slug}/quote?${limitQuery}` : null, 10000);
   // Sem `start_at` o servidor respondeu só com o motivo (ex.: vendas pausadas): também é uma resposta.
   const limitReady = Boolean(limit.data) && (!limit.data!.start_at || limit.data!.start_at === startParameter);
   const latestEnd = assignmentEnd && limitReady && limit.data!.max_minutes
@@ -115,7 +115,6 @@ export default function GamePage() {
   const effectiveLatestEnd = latestEnd ? Math.min(latestEnd, todayEnd - 60000) : 0;
   const startWindows = startDate === todayDate ? windows.filter(({ start, end }) => localInput(start).slice(0, 10) <= startDate
     && localInput(Math.min(end, todayEnd - 60000) - MINIMUM_BOOKING_MINUTES * 60000).slice(0, 10) >= startDate) : [];
-  const firstTime = startWindows.map(({ start }) => localInput(start)).sort()[0];
   const lastTime = startWindows.map(({ end }) => localInput(Math.min(end, todayEnd - 60000) - MINIMUM_BOOKING_MINUTES * 60000)).sort().at(-1);
   const earliestEndInput = effectiveLatestEnd && startAt + MINIMUM_BOOKING_MINUTES * 60000 <= effectiveLatestEnd ? localInput(startAt + MINIMUM_BOOKING_MINUTES * 60000) : '';
   const latestEndInput = effectiveLatestEnd ? localInput(effectiveLatestEnd) : '';
@@ -387,12 +386,10 @@ export default function GamePage() {
           {mode === 'scheduled' && <fieldset className="stack booking-fields booking-scheduled" aria-label="Digitar início e fim">
                 <div className="booking-dates">
                   <DateFilter label="Data inicial" min={todayDate || undefined} max={todayDate || undefined}
-                    disabled={!windows.length}
-                    isDateDisabled={(day) => day !== todayDate || !windows.some(({ start, end }) => localInput(start).slice(0, 10) <= day
-                      && localInput(Math.min(end, todayEnd - 60000) - MINIMUM_BOOKING_MINUTES * 60000).slice(0, 10) >= day)}
+                    disabled={!todayDate}
+                    isDateDisabled={(day) => day !== todayDate}
                     value={startDate} onChange={(date) => { setStartDate(date); setEndDate(''); setEndTime(''); setPending(null); }} />
-                  <label className="field">Hora inicial<input type="time" step={60} disabled={!startDate || !startWindows.length} min={firstTime?.startsWith(startDate) ? firstTime.slice(11) : undefined}
-                    max={lastTime?.startsWith(startDate) ? lastTime.slice(11) : undefined} value={startTime}
+                  <label className="field">Hora inicial<input type="time" step={60} disabled={!startDate} value={startTime}
                     onChange={(e) => { setStartTime(e.target.value); setEndDate(''); setEndTime(''); setPending(null); }} /></label>
                   <DateFilter label="Data final" min={earliestEndInput.slice(0, 10)} max={todayDate || undefined}
                     disabled={!earliestEndInput} value={endDate} onChange={(date) => { setEndDate(date); setPending(null); }} />
@@ -406,9 +403,9 @@ export default function GamePage() {
                   ? <div className="booking-next small" role="status"><span>Próximo horário disponível hoje: <b>{clock(Date.parse(nextSlot))}</b></span>
                     <button type="button" className="btn sm" onClick={() => chooseSlot(nextSlot)}>Usar esse horário</button></div>
                   : <p className="small muted" role="status">Sem horário livre hoje.</p>)}
-                {mode === 'scheduled' && startLocal && windows.length > 0 && (!assignmentEnd || (limitReady && !earliestEndInput)) && <p className="small" role="status" style={{ color: '#ffb366' }}>
-                  {!assignmentEnd ? `Nesse dia o console pode ser alugado ${rentable} (horário de Brasília). O último início é ${lastTime?.slice(11)}.`
-                    : limit.data?.max_minutes === undefined && limit.data?.message ? limit.data.message
+                {mode === 'scheduled' && startLocal && (!assignmentEnd || (limitReady && !earliestEndInput)) && <p className="small" role="status" style={{ color: '#ffb366' }}>
+                  {limitReady && limit.data?.message ? limit.data.message
+                    : !assignmentEnd ? `Nesse dia o console pode ser alugado ${rentable} (horário de Brasília). O último início é ${lastTime?.slice(11)}.`
                       : `Esse horário está ocupado no console. Nesse dia ele pode ser alugado ${rentable} (horário de Brasília).`}</p>}
                 {mode === 'scheduled' && assignmentEnd > 0 && !limitReady && (limit.error
                   ? <div className="booking-next small" role="alert"><span>Não foi possível consultar a disponibilidade.</span>

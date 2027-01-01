@@ -206,7 +206,7 @@ def initial_admission(*, compatible, fps, cpu_percent, nvenc_percent, slots, con
                     cooldown_seconds=config.cooldown_seconds, max_sample_gap=config.max_sample_gap)
     # O contador usa unidades de 720p30; uma sessão 60 consome duas.
     usage = slots.used()
-    sessions = usage if fps == 30 else usage // 2
+    sessions = usage if fps == 30 else (usage + 1 - capacity % 2) // 2
     state, reason = decide(State(), Sample(now, compatible, fps, sessions,
                                            cpu_percent, None, nvenc_percent), limits)
     reservation = None

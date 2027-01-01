@@ -479,6 +479,7 @@ def explain_unavailable(conn, game_id, minutes: int, mode: str, start_at: dateti
         return 'A reserva com horário fixo precisa terminar até o fim do dia atual (horário de Brasília).'
     reasons = []
     agent_full = False
+    next_after = []
     for c in consoles:
         windows = conn.execute("""select starts_at, ends_at from console_game_assignments where console_id=%s and game_id=%s
                                   and status='active' and ends_at > %s order by starts_at""", (c['id'], game_id, n)).fetchall()
@@ -499,10 +500,17 @@ def explain_unavailable(conn, game_id, minutes: int, mode: str, start_at: dateti
         if any(a < end and b > start_at for a, b in agent_capacity.runtime_busy(conn, c['id'], start_at, end)):
             agent_full = True
         free = earliest_in_window(conn, c['id'], start_at, w['ends_at'], minutes, setup, start_at)
+        if free is not None:
+            next_after.append(free)
+        for later in windows:
+            if later['starts_at'] > start_at:
+                found = earliest_in_window(conn, c['id'], later['starts_at'], later['ends_at'], minutes, setup, later['starts_at'])
+                if found is not None:
+                    next_after.append(found)
         reasons.append(f'já existe outra reserva nesse horário (com {setup} min de preparação entre jogadores)'
                        + (f'; próximo horário livre: {_hm(free)}' if free else ''))
     if agent_full:
-        return 'Horário cheio.' + (f' Próximo horário disponível: {_hm(queue[0].start)}.' if queue else '')
+        return 'Horário cheio.' + (f' Próximo horário disponível: {_hm(min(next_after))}.' if next_after else '')
     msg = reasons[0] if reasons else 'o horário não está livre'
     return msg[0].upper() + msg[1:] + '.'
 
@@ -1367,7 +1375,7 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, targe
             end = min(window['ends_at'], today_end, c['operating_ends_at'] or today_end)
             # Card 509: o horário semanal do console também limita o que a tela anuncia.
             for a, b in _clip_to_hours(hours_by_console.get(c['id'], []), start, end):
-                busy = agent_capacity.runtime_busy(conn, c['id'], a, b)
+                busy = batch_ctx['agent_busy'].get(c['id'], []) if batch_ctx is not None else agent_capacity.runtime_busy(conn, c['id'], a, b)
                 for free_start, free_end in _subtract_intervals(a, b, busy):
                     if free_end - free_start >= timedelta(minutes=1):
                         info['scheduled_windows'].append({'starts_at': free_start.isoformat(), 'ends_at': free_end.isoformat()})

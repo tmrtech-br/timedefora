@@ -153,9 +153,9 @@ def _resolve_maintenance_reservations(conn, n) -> None:
                 preparation.defer_for_maintenance(conn, r, n)
 
 
-def _end_expired_sessions(conn, n) -> int:
+def _end_expired_sessions(conn, n, *, session_id=None, process_sessions=True, process_unserved=True) -> int:
     rows = conn.execute("""select * from game_sessions where status in ('ready','active') and contract_ends_at <= %s
-                           and console_down_since is null""", (n,)).fetchall()
+                           and console_down_since is null and (%s::uuid is null or id=%s)""", (n, session_id, session_id)).fetchall() if process_sessions else []
     ended = 0
     for s in rows:
         with worker_isolation.item(conn, 'sessão', s['id']):
@@ -176,6 +176,8 @@ def _end_expired_sessions(conn, n) -> int:
     # Reserva confirmada cujo intervalo passou SEM sessão: com o console pronto, a sessão teria sido liberada (e a
     # ausência é tratada acima). Sem sessão = o console nunca ficou pronto → falha do sistema, não ausência do jogador.
     # (preparação ainda em andamento fica de fora: o tempo do cliente nem começou)
+    if not process_unserved:
+        return ended
     pending = conn.execute("""select * from reservations where status='confirmed' and ends_at <= %s
                             order by id for update skip locked""", (n,)).fetchall()
     for r in pending:
@@ -208,6 +210,32 @@ def _end_expired_sessions(conn, n) -> int:
                                                               'detalhe': f"Reserva {r['code']}: o intervalo terminou sem o console ficar pronto."},
                                      dedupe=f"staff_unserved:{r['id']}", link='/admin/reservas')
             ended += 1
+    return ended
+
+
+def _end_expired_sessions_isolated(n) -> int:
+    """Cada sessão confirma isoladamente, liberando suas travas antes da próxima."""
+    with tx() as conn:
+        rows = conn.execute("""select id from game_sessions where status in ('ready','active')
+            and contract_ends_at <= %s and console_down_since is null order by id""", (n,)).fetchall()
+    ended = 0
+    for row in rows:
+        try:
+            with tx() as conn:
+                count = _end_expired_sessions(conn, n, session_id=row['id'], process_unserved=False)
+            ended += count
+        except Exception as error:
+            log.error('Falha ao encerrar sessão (%s); ela será tentada no próximo ciclo.', type(error).__name__)
+            try:
+                with tx() as conn:
+                    preparation.notify_staff(conn, 'staff_incident', {
+                        'incidente': 'Falha no encerramento automático',
+                        'detalhe': f"Verificar sessão {row['id']}; o processamento será repetido."},
+                        dedupe=f"worker-item:sessão:{row['id']}", link='/admin/sessoes')
+            except Exception as notify_error:
+                log.error('Não foi possível registrar alerta de falha do worker (%s).', type(notify_error).__name__)
+    with tx() as conn:
+        ended += _end_expired_sessions(conn, n, process_sessions=False)
     return ended
 
 
@@ -476,9 +504,7 @@ def tick() -> dict:
         _step(out, 'end_refunded_sessions', _run_forced_end)
 
         def _run_end_sessions():
-            with tx() as conn:
-                ended = _end_expired_sessions(conn, n)
-            out['sessions_ended'] = ended
+            out['sessions_ended'] = _end_expired_sessions_isolated(n)
 
         _step(out, 'end_expired_sessions', _run_end_sessions)
     _step(out, 'dispatch_agent_cleanup', sessions.dispatch_agent_cleanup)

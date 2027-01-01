@@ -36,3 +36,14 @@ test('linha do tempo recorta faixas e mostra lacunas, lotação e excesso', () =
   assert.equal(offerTimeline(bands, 2, Date.parse(date(8)), Date.parse(date(9)), Date.parse(date(10))).length, 0);
   assert.equal(offerTimeline(bands, 2, Date.parse(date(8)), Date.parse(date(10)), Date.parse(date(9)))[0].start, Date.parse(date(9)));
 });
+
+test('resumo diário usa o pior caso de cada faixa do console', () => {
+  const { dailyOfferTimeline } = mod.exports;
+  const bands = [
+    { starts_at: '2026-12-02T08:00:00-03:00', ends_at: '2026-12-02T10:00:00-03:00', offered: 1 },
+    { starts_at: '2026-12-03T09:00:00-03:00', ends_at: '2026-12-03T11:00:00-03:00', offered: 3 },
+  ];
+  assert.deepEqual(dailyOfferTimeline(bands), [
+    { start: 480, end: 540, offered: 1 }, { start: 540, end: 660, offered: 3 },
+  ]);
+});

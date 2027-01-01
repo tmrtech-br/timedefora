@@ -75,7 +75,7 @@ def test_tick_continues_after_step_failure(monkeypatch, inventory_failure):
 
     monkeypatch.setattr(worker.scheduling, 'expire_stale_holds', fail_holds)
     monkeypatch.setattr(worker, '_resolve_maintenance_reservations', lambda conn, n: None)
-    monkeypatch.setattr(worker, '_end_expired_sessions', lambda conn, n: 1)
+    monkeypatch.setattr(worker, '_end_expired_sessions_isolated', lambda n: 1)
     monkeypatch.setattr(worker.sessions, 'dispatch_agent_cleanup', lambda: None)
     monkeypatch.setattr(worker.operational_leases, 'recover_orphans', lambda: None)
     monkeypatch.setattr(worker.operational_leases, 'recover_preparations', lambda: None)

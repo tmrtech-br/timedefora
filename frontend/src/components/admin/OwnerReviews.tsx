@@ -16,7 +16,7 @@ import { GameSummary, type Game } from './Games';
 import LaunchScripts from '@/components/LaunchScripts';
 import { CalendarClock, Check, CircleDashed, Gamepad2, Gavel, LayoutGrid, Network, Radio, UserRound } from 'lucide-react';
 import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
-import { recommendedAgents } from '@/lib/agentCapacity';
+import { dailyOfferTimeline, recommendedAgents } from '@/lib/agentCapacity';
 
 type Window = { id: string; game_id: string; status: string; starts_at: string; ends_at: string; title: string; game_status: string; slug: string;
   cover_url: string | null; banner_url: string | null; short_description: string; age_rating: string | null; min_minutes: number; max_minutes: number };
@@ -140,6 +140,8 @@ const DECISION_CARD_STYLE: React.CSSProperties = {
   border: '1px solid var(--line)',
   background: 'rgba(255, 255, 255, .02)',
 };
+
+const hourLabel = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 
 function ReviewCard({ r, agents, onDone, superadmin, initialTab = 'summary' }: { r: Review; agents: { id: string; name: string }[]; onDone: () => void; superadmin: boolean; initialTab?: 'summary' | 'games' }) {
   const seesMoney = useSeesMoney();
@@ -271,17 +273,18 @@ function ReviewCard({ r, agents, onDone, superadmin, initialTab = 'summary' }: {
                 const consoleFree = item.max_simultaneous_consoles - item.linked_consoles;
                 const badges = recommendations.find(recommendation => recommendation.id === item.id);
                 const noOffer = item.candidate_bands.length > 0 && item.candidate_bands.every(band => band.offered === 0);
+                const daily = dailyOfferTimeline(item.candidate_bands);
                 const state = free === null ? 'Sem horários' : noOffer ? 'Sem oferta' : free < 0 ? 'Excesso' : free === 0 ? 'Lotado' : 'Com vaga';
                 return <label key={item.id} style={{ ...DECISION_CARD_STYLE, cursor: 'pointer', borderColor: agent === item.id ? 'var(--purple)' : 'var(--line)' }}>
                   <span className="spread"><span><input type="radio" name={`${uid}-agent`} checked={agent === item.id} onChange={() => setAgent(item.id)} disabled={!superadmin} /> <b>{item.name}</b></span><span className={`pill ${noOffer || free === null ? '' : free < 0 ? 'red' : free === 0 ? 'amber' : 'green'}`}>{state}</span></span>
                   <span className="row">{badges?.bestHours && <span className="pill purple">Melhor nos horários</span>}{badges?.mostConsoleSpace && <span className="pill cyan">Mais vaga de console</span>}</span>
                   <span>Nos horários deste console, no pior momento: <b>{free === null ? 'sem oferta do console' : free < 0 ? `excesso de ${-free}` : `${free} vaga(s)`}</b></span>
-                  <span aria-label={`Vagas nos horários de ${r.name}`} style={{ display: 'flex', gap: 2, overflowX: 'auto', borderRadius: 8 }}>{item.candidate_bands.map(band => {
+                  <span aria-label={`Vagas nos horários de ${r.name}, considerando o pior dia`} style={{ display: 'flex', gap: 2, overflowX: 'auto', borderRadius: 8 }}>{daily.map(band => {
                     const left = item.max_simultaneous_consoles - band.offered;
                     const label = band.offered === 0 ? `${left} ociosa(s)` : left < 0 ? `excesso de ${-left}` : left === 0 ? 'lotado' : `${left} vaga(s)`;
                     const color = band.offered === 0 ? '#3b3b48' : left < 0 ? '#c8303f' : left === 0 ? '#e2a52e' : '#1f9d58';
-                    return <span key={`${band.starts_at}-${band.ends_at}`} style={{ flex: `${Math.max(1, Date.parse(band.ends_at) - Date.parse(band.starts_at))} 1 0`, minWidth: 92, padding: 6, background: color, color: left === 0 && band.offered > 0 ? '#1d1402' : '#fff', fontSize: 11, textAlign: 'center' }}>
-                      {dateTime(band.starts_at)} – {dateTime(band.ends_at)}: {label}
+                    return <span key={`${band.start}-${band.end}`} style={{ flex: `${band.end - band.start} 1 0`, minWidth: 92, padding: 6, background: color, color: left === 0 && band.offered > 0 ? '#1d1402' : '#fff', fontSize: 12, textAlign: 'center' }}>
+                      {hourLabel(band.start)} – {hourLabel(band.end)}: {label}
                     </span>;
                   })}</span>
                   <span>Vaga de console: <b>{Math.max(0, consoleFree)}</b>{consoleFree < 0 && ` (${ -consoleFree } além da capacidade)`}</span>
@@ -292,7 +295,9 @@ function ReviewCard({ r, agents, onDone, superadmin, initialTab = 'summary' }: {
             {!projections.loading && !projections.error && projections.data?.length === 0 && <p className="small muted" role="status" style={{ margin: 0 }}>Nenhum agente cadastrado.</p>}
             {projections.error && <Alert inline kind="error">{projections.error.message}</Alert>}
             {!!allFull && <Alert inline kind="warn">Nenhum agente tem vaga em todas as faixas deste console.</Alert>}
-            {selected && selected.worst_free !== null && selected.worst_free <= 1 && <Alert inline kind="warn">Com este console, o agente pode ficar lotado ou em excesso em parte dos horários. A escolha não impede a aprovação.</Alert>}
+            {selected && selected.worst_free !== null && (selected.worst_free <= 1
+              ? <Alert inline kind="warn">Com este console: {dailyOfferTimeline(selected.candidate_bands).filter(b => b.offered + 1 >= selected.max_simultaneous_consoles).map(b => `${hourLabel(b.start)}–${hourLabel(b.end)}: ${b.offered + 1 > selected.max_simultaneous_consoles ? `excesso (${b.offered + 1} consoles para ${selected.max_simultaneous_consoles} vagas)` : 'lotado'}`).join('; ')}. A escolha não impede a aprovação.</Alert>
+              : <Alert inline kind="ok">Com este console, o agente continua com vaga em todos os horários dele.</Alert>)}
             {projections.data?.filter(item => item.conflicts.length).map(item => <details key={item.id}
               style={{ minWidth: 0, overflowWrap: 'anywhere', padding: '8px 10px', borderRadius: 9, border: '1px solid var(--line)', background: 'rgba(15, 12, 32, .55)' }}>
               <summary style={{ cursor: 'pointer', fontWeight: 500 }}>{item.name} · Faixas sem capacidade</summary>

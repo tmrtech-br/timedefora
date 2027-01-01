@@ -147,3 +147,15 @@ def test_capacity_change_preserves_active_slots():
     slots.set_capacity(6)
     assert slots.capacity == 6
     assert slots.try_acquire(60) is not None
+
+
+def test_reduce_capacity_allows_downgrade_of_existing_60fps_slots():
+    slots = NvencSlots(4)
+    first = slots.try_acquire(60)
+    second = slots.try_acquire(60)
+    slots.set_capacity(2)
+    assert first.resize(30)
+    assert slots.used() == 3
+    assert second.resize(30)
+    assert slots.used() == 2
+    assert slots.try_acquire(30) is None

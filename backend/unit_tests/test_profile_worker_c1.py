@@ -33,7 +33,7 @@ def test_deadline_failure_keeps_tick_preparation_sessions_and_payments(monkeypat
             raise RuntimeError('Falha sintética no levantamento dos prazos')
         return {'expired': 1, 'failed': 2}
     monkeypatch.setattr(worker.console_profiles, 'expire_deadlines', failed)
-    for name in ('_resolve_maintenance_reservations', '_end_expired_sessions', '_remind_before_start',
+    for name in ('_resolve_maintenance_reservations', '_end_expired_sessions_isolated', '_remind_before_start',
                  '_session_warnings', '_console_health'):
         monkeypatch.setattr(worker, name, lambda *a: 0)
     monkeypatch.setattr(worker, 'process_cleanup', lambda *a, **kw: 0)

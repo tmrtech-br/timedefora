@@ -171,24 +171,27 @@ def candidate_offer_bands(result, code):
 
 def validate(conn, agent_id, *, candidate=None, capacity=None, previous=None, candidate_hours=None):
     """Ofertas não reservam vagas; a redução protege compromissos já existentes."""
-    if agent_id is None or capacity is None:
+    if agent_id is None or (capacity is None and candidate is None):
         return
-    lock_agent(conn, agent_id)
+    current_capacity = lock_agent(conn, agent_id)
+    capacity = current_capacity if capacity is None else capacity
     now = timeutil.now()
     prep = maintenance.preparation_margin(get_settings(conn))
-    rows = all_(conn, """
-        select c.code, r.starts_at, r.blocked_until from reservations r
+    rows = all_(conn, f"""
+        select c.id as console_id, c.code, r.starts_at, r.blocked_until from reservations r
         join consoles c on c.id=r.console_id
         left join console_connection_configs cfg on cfg.console_id=c.id
-        where coalesce(cfg.agent_id,c.owner_onboarding_agent_id,c.agent_id)=%s
+        where ({AGENT_OF_CONSOLE}=%s or c.id=%s)
           and r.blocked_until>%s
           and (r.status in ('confirmed','active') or
                (r.status='pending_payment' and r.hold_expires_at>%s))
-    """, (agent_id, now, now))
+    """, (agent_id, candidate, now, now))
     spans = defaultdict(list)
     for row in rows:
         spans[row['code']].append((max(now, row['starts_at'] - prep), row['blocked_until']))
-    conflicts = [row for row in occupancy(spans) if len(row['consoles']) > capacity]
+    candidate_codes = {row['code'] for row in rows if candidate is not None and row['console_id'] == candidate}
+    conflicts = [row for row in occupancy(spans) if len(row['consoles']) > capacity
+                 and (candidate is None or candidate_codes.intersection(row['consoles']))]
     if conflicts:
         raise conflict('agent_capacity', 'A capacidade é inferior às reservas já realizadas.',
                        agent_id=str(agent_id), capacity=capacity,

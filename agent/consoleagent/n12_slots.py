@@ -93,7 +93,7 @@ class NvencSlot:
         cost = 2 if fps == 60 else 1
         owner = self._owner
         with owner._lock:
-            if self._released or owner._used - self._cost + cost > owner._capacity:
+            if self._released or (cost > self._cost and owner._used - self._cost + cost > owner._capacity):
                 return False
             owner._used += cost - self._cost
             self._cost = cost

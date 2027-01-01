@@ -760,8 +760,8 @@ def review_agent_capacity(cid: uuid.UUID, p: Principal = Depends(ADMIN)):
             row['worst_free'] = min((capacity - band['offered'] for band in row['candidate_bands']), default=None)
             linked = one(conn, f'''select count(*) as count from consoles c
                 left join console_connection_configs cfg on cfg.console_id=c.id
-                where c.deleted_at is null and c.status <> 'disabled'
-                and {agent_capacity.AGENT_OF_CONSOLE}=%s''', (row['id'],))
+                where c.deleted_at is null and c.status <> 'disabled' and c.id<>%s
+                and {agent_capacity.AGENT_OF_CONSOLE}=%s''', (cid, row['id']))
             row['linked_consoles'] = linked['count']
         return jsonable(rows)
 
@@ -1260,11 +1260,8 @@ def set_console_status(cid: uuid.UUID, body: StatusIn, p: Principal = Depends(OP
             catalog_service.invalidate_after_commit(conn)
         else:
             cfg = one(conn, 'select validated_at from console_connection_configs where console_id=%s', (cid,))
-            agent = agent_capacity.for_console(conn, cid) if c['status'] == 'disabled' else None
-            previous = agent_capacity.snapshot(conn, agent)
             conn.execute('update consoles set status=%s where id=%s', ('online' if cfg and cfg['validated_at'] else 'unconfigured', cid))
             catalog_service.invalidate_after_commit(conn)
-            agent_capacity.validate(conn, agent, previous=previous)
         audit_event(conn, 'console.status_changed', 'consoles', cid, reason=body.reason, details={'status': body.status})
         return _console_view(conn, one(conn, 'select * from consoles where id=%s', (cid,)))
 
@@ -1939,12 +1936,11 @@ def _publish_console_in_transaction(conn, cid, require_assignment=False, owner_v
     target = (cfg and cfg['agent_id']) or current_agent
     for agent_id in sorted({current_agent, target} - {None}):
         agent_capacity.lock_agent(conn, agent_id)
-    previous = agent_capacity.snapshot(conn, current_agent)
     conn.execute('update consoles set is_published=true, agent_capacity_released=false where id=%s', (cid,))
     catalog_service.invalidate_after_commit(conn)
     published_agent = agent_capacity.for_console(conn, cid)
-    agent_capacity.validate(conn, published_agent,
-                            previous=previous if current_agent == published_agent else None)
+    if current_agent != published_agent:
+        agent_capacity.validate(conn, published_agent, candidate=cid)
     audit_event(conn, 'console.published', 'consoles', cid)
     return _console_view(conn, one(conn, 'select * from consoles where id=%s', (cid,)))
 
@@ -1974,8 +1970,6 @@ def set_hours(cid: uuid.UUID, body: HoursIn, p: Principal = Depends(ADMIN)):
         console = one(conn, 'select operating_starts_at, operating_ends_at from consoles where id=%s and deleted_at is null for update', (cid,))
         if not console:
             raise not_found()
-        agent = agent_capacity.for_console(conn, cid)
-        previous = agent_capacity.snapshot(conn, agent)
         if update_bounds:
             if a and any(r['starts_at'] < a or r['ends_at'] > b for r in _future_paid(conn, console_id=cid)):
                 raise conflict('affected_reservations', 'O período informado excluiria reservas existentes.')
@@ -1989,7 +1983,6 @@ def set_hours(cid: uuid.UUID, body: HoursIn, p: Principal = Depends(ADMIN)):
             if not 0 <= wd <= 6 or o >= c:
                 raise unprocessable('validation_error', 'Horário inválido.')
             insert(conn, 'console_operating_hours', {'console_id': cid, 'weekday': wd, 'opens_at': o, 'closes_at': c})
-        agent_capacity.validate(conn, agent, previous=previous)
     return {'ok': True}
 
 
@@ -2082,8 +2075,6 @@ def register_assignment(body: AssignmentIn, actor_id: str, owner_user_id: str | 
             _check_platform(conn, body.console_id, body.game_id)
             from ..services.psapp_inventory import require_game
             require_game(conn, body.console_id, body.game_id, allow_pending=True)
-            agent = agent_capacity.for_console(conn, body.console_id)
-            previous = agent_capacity.snapshot(conn, agent)
             for i in range(count):
                 off = step * i if step else timedelta(0)
                 s, e = body.starts_at + off, body.ends_at + off
@@ -2095,8 +2086,6 @@ def register_assignment(body: AssignmentIn, actor_id: str, owner_user_id: str | 
                     'notes': body.notes + (' [há manutenção/bloqueio dentro desta janela]' if blk else ''),
                     'created_by': actor_id, 'updated_by': actor_id})
                 created.append(row)
-            agent_capacity.validate(conn, agent, previous=previous,
-                                    candidate=body.console_id if status == 'pending_review' else None)
     except psycopg.errors.ExclusionViolation:
         raise conflict('overlap', 'Conflito: este jogo já possui uma janela neste console em parte deste período.')
     return jsonable(created if count > 1 else created[0])
@@ -2128,11 +2117,8 @@ def patch_assignment(aid: uuid.UUID, body: AssignmentPatch, p: Principal = Depen
             affected = [r for r in all_(conn, """select * from reservations where assignment_id=%s and status in ('pending_payment','confirmed','active')""", (aid,))
                         if not (r['starts_at'] >= s and r['ends_at'] <= e)]
             _resolve_affected(conn, affected, body.resolution, body.reason, p.user_id)
-            agent = agent_capacity.for_console(conn, a['console_id'])
-            previous = agent_capacity.snapshot(conn, agent)
             row = update(conn, 'console_game_assignments', aid, {k: v for k, v in {'starts_at': s, 'ends_at': e, 'notes': body.notes,
                                                                                    'updated_by': p.user_id}.items() if v is not None})
-            agent_capacity.validate(conn, agent, previous=previous)
             audit_event(conn, 'assignment.changed', 'console_game_assignments', aid, reason=body.reason)
             return jsonable(row)
     except psycopg.errors.ExclusionViolation:

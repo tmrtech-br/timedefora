@@ -483,15 +483,10 @@ def _continue_with_next(conn, s: dict, n):
                 and get_settings(conn).get('ps5_psn_enabled') is not True):
             return None  # reversão drena a reserva atual sem admitir a sucessora
     r1 = conn.execute('select * from reservations where id=%s', (s['reservation_id'],)).fetchone()
-    # A reserva adquire console antes do agente; mantenha a mesma ordem aqui.
-    conn.execute('select id from consoles where id=%s for update', (s['console_id'],))
-    agent_id = agent_capacity.for_console(conn, s['console_id'])
-    if agent_id is not None:
-        agent_capacity.lock_agent(conn, agent_id)
     r2 = conn.execute('''select * from reservations where user_id=%s and console_id=%s and game_id=%s and id<>%s
                          and status='confirmed' and starts_at >= %s and starts_at <= %s
                          and not exists (select 1 from game_sessions x where x.reservation_id=reservations.id)
-                         order by starts_at limit 1 for update''',
+                         order by starts_at limit 1''',
                       (s['user_id'], s['console_id'], r1['game_id'], r1['id'], r1['starts_at'],
                        r1['blocked_until'] + timedelta(minutes=1))).fetchone()
     if not r2:
@@ -499,15 +494,35 @@ def _continue_with_next(conn, s: dict, n):
     if r1.get('player_count', 1) == 2 or r2.get('player_count', 1) == 2:
         return None  # Cada reserva multiplayer exige preparo e limpeza próprios.
     if r2['starts_at'] > n:                              # antecipa para agora (o intervalo do anterior já foi liberado)
-        try:
-            agent_capacity.require_runtime_slot(conn, r2['console_id'], n,
-                                                n + (r2['blocked_until'] - r2['starts_at']), exclude=r2['id'])
-        except AppError as error:
-            if error.code == 'agent_runtime_capacity':
+        # O worker encerra várias sessões por transação e pode manter agentes de itens
+        # anteriores. Não esperar outra trava aqui evita inversão com uma reserva.
+        # Se houver disputa, a próxima reserva segue no fluxo normal, sem antecipação.
+        locked_console = conn.execute('select id from consoles where id=%s for update skip locked', (s['console_id'],)).fetchone()
+        if not locked_console:
+            return None
+        agent_id = agent_capacity.for_console(conn, s['console_id'])
+        if agent_id is not None:
+            locked = conn.execute('select pg_try_advisory_xact_lock(8152026, hashtext(%s::uuid::text)) as acquired', (agent_id,)).fetchone()
+            if not locked['acquired']:
                 return None
-            raise
+        r2 = conn.execute("""select * from reservations where id=%s and status='confirmed'
+            and user_id=%s and console_id=%s and game_id=%s
+            and not exists (select 1 from game_sessions x where x.reservation_id=reservations.id)
+            for update skip locked""", (r2['id'], s['user_id'], s['console_id'], r1['game_id'])).fetchone()
+        if not r2 or r2.get('player_count', 1) == 2 or r2['starts_at'] <= n:
+            return None
+        if not scheduling.runtime_slot_available(conn, r2['console_id'], n,
+                                                 n + (r2['blocked_until'] - r2['starts_at']), exclude=r2['id']):
+            return None
         conn.execute('update reservations set starts_at=%s, ends_at=%s, blocked_until=%s where id=%s',
                      (n, n + (r2['ends_at'] - r2['starts_at']), n + (r2['blocked_until'] - r2['starts_at']), r2['id']))
+    else:
+        r2 = conn.execute("""select * from reservations where id=%s and status='confirmed'
+            and user_id=%s and console_id=%s and game_id=%s and starts_at<=%s
+            and not exists (select 1 from game_sessions x where x.reservation_id=reservations.id)
+            for update skip locked""", (r2['id'], s['user_id'], s['console_id'], r1['game_id'], n)).fetchone()
+        if not r2 or r2.get('player_count', 1) == 2:
+            return None
     conn.execute('''insert into console_preparations(reservation_id, console_id, status, attempts, last_message, ready_at, created_at)
                     values (%s,%s,'ready',0,'Continuação da sessão anterior: console já com o jogo aberto.',%s,%s)
                     on conflict (reservation_id) do update set status='ready', ready_at=excluded.ready_at,

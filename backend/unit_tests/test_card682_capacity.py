@@ -19,7 +19,23 @@ def test_diagnostico_nao_consulta_ofertas(monkeypatch):
 
 def test_oferta_nao_garante_vaga(monkeypatch):
     monkeypatch.setattr(capacity, 'report', lambda *a, **k: pytest.fail('ofertas não devem ser validadas'))
+    monkeypatch.setattr(capacity, 'lock_agent', lambda *a: 1)
+    monkeypatch.setattr(capacity, 'get_settings', lambda *a: {})
+    monkeypatch.setattr(capacity.maintenance, 'preparation_margin', lambda *a: timedelta())
+    monkeypatch.setattr(capacity, 'all_', lambda *a: [])
     capacity.validate(object(), 'agent', candidate='console')
+
+
+def test_transferencia_considera_reservas_do_candidato(monkeypatch):
+    monkeypatch.setattr(capacity, 'lock_agent', lambda *a: 1)
+    monkeypatch.setattr(capacity, 'get_settings', lambda *a: {})
+    monkeypatch.setattr(capacity.maintenance, 'preparation_margin', lambda *a: timedelta())
+    monkeypatch.setattr(capacity.timeutil, 'now', lambda: NOW)
+    rows = [dict(console_id=code, code=code, starts_at=NOW, blocked_until=NOW + timedelta(hours=1)) for code in ('A', 'B')]
+    monkeypatch.setattr(capacity, 'all_', lambda *a: rows)
+    with pytest.raises(AppError) as err:
+        capacity.validate(object(), 'agent', candidate='B')
+    assert err.value.code == 'agent_capacity'
 
 
 def test_reducao_considera_reservas_reais(monkeypatch):
@@ -48,15 +64,14 @@ def test_continuacao_nao_antecipa_quando_agente_cheio(monkeypatch):
 
     class Conn:
         def execute(self, query, args):
+            if "status='confirmed'" in query and 'for update' in query: return Result(r2)
             if 'select * from reservations where id=' in query: return Result(r1)
             if 'select * from reservations where user_id=' in query: return Result(r2)
-            if 'select id from consoles' in query: return Result(None)
+            if 'select id from consoles' in query: return Result({'id': 'console'})
+            if 'pg_try_advisory_xact_lock' in query: return Result({'acquired': True})
             pytest.fail('não deve alterar a reserva quando o agente está cheio')
 
-    def full(*args, **kwargs):
-        raise AppError(409, 'agent_runtime_capacity', 'lotado')
-
-    monkeypatch.setattr(sessions.agent_capacity, 'require_runtime_slot', full)
+    monkeypatch.setattr(sessions.scheduling, 'runtime_slot_available', lambda *args, **kwargs: False)
     monkeypatch.setattr(sessions.agent_capacity, 'for_console', lambda *args: 'agent')
     monkeypatch.setattr(sessions.agent_capacity, 'lock_agent', lambda *args: None)
     s = dict(user_id='u', console_id='console', reservation_id='r1')
@@ -78,3 +93,55 @@ def test_projecao_ignora_horarios_fora_da_oferta_do_candidato():
     result = capacity.candidate_offer_bands({'intervals': bands}, 'C')
     assert [row['offered'] for row in result] == [1, 0]
     assert all('C' in row['consoles'] for row in result)
+
+
+def test_continuacao_nao_aguarda_agente_em_uso(monkeypatch):
+    from app.services import sessions
+    r1 = dict(id='r1', game_id='g', starts_at=NOW - timedelta(hours=1), blocked_until=NOW + timedelta(minutes=10))
+    r2 = dict(id='r2', game_id='g', console_id='console', starts_at=NOW + timedelta(minutes=5),
+              ends_at=NOW + timedelta(minutes=35), blocked_until=NOW + timedelta(minutes=40))
+    class Result:
+        def __init__(self, row): self.row = row
+        def fetchone(self): return self.row
+    class Conn:
+        def execute(self, query, args):
+            if 'select * from reservations where id=' in query: return Result(r1)
+            if 'select * from reservations where user_id=' in query: return Result(r2)
+            if 'select id from consoles' in query:
+                assert 'skip locked' in query
+                return Result({'id': 'console'})
+            if 'pg_try_advisory_xact_lock' in query: return Result({'acquired': False})
+            pytest.fail('não deve aguardar o agente nem alterar a reserva')
+    monkeypatch.setattr(sessions.agent_capacity, 'for_console', lambda *args: 'agent')
+    assert sessions._continue_with_next(Conn(), dict(user_id='u', console_id='console', reservation_id='r1'), NOW) is None
+
+
+def test_worker_isola_sessoes_e_continua_apos_falha(monkeypatch):
+    from contextlib import contextmanager
+    from app import worker
+    events = []
+    class Result:
+        def fetchall(self): return [{'id': 'a'}, {'id': 'b'}, {'id': 'c'}]
+    class Conn:
+        def execute(self, *args): return Result()
+    @contextmanager
+    def transaction():
+        events.append('begin')
+        try:
+            yield Conn()
+        except Exception:
+            events.append('rollback')
+            raise
+        else:
+            events.append('commit')
+    def end(conn, now, **kwargs):
+        item = kwargs.get('session_id')
+        events.append(item or 'pendentes')
+        if item == 'b': raise RuntimeError('falha sintética')
+        return 1
+    monkeypatch.setattr(worker, 'tx', transaction)
+    monkeypatch.setattr(worker, '_end_expired_sessions', end)
+    monkeypatch.setattr(worker.preparation, 'notify_staff', lambda *args, **kwargs: events.append('alerta'))
+    assert worker._end_expired_sessions_isolated(NOW) == 3
+    assert events == ['begin', 'commit', 'begin', 'a', 'commit', 'begin', 'b', 'rollback', 'begin', 'alerta', 'commit',
+                      'begin', 'c', 'commit', 'begin', 'pendentes', 'commit']

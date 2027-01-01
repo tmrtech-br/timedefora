@@ -15,7 +15,7 @@ TZ = ZoneInfo('America/Fortaleza')
 def _load_engine(now: datetime, hours: list[dict], busy: list[tuple[datetime, datetime]],
                  *, rate_cents_per_minute: int = 10):
     source = Path(__file__).parents[1] / 'app/services/scheduling.py'
-    names = {'Slot', 'join_bonus', '_ceil_minute', '_within_hours', '_next_opening', '_clip_to_hours',
+    names = {'Slot', 'join_bonus', '_ceil_minute', '_within_hours', '_next_opening', '_clip_to_hours', '_subtract_intervals',
              '_first_free_start', 'earliest_in_window', '_today_bounds', 'find_slots', '_longest_free',
              'availability_summary', '_longest_free_from_data', '_materialize_availability', 'clear_availability_cache',
              '_now_status'}
@@ -37,6 +37,7 @@ def _load_engine(now: datetime, hours: list[dict], busy: list[tuple[datetime, da
     )
     ns = dict(
         copy=copy, threading=threading, time=_time,
+        agent_capacity=SimpleNamespace(runtime_busy=lambda *args: []),
         game_offerings=SimpleNamespace(offer_cache_key=lambda conn, game_id: ()),
         date=date, datetime=datetime, timedelta=timedelta, dataclass=dataclass,
         MAX_PRICE_CENTS=2_147_483_647, MINIMUM_BOOKING_MINUTES=10,

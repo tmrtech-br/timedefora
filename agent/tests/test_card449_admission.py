@@ -119,6 +119,7 @@ def test_n12_does_not_switch_if_reservation_races(monkeypatch):
     from consoleagent.config import N12Config
     clock = [10.0]
     class Slots:
+        capacity = 4
         def used(self): return 0
         def try_acquire(self, fps): return None
     class Track:

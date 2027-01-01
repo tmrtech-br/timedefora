@@ -389,6 +389,7 @@ class LiveBatch:
             'queue': queue,
             'rates': rates,
             'busy': agenda['busy'],
+            'agent_busy': agenda['agent_busy'],
             'blackouts': agenda['blackouts'],
             'maintenance_block': agenda['maintenance_block'],
         }
@@ -426,7 +427,8 @@ class LiveBatch:
                     windows[(a['console_id'], str(a['game_id']))].append(a)
                 last_end = max(last_end, a['ends_at'])
         # Um intervalo só, que cobre todas as janelas e `availability_summary` (a partir de `lead`).
-        low, high = not_before, last_end + timedelta(minutes=setup) + bonus
+        low = min(not_before, n + timedelta(minutes=int(st['scheduled_lead_minutes'])))
+        high = last_end + timedelta(minutes=setup) + bonus
         ids = list(eligible)
         busy, blackouts = self._busy(ids, low, high) if ids else (defaultdict(list), defaultdict(list))
         hours = self._hours(ids) if ids else defaultdict(list)
@@ -434,9 +436,10 @@ class LiveBatch:
         if block:
             for cid in ids:
                 busy[cid].append((block[0], high if block[1] is None else block[1]))
-        for cid, spans in (self._agent_busy(ids, low, high) if ids else {}).items():
+        agent_busy = self._agent_busy(ids, low, high) if ids else {}
+        for cid, spans in agent_busy.items():
             busy[cid].extend(spans)
-        return {'windows': windows, 'busy': {cid: sorted(spans) for cid, spans in busy.items()},
+        return {'windows': windows, 'busy': {cid: sorted(spans) for cid, spans in busy.items()}, 'agent_busy': agent_busy,
                 'blackouts': blackouts, 'maintenance_block': block, 'hours': hours,
                 'setup': setup, 'bonus': bonus, 'not_before': not_before}
 
