@@ -111,6 +111,7 @@ export default function OwnerHours({ consoles, selected, setSelected, onReviewCh
         <FieldHelp text="Ligue cada dia e informe a hora de abrir e de fechar." /></div>
       <p className="small muted" style={{ margin: 0 }}>O console só aceita reservas nesses horários (horário de Brasília), dentro dos períodos dos jogos.
         Sem nenhum dia marcado, vale o período inteiro de cada jogo.</p>
+      <p role="status" className="alert warn">O horário do seu console pode estar cheio por causa de outros consoles. Não há garantia de aluguel em todos os horários.</p>
       {data.data?.pending && <p className="small muted">{locked ? 'Os novos horários foram enviados para análise.' : 'Há horários salvos para enviar à análise.'} Os horários em vigor valem até a aprovação.</p>}
       {locked && <p className="small muted">Para editar, cancele o envio em Cadastro de console.</p>}
       <div className="owner-hours">

@@ -709,7 +709,15 @@ def agents(p: Principal = Depends(OPERATOR)):
                                     credential_hash is not null has_credential, outbound_token_enc is not null has_outbound_token
                              from console_agents order by name''')
         for row in rows:
-            row['occupancy'] = agent_capacity.report(conn, row['id'], row['max_simultaneous_consoles'])
+            row['occupancy'] = agent_capacity.report(conn, row['id'], row['max_simultaneous_consoles'], offers_only=True)
+            totals = one(conn, f'''select count(distinct c.id) as linked,
+                count(distinct s.id) filter (where s.status='active') as sessions
+                from consoles c left join console_connection_configs cfg on cfg.console_id=c.id
+                left join game_sessions s on s.console_id=c.id and s.status='active'
+                where c.deleted_at is null and c.status <> 'disabled'
+                and {agent_capacity.AGENT_OF_CONSOLE}=%s''', (row['id'],))
+            row['linked_consoles'] = totals['linked']
+            row['active_sessions'] = totals['sessions']
     return jsonable(rows)
 
 
@@ -734,18 +742,27 @@ def capacity_rejections(p: Principal = Depends(ADMIN)):
 @router.get('/owner-reviews/{cid}/agent-capacity')
 def review_agent_capacity(cid: uuid.UUID, p: Principal = Depends(ADMIN)):
     with tx() as conn:
-        if not one(conn, 'select id from consoles where id=%s and owner_user_id is not null and deleted_at is null', (cid,)):
+        candidate = one(conn, 'select id, code from consoles where id=%s and owner_user_id is not null and deleted_at is null', (cid,))
+        if not candidate:
             raise not_found()
         rows = all_(conn, 'select id, name, max_simultaneous_consoles from console_agents order by name')
         for row in rows:
             capacity = row['max_simultaneous_consoles']
-            before = agent_capacity.report(conn, row['id'], capacity)
+            before = agent_capacity.report(conn, row['id'], capacity, offers_only=True)
             row['peak'] = before['peak']
             now = timeutil.now()
             row['suggestions'] = agent_capacity.free_bands(before, now, now + timedelta(days=7))[:5]
-            projected = agent_capacity.report(conn, row['id'], capacity, candidate=cid)
+            projected = agent_capacity.report(conn, row['id'], capacity, candidate=cid, offers_only=True)
             row['projected_peak'] = projected['peak']
             row['conflicts'] = list(agent_capacity.added_conflicts(projected, before))
+            projected_offers = projected
+            row['candidate_bands'] = agent_capacity.candidate_offer_bands(projected_offers, candidate['code'])
+            row['worst_free'] = min((capacity - band['offered'] for band in row['candidate_bands']), default=None)
+            linked = one(conn, f'''select count(*) as count from consoles c
+                left join console_connection_configs cfg on cfg.console_id=c.id
+                where c.deleted_at is null and c.status <> 'disabled'
+                and {agent_capacity.AGENT_OF_CONSOLE}=%s''', (row['id'],))
+            row['linked_consoles'] = linked['count']
         return jsonable(rows)
 
 

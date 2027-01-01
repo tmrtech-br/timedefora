@@ -17,7 +17,7 @@ from ..core.errors import AppError, conflict, forbidden, not_found
 from ..gamebridge import AdapterError, get_adapter
 from ..gamebridge.contract import validate_command
 from .. import turn
-from . import agent_audit, capacity_compensation, console_power, direct_test, forced_end, legal, notifications, owner_settlements, preparation, scheduling, profile_guard
+from . import agent_audit, agent_capacity, capacity_compensation, console_power, direct_test, forced_end, legal, notifications, owner_settlements, preparation, scheduling, profile_guard
 from .consoles import console_ref
 from .settings_store import get_settings, require_enabled
 from .console_reconnect import (player_video_deadline, apply_console_status, resolve_console_outages, lock_session,
@@ -483,6 +483,11 @@ def _continue_with_next(conn, s: dict, n):
                 and get_settings(conn).get('ps5_psn_enabled') is not True):
             return None  # reversão drena a reserva atual sem admitir a sucessora
     r1 = conn.execute('select * from reservations where id=%s', (s['reservation_id'],)).fetchone()
+    # A reserva adquire console antes do agente; mantenha a mesma ordem aqui.
+    conn.execute('select id from consoles where id=%s for update', (s['console_id'],))
+    agent_id = agent_capacity.for_console(conn, s['console_id'])
+    if agent_id is not None:
+        agent_capacity.lock_agent(conn, agent_id)
     r2 = conn.execute('''select * from reservations where user_id=%s and console_id=%s and game_id=%s and id<>%s
                          and status='confirmed' and starts_at >= %s and starts_at <= %s
                          and not exists (select 1 from game_sessions x where x.reservation_id=reservations.id)
@@ -494,6 +499,13 @@ def _continue_with_next(conn, s: dict, n):
     if r1.get('player_count', 1) == 2 or r2.get('player_count', 1) == 2:
         return None  # Cada reserva multiplayer exige preparo e limpeza próprios.
     if r2['starts_at'] > n:                              # antecipa para agora (o intervalo do anterior já foi liberado)
+        try:
+            agent_capacity.require_runtime_slot(conn, r2['console_id'], n,
+                                                n + (r2['blocked_until'] - r2['starts_at']), exclude=r2['id'])
+        except AppError as error:
+            if error.code == 'agent_runtime_capacity':
+                return None
+            raise
         conn.execute('update reservations set starts_at=%s, ends_at=%s, blocked_until=%s where id=%s',
                      (n, n + (r2['ends_at'] - r2['starts_at']), n + (r2['blocked_until'] - r2['starts_at']), r2['id']))
     conn.execute('''insert into console_preparations(reservation_id, console_id, status, attempts, last_message, ready_at, created_at)

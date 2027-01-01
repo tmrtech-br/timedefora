@@ -36,6 +36,14 @@ def send_once(cfg: AgentConfig, client: httpx.Client | None = None, metrics=None
         r = client.post(f'{cfg.api_url}/agents/heartbeat', json=payload,
                         headers={'Authorization': f'Bearer {cfg.agent_token}'})
         if r.status_code == 200:
+            try:
+                body = r.json()
+                capacity = body.get('max_simultaneous_consoles') if isinstance(body, dict) else None
+                if type(capacity) is int and 1 <= capacity <= 2147483647:
+                    from .n12_slots import NVENC_SLOTS
+                    NVENC_SLOTS.set_capacity(capacity)
+            except ValueError:
+                log.warning('Heartbeat sem capacidade válida; mantendo último limite conhecido.')
             return True, 'ok'
         try:
             detail = r.json().get('detail') or r.text

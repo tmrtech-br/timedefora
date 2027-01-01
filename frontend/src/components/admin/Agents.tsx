@@ -15,7 +15,7 @@ import styles from './agents.module.css';
 
 const AGENT_STATUS: Record<string, string> = { online: 'online', offline: 'offline', degraded: 'instável', unknown: 'aguardando primeiro sinal' };
 
-const EMPTY_AGENT = { name: '', host_name: '', endpoint_url: '', location: '', is_simulated: false, max_simultaneous_consoles: '4' };
+const EMPTY_AGENT = { name: '', host_name: '', endpoint_url: '', location: '', is_simulated: false, max_simultaneous_consoles: '' };
 const EMPTY_CAPTURE = { agent_id: '', manufacturer: '', model: '', device_identifier: '', input_port: 'HDMI-1', supports_simultaneous_inputs: false };
 const EMPTY_CONTROL = { agent_id: '', adapter_type: 'usb_controller_interface', identifier: '', manufacturer: '', model: '', authorized: false };
 
@@ -280,8 +280,8 @@ function AgentCapacity({ value, id }: { value?: AgentOccupancy; id: string }) {
   if (!value) return null;
   const start = weekStart(week);
   return <details className={styles.capacitySection}>
-    <summary>Pico de uso: {value.peak}/{value.capacity} · Consoles vinculados: {value.consoles.length}</summary>
-    {value.peak > value.capacity && <p role="status">Agente acima da capacidade cadastrada.</p>}
+    <summary>Vagas por horário · pico de ofertas: {value.peak}/{value.capacity}</summary>
+    {value.peak > value.capacity && <p role="status">Há horários com mais ofertas do que a capacidade do agente.</p>}
     <ul>{value.consoles.map(console => <li key={console.id}>
       {console.code} · {console.name}{console.unrestricted_hours && ' · sem restrição semanal'}
     </li>)}</ul>
@@ -322,7 +322,7 @@ function AgentCapacity({ value, id }: { value?: AgentOccupancy; id: string }) {
           return <section key={startDay} className={styles.capacityDay}>
             <strong className={styles.capacityDayLabel}>{shortDay(startDay)}</strong>
             {bands.length ? <ul className={styles.capacityBands}>{bands.map(span => {
-              const full = span.consoles.length >= value.capacity;
+              const remaining = value.capacity - span.consoles.length;
               const starts = Math.max(Date.parse(span.starts_at), startDay);
               const ends = Math.min(Date.parse(span.ends_at), endDay);
               const fullDay = starts === startDay && ends === endDay;
@@ -332,7 +332,7 @@ function AgentCapacity({ value, id }: { value?: AgentOccupancy; id: string }) {
                 <span className={`muted ${styles.capacityConsoles}`}>{span.consoles.join(', ')}</span>
                 <span className={styles.capacityStatus}>
                   <span className="muted">{span.consoles.length}/{value.capacity}</span>
-                  {full && <span className={styles.capacityFull}>Cheia</span>}
+                  <span className={remaining <= 0 ? styles.capacityFull : undefined}>{remaining < 0 ? `Excesso de ${-remaining}` : remaining === 0 ? 'Lotado' : `${remaining} vaga(s)`}</span>
                 </span>
               </li>;
             })}</ul> : <span className={`small muted ${styles.capacityEmpty}`}>Sem ocupação</span>}
@@ -356,7 +356,7 @@ function AgentCapacity({ value, id }: { value?: AgentOccupancy; id: string }) {
                 <strong>{group.label}</strong>
                 <ul>{group.items.map((span) => <li key={`${span.starts_at}-${span.ends_at}`}>
                   <span className={styles.usageTime}>{usageRange(span.starts_at, span.ends_at)}</span>
-                  <span className={styles.usageGuaranteed} aria-label={`${span.guaranteed} ${span.guaranteed === 1 ? 'vaga garantida' : 'vagas garantidas'}`}>{span.guaranteed} {span.guaranteed === 1 ? 'vaga' : 'vagas'}</span>
+                  <span className={styles.usageGuaranteed}>{span.guaranteed} {span.guaranteed === 1 ? 'oferta' : 'ofertas'}</span>
                   <span className={`muted ${styles.usageConsoleNames}`}>{span.used_consoles.join(', ') || 'Nenhum'}</span>
                   <details className={styles.usageConsoleDetails}>
                     <summary>{span.used_consoles.length} {span.used_consoles.length === 1 ? 'console' : 'consoles'}</summary>
@@ -654,6 +654,11 @@ export default function Agents() {
   return (
     <div className="stack">
       <AdminHeader eyebrow="Consoles" title="Agentes locais e dispositivos" subtitle="PC ao lado dos consoles: captura, encode, stream e interfaces de controle." />
+      {agents.data && <div className="grid3">
+        <div className="card"><span className="small muted">Capacidade total · agentes online</span><h2>{agents.data.filter(a => a.status === 'online').reduce((sum, a) => sum + Number(a.max_simultaneous_consoles), 0)}</h2></div>
+        <div className="card"><span className="small muted">Sessões em uso agora</span><h2>{agents.data.reduce((sum, a) => sum + Number(a.active_sessions ?? 0), 0)}</h2></div>
+        <div className="card"><span className="small muted">Consoles vinculados ativos</span><h2>{agents.data.reduce((sum, a) => sum + Number(a.linked_consoles ?? 0), 0)}</h2></div>
+      </div>}
       {msg}
       {deletion.dialog}
       {selectedAgent && <AgentActions key={String(selectedAgent.row.id)} agent={agents.data?.find((agent) => agent.id === selectedAgent.row.id) ?? selectedAgent.row}
@@ -708,8 +713,17 @@ export default function Agents() {
             const occupancy = r.occupancy as AgentOccupancy | undefined;
             return occupancy ? `${occupancy.peak}/${occupancy.capacity}` : '—';
           }],
-          ['Consoles vinculados', r => String((r.occupancy as AgentOccupancy | undefined)?.consoles.length ?? '—')],
+          ['Consoles vinculados', r => String(r.linked_consoles ?? '—')],
+          ['Vaga de console', r => {
+            const available = Number(r.max_simultaneous_consoles) - Number(r.linked_consoles ?? 0);
+            return available > 0 ? `${available} vaga(s)` : available === 0 ? 'Nenhuma' : `Nenhuma; ${-available} além da capacidade`;
+          }],
           ['Último heartbeat', (r) => dateTime(r.last_heartbeat_at as string)], ['Ações', (r) => <DropdownActions label={`Ações de ${String(r.name)}`} actions={[{ id: 'manage', label: 'Gerenciar agente', execute: () => setSelectedAgent({ row: r }) }]} />]]} />
+        <p className="small muted">Vaga de console é a capacidade menos consoles vinculados ativos. As vagas por horário descontam os consoles que oferecem cada faixa.</p>
+        {agents.data?.map(agent => <article key={String(agent.id)} className="card"><h3>{String(agent.name)}</h3>
+          {Number(agent.linked_consoles) < Number(agent.max_simultaneous_consoles) && <p role="status">Até {Number(agent.max_simultaneous_consoles) - Number(agent.linked_consoles)} vaga(s) podem ficar ociosas por falta de consoles vinculados.</p>}
+          <AgentCapacity id={String(agent.id)} value={agent.occupancy as AgentOccupancy | undefined} />
+        </article>)}
       </section>
       <section className={`card stack ${styles.captureCard}`}>
         <div className={styles.captureHead}>

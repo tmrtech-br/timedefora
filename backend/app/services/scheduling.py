@@ -252,6 +252,22 @@ def _clip_to_hours(hours: list[dict], start: datetime, end: datetime) -> list[tu
     return out
 
 
+def _subtract_intervals(start, end, busy):
+    cursor = start
+    result = []
+    for a, b in sorted(busy):
+        if b <= cursor or a >= end:
+            continue
+        if a > cursor:
+            result.append((cursor, min(a, end)))
+        cursor = max(cursor, b)
+        if cursor >= end:
+            break
+    if cursor < end:
+        result.append((cursor, end))
+    return result
+
+
 def _next_opening(hours: list[dict], t: datetime, minutes: int) -> datetime | None:
     """Primeiro instante >= t em que cabe uma sessão de `minutes` dentro do horário de funcionamento."""
     lt = timeutil.local(t)
@@ -462,6 +478,7 @@ def explain_unavailable(conn, game_id, minutes: int, mode: str, start_at: dateti
     if start_at + timedelta(minutes=minutes) > today_end:
         return 'A reserva com horário fixo precisa terminar até o fim do dia atual (horário de Brasília).'
     reasons = []
+    agent_full = False
     for c in consoles:
         windows = conn.execute("""select starts_at, ends_at from console_game_assignments where console_id=%s and game_id=%s
                                   and status='active' and ends_at > %s order by starts_at""", (c['id'], game_id, n)).fetchall()
@@ -478,9 +495,14 @@ def explain_unavailable(conn, game_id, minutes: int, mode: str, start_at: dateti
         if not _within_hours(_hours(conn, c['id']), start_at, start_at + timedelta(minutes=minutes)):
             reasons.append('o horário está fora do funcionamento do console')
             continue
+        end = start_at + timedelta(minutes=minutes + setup) + join_bonus(st)
+        if any(a < end and b > start_at for a, b in agent_capacity.runtime_busy(conn, c['id'], start_at, end)):
+            agent_full = True
         free = earliest_in_window(conn, c['id'], start_at, w['ends_at'], minutes, setup, start_at)
         reasons.append(f'já existe outra reserva nesse horário (com {setup} min de preparação entre jogadores)'
                        + (f'; próximo horário livre: {_hm(free)}' if free else ''))
+    if agent_full:
+        return 'Horário cheio.' + (f' Próximo horário disponível: {_hm(queue[0].start)}.' if queue else '')
     msg = reasons[0] if reasons else 'o horário não está livre'
     return msg[0].upper() + msg[1:] + '.'
 
@@ -1345,8 +1367,10 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, targe
             end = min(window['ends_at'], today_end, c['operating_ends_at'] or today_end)
             # Card 509: o horário semanal do console também limita o que a tela anuncia.
             for a, b in _clip_to_hours(hours_by_console.get(c['id'], []), start, end):
-                if b - a >= timedelta(minutes=1):
-                    info['scheduled_windows'].append({'starts_at': a.isoformat(), 'ends_at': b.isoformat()})
+                busy = agent_capacity.runtime_busy(conn, c['id'], a, b)
+                for free_start, free_end in _subtract_intervals(a, b, busy):
+                    if free_end - free_start >= timedelta(minutes=1):
+                        info['scheduled_windows'].append({'starts_at': free_start.isoformat(), 'ends_at': free_end.isoformat()})
 
         raw_q = queue_by_console.get(c['id'], [])
         playing_seen = False
