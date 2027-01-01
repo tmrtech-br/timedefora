@@ -270,7 +270,7 @@ def test_obrigacao_ja_coberta_nao_bloqueia_outro_estorno_legitimo(world, freeze)
     from conftest import admin_api
 
     _, original = _falhou(world, freeze, 'card678_falha_coberta')
-    admin, _ = admin_api('card678_falha_coberta_admin')
+    admin, _ = admin_api('c678_coberta_adm')
     with tx() as conn:
         payment = one(conn, 'select * from payments where reservation_id=%s', (original,))
         obligation = insert(conn, 'refund_obligations', {'payment_id': payment['id'],
@@ -291,7 +291,7 @@ def test_superadmin_libera_incerteza_so_apos_conciliacao_sem_pendencia(world, fr
     from app.core import timeutil
 
     _, original = _falhou(world, freeze, 'card678_divergencia')
-    superadmin, _ = admin_api('card678_divergencia_admin')
+    superadmin, _ = admin_api('c678_diverge_adm')
     from app.services import stripe_gateway
     monkeypatch.setattr(stripe_gateway, 'confirm_no_active_reversal', lambda *args: True)
     with tx() as conn:
@@ -344,7 +344,7 @@ def test_legado_integral_e_tentativa_falha_vinculam_sem_duplicar(world, freeze):
     from conftest import admin_api
 
     _, original = _falhou(world, freeze, 'card678_legado_integral')
-    admin, _ = admin_api('card678_legado_integral_admin')
+    admin, _ = admin_api('c678_legacy_adm')
     with tx() as conn:
         payment = one(conn, 'select * from payments where reservation_id=%s', (original,))
         incident = insert(conn, 'service_incidents', {'reservation_id': original,
@@ -374,7 +374,7 @@ def test_resolucao_obrigacao_existente_registra_comprovante_sem_reenvio(world, f
     from conftest import admin_api
 
     _, original = _falhou(world, freeze, 'card678_obrigacao_paga')
-    admin, _ = admin_api('card678_obrigacao_paga_admin')
+    admin, _ = admin_api('c678_obrig_adm')
     with tx() as conn:
         payment = one(conn, 'select * from payments where reservation_id=%s', (original,))
         obligation = insert(conn, 'refund_obligations', {'payment_id': payment['id'], 'reservation_id': original,

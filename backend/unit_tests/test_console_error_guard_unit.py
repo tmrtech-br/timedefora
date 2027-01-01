@@ -280,7 +280,7 @@ def test_failure_offers_choices_without_automatic_refund(monkeypatch):
     monkeypatch.setattr(payments, '_request_refund', refund)
     sessions.end_session(conn, s, 'failure')
     sessions.incident.assert_called_once_with(conn, s)
-    monkeypatch.setattr(recovery, 'eligibility', lambda *a: dict(minutes=8, refund_cents=800))
+    monkeypatch.setattr(recovery, 'eligibility', lambda *a: dict(minutes=8, refund_cents=800, payment_id=None))
     monkeypatch.setattr(recovery, 'preparation_cleanup_pending', lambda *a: False)
     slot = SimpleNamespace(start=NOW+timedelta(hours=1), console_code='c', console_name='Console', console_id='c')
     game = dict(game_id='g', title='Jogo', slug='jogo', cover_url=None)
