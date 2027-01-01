@@ -157,7 +157,8 @@ def _template(conn, code: str, channel: str) -> dict | None:
     if code == 'streamer_review_held' and channel in ('email', 'in_app'):
         return _paragraph_notice('Comissão retida para análise', [
             'Uma comissão da reserva {codigo} está retida para análise. Motivo: {motivo}.',
-            'Prazo de análise: {prazo}, contado desde a retenção. Avisaremos o resultado.'], 'Acessar o site')
+            'Prazo de análise: até {prazo}, contado desde a retenção. Avisaremos o resultado.',
+            'Após o prazo, a liberação pode aguardar enquanto houver incidente, cancelamento ou remarcação em aberto.'], 'Acessar o site')
     if code == 'streamer_review_released' and channel in ('email', 'in_app'):
         return _paragraph_notice('Análise de comissão concluída', [
             'A análise da comissão da reserva {codigo} terminou: o valor foi liberado.',
@@ -455,6 +456,19 @@ def process_deliveries(limit: int = 50, only_id: str | None = None) -> dict:
                 if not current:
                     continue
                 if accepted_at is None and pid is None:
+                    if current['event_code'] == 'streamer_review_held':
+                        closed = conn.execute("""select 1 from streamer_review_history e
+                            join streamer_review_holds h on h.id=e.hold_id
+                            where %s='streamer_review:'||e.id::text||':email' and
+                            (h.ended_at is not null or (e.event='held' and exists
+                              (select 1 from streamer_review_history x where x.hold_id=h.id and x.event='reason_changed'))
+                             or (e.event='reason_changed' and e.id<>(select x.id from streamer_review_history x
+                               where x.hold_id=h.id and x.event='reason_changed'
+                               order by x.occurred_at desc, x.id desc limit 1)))""",
+                            (current['dedupe_key'],)).fetchone()
+                        if closed:
+                            conn.execute("update notification_deliveries set status='skipped' where id=%s", (r['id'],))
+                            continue
                     t = _template(conn, r['template_code'], 'email')
                     if not t:
                         raise EmailSendError('Template ausente')

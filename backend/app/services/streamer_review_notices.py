@@ -1,11 +1,13 @@
 """Avisos de análise de comissão, derivados do histórico transacional da retenção."""
+import logging
 from psycopg.types.json import Jsonb
 
 from ..config import settings
 from ..core import timeutil
-from ..core.db import all_, audit_event, tx
+from ..core.db import all_, audit_event, isolated_savepoint, tx
 from . import notifications, streamer_commissions
 
+log = logging.getLogger('locaplay.streamer_review_notices')
 _CATEGORIES = {
     'open_incident': 'incidente técnico em análise',
     'pending_cancellation': 'cancelamento ou estorno em análise',
@@ -17,14 +19,26 @@ _CATEGORIES = {
     'session_end_review': 'análise operacional da sessão',
     'missing_payment': 'análise operacional do pagamento',
 }
+_RESULTS = {
+    'open_incident': 'incidente técnico na sessão',
+    'pending_cancellation': 'cancelamento ou estorno do pagamento',
+    'chargeback': 'pagamento contestado ou estornado',
+    'provider_reversal': 'pagamento contestado ou estornado',
+    'failed_refund': 'situação da devolução do pagamento',
+    'awaiting_replacement': 'remarcação da sessão',
+    'replacement_not_delivered': 'sessão remarcada não realizada',
+    'session_end_review': 'encerramento da sessão',
+    'missing_payment': 'pagamento não identificado ou não aprovado',
+}
 _GENERIC = 'análise pela equipe'
+_RESULT_GENERIC = 'decisão da equipe após análise; peça o detalhamento ao suporte'
 _LINK = '/streamer'
 
 
-def _category(reason, *, code=False):
+def _category(reason, *, code=False, result=False):
     if not code:
         reason = next((key for key, message in streamer_commissions.CAUSE_MESSAGES.items() if message == reason), None)
-    return _CATEGORIES.get(reason, _GENERIC)
+    return (_RESULTS if result else _CATEGORIES).get(reason, _RESULT_GENERIC if result else _GENERIC)
 
 
 def _deadline(row):
@@ -35,19 +49,79 @@ def _deadline(row):
             else f'{count} dias corridos')
 
 
+def _queue(conn, row):
+    # A exclusão/desvinculação trava streamers antes de apagar os dados. Não aguarde uma trava
+    # enquanto segura o histórico: pule e releia o cadastro no próximo ciclo.
+    hold = conn.execute('select ended_at from streamer_review_holds where id=%s for share skip locked',
+                        (row['hold_id'],)).fetchone()
+    if not hold or (row['event'] != 'closed' and hold['ended_at'] is not None):
+        return False
+    commission = conn.execute('select hold_reason from streamer_commissions where id=%s for share skip locked',
+                              (row['commission_id'],)).fetchone()
+    if not commission:
+        return False
+    if row['event'] != 'closed':
+        row['current_reason'] = commission['hold_reason']
+    streamer = conn.execute('select user_id,email from streamers where id=%s for share skip locked',
+                            (row['streamer_id'],)).fetchone()
+    if not streamer:
+        return False
+    user_id = streamer['user_id']
+    user = conn.execute('select status from users where id=%s', (user_id,)).fetchone() if user_id else None
+    if user_id and (not user or user['status'] == 'deleted'):
+        return False
+    code = ('streamer_review_held' if row['event'] != 'closed' else
+            'streamer_review_rejected' if row['status'] == 'rejected' else
+            'streamer_review_cancelled' if row['status'] == 'cancelled' else 'streamer_review_released')
+    reason = (_category(row['rejection_cause'], code=True, result=True) if row['status'] == 'rejected' else
+              _category(row['current_reason'], result=row['status'] == 'cancelled'))
+    base = {'nome_usuario': 'streamer', 'site': settings.frontend_url, 'codigo': row['code'],
+            'motivo': reason, 'prazo': _deadline(row), 'link': settings.frontend_url.rstrip('/') + _LINK}
+    key = f"streamer_review:{row['id']}"
+    queued = []
+    if streamer['email'] and streamer['email'].strip():
+        added = conn.execute("""insert into notification_deliveries(user_id,channel,event_code,template_code,
+            dedupe_key,to_address,payload,next_attempt_at) values (%s,'email',%s,%s,%s,%s,%s,%s)
+            on conflict (dedupe_key) do nothing returning id""", (user_id, code, code, key + ':email',
+            streamer['email'], Jsonb(base), timeutil.now())).fetchone()
+        if added:
+            queued.append('email')
+    if user_id:
+        template = notifications._template(conn, code, 'in_app')
+        added = conn.execute("""insert into notifications(user_id,event_code,title,body,link,dedupe_key)
+            values (%s,%s,%s,%s,%s,%s) on conflict (dedupe_key) do nothing returning id""",
+            (user_id, code, notifications.render(template['subject'], base, False),
+             notifications.render(template['body_text'], base, False), _LINK,
+             key + ':in_app:' + str(user_id))).fetchone()
+        if added:
+            queued.append('in_app')
+    if queued:
+        audit_event(conn, 'streamer.commission_review_notice', 'streamer_review_holds', row['hold_id'],
+                    details={'event_id': str(row['id']), 'channels': queued})
+    return bool(queued)
+
+
 def run(limit: int = 50) -> int:
-    """Reprocessa histórico até enfileirar cada canal elegível; nunca envia dentro da transação."""
+    """Reprocessa o histórico; uma falha reverte só seu aviso e os demais continuam."""
     with tx() as conn:
-        rows = all_(conn, """select e.id, e.event, e.status, h.id hold_id, h.initial_reason,
+        rows = all_(conn, """select e.id, e.event, e.status, h.id hold_id, c.id commission_id, c.streamer_id,
+             case when h.ended_at is null then c.hold_reason else
+               coalesce(e.reason, (select x.reason from streamer_review_history x where x.hold_id=h.id
+                         and x.event='reason_changed' order by x.occurred_at desc,x.id desc limit 1),h.initial_reason)
+             end current_reason,
              h.original_basis, h.original_days, h.original_external_days, h.original_day_type,
-             h.original_external_day_type, s.user_id, s.email, r.code,
+             h.original_external_day_type, r.code,
              (select d.decided_cause from streamer_commission_decisions d
-              where d.commission_id=c.id and d.action='reject' order by d.created_at desc, d.id desc limit 1) rejection_cause,
-             u.status user_status
+              where d.commission_id=c.id and d.action='reject' order by d.created_at desc, d.id desc limit 1) rejection_cause
           from streamer_review_history e join streamer_review_holds h on h.id=e.hold_id
           join streamer_commissions c on c.id=h.commission_id join streamers s on s.id=c.streamer_id
           join reservations r on r.id=c.reservation_id left join users u on u.id=s.user_id
-          where (e.event='held' or (e.event='closed' and e.status in ('eligible','paid','rejected','cancelled')))
+          where ((e.event='held' and h.ended_at is null and not exists
+                   (select 1 from streamer_review_history x where x.hold_id=h.id and x.event='reason_changed')) or
+                 (e.event='reason_changed' and h.ended_at is null and
+                  e.id=(select x.id from streamer_review_history x where x.hold_id=h.id and x.event='reason_changed'
+                        order by x.occurred_at desc, x.id desc limit 1)) or
+                 (e.event='closed' and e.status in ('eligible','paid','rejected','cancelled')))
           and ((s.email is not null and btrim(s.email)<>'' and (s.user_id is null or u.status<>'deleted') and not exists
               (select 1 from notification_deliveries n where n.dedupe_key='streamer_review:'||e.id::text||':email'))
             or (s.user_id is not null and u.status<>'deleted' and not exists
@@ -56,32 +130,9 @@ def run(limit: int = 50) -> int:
           limit %s for update of e skip locked""", (limit,))
         count = 0
         for row in rows:
-            code = ('streamer_review_held' if row['event'] == 'held' else
-                    'streamer_review_rejected' if row['status'] == 'rejected' else
-                    'streamer_review_cancelled' if row['status'] == 'cancelled' else 'streamer_review_released')
-            reason = _category(row['rejection_cause'], code=True) if row['status'] == 'rejected' else _category(row['initial_reason'])
-            base = {'nome_usuario': 'streamer', 'site': settings.frontend_url, 'codigo': row['code'],
-                    'motivo': reason, 'prazo': _deadline(row), 'link': settings.frontend_url.rstrip('/') + _LINK}
-            key = f"streamer_review:{row['id']}"
-            queued = []
-            if row['email'] and (not row['user_id'] or row['user_status'] != 'deleted'):
-                added = conn.execute("""insert into notification_deliveries(user_id,channel,event_code,template_code,
-                    dedupe_key,to_address,payload,next_attempt_at) values (%s,'email',%s,%s,%s,%s,%s,%s)
-                    on conflict (dedupe_key) do nothing returning id""", (row['user_id'], code, code, key + ':email',
-                    row['email'], Jsonb(base), timeutil.now())).fetchone()
-                if added:
-                    queued.append('email')
-            if row['user_id'] and row['user_status'] != 'deleted':
-                template = notifications._template(conn, code, 'in_app')
-                added = conn.execute("""insert into notifications(user_id,event_code,title,body,link,dedupe_key)
-                    values (%s,%s,%s,%s,%s,%s) on conflict (dedupe_key) do nothing returning id""",
-                    (row['user_id'], code, notifications.render(template['subject'], base, False),
-                     notifications.render(template['body_text'], base, False), _LINK,
-                     key + ':in_app:' + str(row['user_id']))).fetchone()
-                if added:
-                    queued.append('in_app')
-            if queued:
-                audit_event(conn, 'streamer.commission_review_notice', 'streamer_review_holds', row['hold_id'],
-                            details={'event_id': str(row['id']), 'channels': queued})
-                count += 1
+            try:
+                with isolated_savepoint(conn):
+                    count += int(_queue(conn, row))
+            except Exception as exc:
+                log.warning('Falha ao enfileirar aviso de análise %s (%s)', row['id'], type(exc).__name__)
         return count
