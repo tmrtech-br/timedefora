@@ -154,6 +154,22 @@ def _paragraph_notice(subject: str, paragraphs: list[str], label: str, *, text_p
 
 
 def _template(conn, code: str, channel: str) -> dict | None:
+    if code == 'streamer_review_held' and channel in ('email', 'in_app'):
+        return _paragraph_notice('Comissão retida para análise', [
+            'Uma comissão da reserva {codigo} está retida para análise. Motivo: {motivo}.',
+            'Prazo de análise: {prazo}, contado desde a retenção. Avisaremos o resultado.'], 'Acessar o site')
+    if code == 'streamer_review_released' and channel in ('email', 'in_app'):
+        return _paragraph_notice('Análise de comissão concluída', [
+            'A análise da comissão da reserva {codigo} terminou: o valor foi liberado.',
+            'O recebimento continua sujeito às condições do repasse.'], 'Acessar o site')
+    if code == 'streamer_review_rejected' and channel in ('email', 'in_app'):
+        return _paragraph_notice('Análise de comissão concluída', [
+            'A análise da comissão da reserva {codigo} terminou: a comissão foi rejeitada.',
+            'Fundamento: {motivo}. Se precisar de esclarecimentos, procure o suporte.'], 'Acessar o site')
+    if code == 'streamer_review_cancelled' and channel in ('email', 'in_app'):
+        return _paragraph_notice('Análise de comissão concluída', [
+            'A análise da comissão da reserva {codigo} terminou: a comissão foi cancelada.',
+            'Motivo da análise: {motivo}. Se precisar de esclarecimentos, procure o suporte.'], 'Acessar o site')
     if code == 'multiplayer_preparation_failed' and channel in ('email', 'in_app'):
         return _paragraph_notice('Reserva multiplayer indisponível', [
             'O console da reserva {codigo} não ficou pronto. Seu tempo não foi consumido.',

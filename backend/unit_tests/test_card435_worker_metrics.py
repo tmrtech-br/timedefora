@@ -58,6 +58,7 @@ def _stub_worker_tick(monkeypatch, *, order=None):
     monkeypatch.setattr(worker, '_session_warnings', record('session_warnings', None))
     monkeypatch.setattr(worker, '_console_health', record('console_health', None))
     monkeypatch.setattr(worker.notifications, 'process_deliveries', record('emails', 0))
+    monkeypatch.setattr(worker.streamer_review_notices, 'run', record('streamer_review_notices', 0))
     monkeypatch.setattr(worker.payments, 'dispatch_refunds', record('refunds_dispatched', 0))
     monkeypatch.setattr(worker.payments, 'reconcile_pending', record('reconcile_pending', 0))
     monkeypatch.setattr(worker.support_attachments, 'purge_expired', record('support_attachments_purge', 0))
@@ -82,6 +83,7 @@ def test_worker_measures_every_step_and_preserves_order(monkeypatch):
         'preparation_cleanup', 'prepare_upcoming', 'start_due_sessions',
         'recompute_queue', 'payouts', 'reminders', 'console_health', 'emails',
         'refunds_dispatched', 'reconcile_pending', 'psn_operations_reconcile',
+        'streamer_review_notices',
         'support_attachments_purge', 'ai_chat_purge', 'ai_auto_reply',
         'account_deletion_cleanup', 'access_records_purge', 'title_catalog',
     }
