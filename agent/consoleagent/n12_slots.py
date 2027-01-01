@@ -38,7 +38,15 @@ class NvencSlots:
 
     @property
     def capacity(self):
-        return self._capacity
+        with self._lock:
+            return self._capacity
+
+    def set_capacity(self, capacity):
+        """Atualiza o teto sem interromper reservas já ativas."""
+        if type(capacity) is not int or capacity < 1:
+            raise ValueError('capacidade deve ser inteira e positiva')
+        with self._lock:
+            self._capacity = capacity
 
     def has_free(self):
         with self._lock:
