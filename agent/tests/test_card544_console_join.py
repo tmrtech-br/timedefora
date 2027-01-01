@@ -264,8 +264,8 @@ def test_claim_carries_actual_reservation_limit(monkeypatch):
     prep = {'id': 'p1', 'status': 'pending', 'attempts': 0, 'last_message': ''}
     class Connection:
         def execute(self, sql, args=()):
-            if 'select console_id from reservations' in sql:
-                row = {'console_id': 'c1'}
+            if 'select console_id, rescheduled_from from reservations' in sql:
+                row = {'console_id': 'c1', 'rescheduled_from': None}
             elif 'select * from reservations' in sql:
                 row = reservation
             elif 'returning attempts' in sql:

@@ -1,5 +1,6 @@
 """Card 475: estorno total com partida conectada encerra a sessão após 1 minuto."""
 from datetime import timedelta
+from uuid import uuid4
 
 import pytest
 
@@ -182,7 +183,9 @@ def test_recusa_do_provedor_nao_agenda_e_nova_tentativa_agenda(world, freeze, mo
     worker.tick()
     assert _sessao(rid)['status'] == 'active'
     monkeypatch.setattr(payments, 'get_provider', real)
-    assert _estorna(adm, p).status_code == 200            # confirmado: agora agenda
+    assert _estorna(adm, p).status_code == 409  # sem vínculo explícito, a tentativa é ambígua
+    retry = _estorna(adm, p, obligation_id=r.json()['obligation_id'], intent_id=str(uuid4()))
+    assert retry.status_code == 200 and retry.json()['status'] == 'completed', retry.text
     assert _sessao(rid)['forced_end_at'] == _seg(121)
 
 

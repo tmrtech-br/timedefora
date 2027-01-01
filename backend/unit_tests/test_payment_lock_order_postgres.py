@@ -55,8 +55,9 @@ def postgres():
                 create table refunds (
                     id uuid primary key, payment_id uuid references payments, status text,
                     amount_cents integer, requested_by uuid, reason text, attempt_until timestamptz,
-                    provider_refund_id text, completed_at timestamptz, error text
+                    provider_refund_id text, completed_at timestamptz, error text, obligation_id uuid, legacy_uncertain boolean default true
                 );
+                create table refund_obligation_resolutions (payment_id uuid, provider_evidence text, obligation_id uuid);
                 create table game_sessions (reservation_id uuid, status text, first_connected_at timestamptz);
                 create table reservation_holds (reservation_id uuid, released_at timestamptz, release_reason text);
                 create table coupon_redemptions (reservation_id uuid, status text, streamer_id uuid, streamer_share_bps integer);

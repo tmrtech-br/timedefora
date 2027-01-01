@@ -42,7 +42,7 @@ class Database(unittest.TestCase):
                 create table consoles(id uuid primary key,physical_device_id uuid references physical_console_devices,
                     platform_id uuid not null references platforms,deleted_at timestamptz);
                 create table reservations(id uuid primary key,user_id uuid references users,
-                    console_id uuid references consoles,game_id uuid,mode text,status text,starts_at timestamptz,ends_at timestamptz);
+                    console_id uuid references consoles,game_id uuid,mode text,status text,starts_at timestamptz,ends_at timestamptz, rescheduled_from uuid references reservations);
                 create table game_sessions(id uuid primary key,reservation_id uuid references reservations,
                     user_id uuid references users,console_id uuid references consoles,status text,
                     contract_starts_at timestamptz,contract_ends_at timestamptz,console_video_generation int);

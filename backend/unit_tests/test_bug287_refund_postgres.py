@@ -67,7 +67,7 @@ def financial(postgres, monkeypatch):
         payment = conn.execute('select * from payments where id=%s for update', (pid,)).fetchone()
         rf = conn.execute('''insert into refunds (id,payment_id,status,amount_cents,reason)
             values (%s,%s,'processing',%s,'BUG287') returning *''', (uuid4(), pid, amount)).fetchone()
-        payments._finish_refund(conn, reservation, payment, rf, 'simulated')
+        payments._finish_refund(conn, reservation, payment, rf, f"simulated-{rf['id']}")
 
     return SimpleNamespace(monitor=monitor, transaction=transaction, finish=finish,
                            rid=rid, pid=pid, stid=stid, poid=poid, uid=uid, audits=audits)

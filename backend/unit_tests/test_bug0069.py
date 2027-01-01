@@ -11,7 +11,7 @@ import pytest
 def test_finish_preserves_cloud_quarantine_and_claim_does_not_resubmit(monkeypatch, deadline_expired):
     now = datetime(2026, 12, 3, 18, tzinfo=timezone.utc)
     until = now + timedelta(minutes=10)
-    r = dict(id='r', code='R', console_id='c', status='confirmed', starts_at=now, game_id='g')
+    r = dict(id='r', code='R', console_id='c', status='confirmed', starts_at=now, game_id='g', rescheduled_from=None)
     p = dict(id='p', status='pending', last_message='', attempt_until=None)
     writes = []
     notices = []

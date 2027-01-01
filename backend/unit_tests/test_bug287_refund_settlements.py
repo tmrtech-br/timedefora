@@ -59,7 +59,7 @@ def test_finish_refund_refreshes_after_completed_write(monkeypatch):
 
     def execute(query, args):
         queries.append(query)
-        return SimpleNamespace(fetchone=lambda: {'s': 300})
+        return SimpleNamespace(fetchone=lambda: None if 'refund_obligation_resolutions' in query else {'s': 300})
 
     def refresh(conn, rid):
         assert rid == 'r'
@@ -100,3 +100,19 @@ def test_dispatch_revalidates_locked_settlement_before_provider(monkeypatch, set
     owner_payouts.dispatch(SimpleNamespace(execute=execute))
     assert calls == []
     assert reconciled[-1] == dict(settlement_id='st')
+
+
+def test_finish_refund_duplicate_confirmation_is_held_and_alerts(monkeypatch):
+    queries, notices = [], []
+    def execute(query, args=None):
+        queries.append(query)
+        return SimpleNamespace(fetchone=lambda: {'exists': 1} if 'refund_obligation_resolutions' in query else None)
+    monkeypatch.setattr(payments, 'audit_event', lambda *a, **kw: None)
+    monkeypatch.setattr(payments.preparation, 'notify_staff', lambda *a, **kw: notices.append(a))
+    result = payments._finish_refund(SimpleNamespace(execute=execute),
+        dict(id='r', code='R'), dict(id='p'),
+        dict(id='rf', amount_cents=700, requested_by=None, reason='teste', obligation_id='ob'), 'duplicado')
+    assert result['status'] == 'processing'
+    assert any("attempt_until=null" in q for q in queries)
+    assert not any("update refunds set status='completed'" in q for q in queries)
+    assert len(notices) == 1
