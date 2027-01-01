@@ -1,5 +1,5 @@
 'use client';
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import DateFilter from '@/components/DateFilter';
 import { Alert, Field, Modal, Switch } from '@/components/ui';
@@ -470,8 +470,17 @@ function ExpiredCommissions({ onChanged }: { onChanged: () => void }) {
 }
 
 export default function Streamers() {
-  const [tab, setTab] = useState<'partners' | 'applications'>(useSearchParams()?.get('aba') === 'candidaturas' ? 'applications' : 'partners');
+  const aba = useSearchParams()?.get('aba');
+  const [tab, setTab] = useState<'partners' | 'applications'>(aba === 'candidaturas' ? 'applications' : 'partners');
   const applications = useApi<Application[]>('/admin/streamers/applications');
+  // Card 685: o aviso em janela pode ser clicado com esta tela já aberta; troca de aba e busca a candidatura nova.
+  const reloadApplications = applications.reload;
+  const firstAba = useRef(aba);
+  useEffect(() => {
+    if (firstAba.current === aba) return;
+    firstAba.current = aba;
+    if (aba === 'candidaturas') { setTab('applications'); void reloadApplications(); }
+  }, [aba, reloadApplications]);
   const [only, setOnly] = useState('');
   const [status, setStatus] = useState('');
   const all = useApi<Listing>('/admin/streamers');

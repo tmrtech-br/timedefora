@@ -1,4 +1,4 @@
-"""Card 501: avisos em popup para admin e superadmin (incidente, console e jogo para aprovar).
+"""Card 501: avisos em popup para admin e superadmin (incidente, console e jogo para aprovar, candidatura).
 
 O painel consulta a cada 30 s só o que apareceu depois do cursor da consulta anterior. É uma única
 ida ao banco (o parâmetro vem na mesma consulta) e, sem novidade, a resposta tem poucos bytes.
@@ -12,6 +12,7 @@ from ..core import timeutil
 from ..core.db import one, tx
 from ..core.deps import Principal, require_role
 from ..core.permissions import is_allowed, menu_key
+from ..services.streamer_applications import QUEUE_LINK, can_open_queue
 from .common import jsonable
 
 router = APIRouter(prefix='/admin', tags=['admin'])
@@ -57,6 +58,13 @@ SOURCES = {
           and c.owner_user_id is not null and c.deleted_at is null and g.deleted_at is null"""],
 }
 
+# Card 685: só candidatura confirmada e nova (duplicada automática fica de fora). Nada do candidato é lido.
+# A permissão é a mesma da fila, por isso fica fora de SOURCES (não depende só de um menu).
+STREAMER_SOURCE = """
+        select 'streamer_application', s.id::text, s.email_confirmed_at, null::text, null::text, null::text
+        from streamer_applications s
+        where s.status='new' and not s.duplicate_auto and s.email_confirmed_at > %(since)s"""
+
 
 def _alert(row: dict) -> dict:
     kind, a, b = row['kind'], row['a'], row['b']
@@ -65,6 +73,8 @@ def _alert(row: dict) -> dict:
         text = INCIDENT_KINDS.get(a, 'Ocorrência') + (f' em {b}' if b else '')
     elif kind == 'console':
         title, link, text = 'Console para aprovar', f'/admin/aprovacoes?{row["ref"]}', a
+    elif kind == 'streamer_application':
+        title, link, text = 'Nova candidatura de streamer', QUEUE_LINK, 'Aguardando análise.'
     else:
         title, link, text = 'Jogo para aprovar', f'/admin/aprovacoes?{row["ref"]}', f'{a} em {b}'
     return {'id': f'{kind}:{row["key"]}', 'kind': kind, 'title': title, 'text': text, 'link': link, 'at': row['at']}
@@ -80,6 +90,8 @@ def popup_alerts(since: AwareDatetime | None = Query(None), p: Principal = Depen
         for section, queries in SOURCES.items():
             if p.has('superadmin') or is_allowed(p.permissions, menu_key(section)):
                 parts.extend(queries)
+        if can_open_queue(p.permissions, p.has('superadmin')):
+            parts.append(STREAMER_SOURCE)
     items = (f"""(select coalesce(jsonb_agg(x order by x."at"), '[]'::jsonb)
                   from (select * from ({' union all '.join(parts)}) u(kind, "key", "at", a, b, ref)
                         order by "at" desc limit {LIMIT}) x)"""
