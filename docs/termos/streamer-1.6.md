@@ -1,4 +1,4 @@
-Este termo regula a parceria de divulgação por cupom entre você ('Streamer') e a plataforma Time de Fora, operada por {empresa}{empresa_documento}{empresa_endereco} ('Plataforma'). O aceite é registrado com a sua conta, a versão deste texto, data, hora e IP. Dúvidas: suporte@timedefora.com.br. A parceria é exclusiva para pessoas com 18 anos ou mais.
+Este termo regula a parceria de divulgação por cupom entre você ('Streamer') e a plataforma Time de Fora, operada por {empresa}{empresa_documento}{empresa_endereco} ('Plataforma'). O aceite é registrado com a sua conta, a versão deste texto, data, hora e IP. Dúvidas: {email_suporte}. A parceria é exclusiva para pessoas com 18 anos ou mais.
 
 ## 1. Quando a comissão é devida
 
@@ -8,19 +8,21 @@ Este termo regula a parceria de divulgação por cupom entre você ('Streamer') 
 
 1.3. Não há comissão quando o jogador recebe o valor de volta por inteiro ou quando o incidente que gerou a devolução é de responsabilidade do próprio jogador e o valor lhe é devolvido.
 
+1.4. Quando uma falha do console daquela sessão ou uma falha da Plataforma impedir o uso, o valor é devolvido ao jogador ou a sessão é remarcada sem novo pagamento. Não há comissão sobre o que for devolvido; na remarcação, a comissão fica retida até a nova sessão e é apurada conforme o que acontecer nela. Na dúvida sobre a falha ter impedido o uso, o valor fica retido para análise (cláusula 3), sem devolução automática.
+
+1.5. Quando o próprio jogador cancela a compra antes de se conectar e o cancelamento é aprovado automaticamente, não há comissão, inclusive sobre a parte do valor que não for devolvida a ele.
+
 ## 2. Não comparecimento do jogador (no-show)
 
-2.1. Se o jogador não comparecer sem ter usado a compra e a Plataforma retiver o valor integral da venda, você recebe 50% da comissão que receberia se a sessão tivesse ocorrido. Se qualquer parte do valor for devolvida ao jogador, a comissão é calculada proporcionalmente sobre a parte retida, no mesmo percentual de 50%. Frações de centavo são desprezadas e ficam com a Plataforma. A regra se aplica a ausências encerradas após sua publicação.
-
-2.2. Esta regra é exibida com destaque no cadastro do streamer, antes do aceite.
+2.1. Há não comparecimento quando a sessão é encerrada sem o jogador ter se conectado e sem falha do console ou da Plataforma que tenha impedido o uso; havendo dúvida sobre isso, a comissão fica retida para análise (cláusulas 1.4 e 3). Se o jogador não comparecer sem ter usado a compra e a Plataforma retiver o valor integral da venda, você recebe 50% da comissão que receberia se a sessão tivesse ocorrido. Se qualquer parte do valor for devolvida ao jogador, a comissão é calculada proporcionalmente sobre a parte retida, no mesmo percentual de 50%. Frações de centavo são desprezadas e ficam com a Plataforma. A regra se aplica a ausências encerradas após sua publicação.
 
 ## 3. Retenção para análise — com prazo
 
-3.1. Enquanto houver incidente aberto ou sem responsabilidade definida, cancelamento ou estorno em andamento, contestação do pagamento ou sessão encerrada fora do normal, o valor pode ficar retido para análise da equipe.
+3.1. Enquanto houver incidente aberto ou sem responsabilidade definida, cancelamento ou estorno em andamento, contestação do pagamento, remarcação pendente ou não realizada ou sessão encerrada fora do normal, o valor pode ficar retido para análise da equipe.
 
 3.2. A análise é concluída em até 10 dias úteis da retenção — ou em até 30 dias corridos quando depender de contestação bancária ou de estorno junto ao intermediador. Você é avisado da retenção, do motivo e, ao final, do resultado: liberação ou rejeição fundamentada.
 
-3.3. Vencido o prazo sem conclusão por causa nossa, o valor é liberado no repasse seguinte, sem prejuízo de compensação posterior itemizada se a análise concluir pela rejeição.
+3.3. Vencido o prazo sem conclusão por causa nossa, o valor é liberado no repasse seguinte, salvo enquanto houver incidente, cancelamento ou remarcação em aberto, e sem prejuízo de compensação posterior itemizada se a análise concluir pela rejeição.
 
 ## 4. Cupom em console próprio
 
@@ -30,13 +32,13 @@ Este termo regula a parceria de divulgação por cupom entre você ('Streamer') 
 
 5.1. {prazo_streamer}
 
-Este prazo se aplica a novas vendas após o aceite deste termo. O envio é feito no repasse semanal, pelo intermediador ativo em operação real para a sua conta (Stripe, quando ativo em operação real) ou por Pix à chave cadastrada.
+Este prazo se aplica a novas vendas após o aceite deste termo. O repasse é semanal ({dia_repasse_stripe}, às {hora_repasse_stripe}h, horário de Brasília), pelo intermediador ativo em operação real para a sua conta (Stripe, quando ativo em operação real) ou por Pix à chave cadastrada. Hoje o Pix é enviado manualmente pela equipe, e o Stripe funciona em ambiente de teste, sem movimentar dinheiro real.
 
 5.2. Percentual, prazo e meio vigentes no momento da venda valem para aquela venda; alterações posteriores não modificam vendas já realizadas.
 
-5.3. Compensação de dívida ou de repasse revertido só ocorre com aviso prévio itemizado (motivo, valor e venda de origem) e prazo de 5 dias úteis para contestação. O extrato mostra cada desconto separadamente.
+5.3. Valores podem ser descontados para compensar dívidas ou repasses revertidos, inclusive no repasse seguinte. Quando houver abatimento no repasse pelo Stripe, o valor abatido aparece no extrato.
 
-5.4. A Plataforma pode alterar o dia ou a hora do repasse semanal com aviso prévio de 7 dias, sem atrasar valor já vencido na data da mudança.
+5.4. A Plataforma pode alterar o dia ou a hora do repasse semanal. A alteração vale de imediato e o novo dia e hora passam a aparecer neste termo.
 
 ## 6. Para receber — cadastro, retenção e crédito reclamável
 
