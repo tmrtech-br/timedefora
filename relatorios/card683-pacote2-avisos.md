@@ -16,3 +16,5 @@ O histórico de retenção é a fonte durável; o worker enfileira os avisos por
 
 O prazo é informado como quantidade de dias úteis ou corridos fotografada no início da retenção. Não se calcula data final neste pacote: a migração 153 fotografa os feriados que existiam na abertura e uma lista vazia não comprova ausência de feriados. Não foi consultada nem alterada configuração de ambiente operacional; o cálculo e a correção auditada de calendários incompletos dependem de decisão posterior.
 Quando o estado final é cancelado, o aviso informa o cancelamento e a categoria da análise; liberação, rejeição e cancelamento não são tratados como pagamento.
+
+Para o pacote de cálculo: avaliar e corrigir a classificação de `provider_reversal` e `failed_refund` para o prazo de 30 dias corridos, conforme orientação do coordenador; este pacote não altera a regra ou o prazo original registrado.

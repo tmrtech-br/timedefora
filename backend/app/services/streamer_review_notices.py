@@ -67,7 +67,7 @@ def _queue(conn, row):
     if not streamer:
         return False
     user_id = streamer['user_id']
-    user = conn.execute('select status from users where id=%s', (user_id,)).fetchone() if user_id else None
+    user = conn.execute('select status from users where id=%s for key share skip locked', (user_id,)).fetchone() if user_id else None
     if user_id and (not user or user['status'] == 'deleted'):
         return False
     code = ('streamer_review_held' if row['event'] != 'closed' else
@@ -75,25 +75,41 @@ def _queue(conn, row):
             'streamer_review_cancelled' if row['status'] == 'cancelled' else 'streamer_review_released')
     reason = (_category(row['rejection_cause'], code=True, result=True) if row['status'] == 'rejected' else
               _category(row['current_reason'], result=row['status'] == 'cancelled'))
+    if row['status'] == 'cancelled' and reason == _RESULT_GENERIC:
+        reason = 'análise pela equipe'
     base = {'nome_usuario': 'streamer', 'site': settings.frontend_url, 'codigo': row['code'],
             'motivo': reason, 'prazo': _deadline(row), 'link': settings.frontend_url.rstrip('/') + _LINK}
     key = f"streamer_review:{row['id']}"
     queued = []
+    if row['event'] == 'reason_changed':
+        previous = conn.execute("""select d.payload->>'motivo' motivo from streamer_review_history old
+            join notification_deliveries d on d.dedupe_key='streamer_review:'||old.id::text||':email'
+            where old.hold_id=%s and old.id<>%s and d.event_code='streamer_review_held' and d.status<>'skipped'
+            order by d.created_at desc, d.id desc limit 1""", (row['hold_id'], row['id'])).fetchone()
+        previous = bool(previous and previous['motivo'] == reason)
+        portal = conn.execute("""select n.body from streamer_review_history old
+            join notifications n on n.dedupe_key='streamer_review:'||old.id::text||':in_app:'||%s::text
+            where old.hold_id=%s and old.id<>%s and n.event_code='streamer_review_held'
+            order by n.created_at desc,n.id desc limit 1""",
+            (user_id, row['hold_id'], row['id'])).fetchone() if user_id else None
+        portal = bool(portal and ('Motivo: ' + reason + '.') in portal['body'])
+    else:
+        previous = portal = None
     if streamer['email'] and streamer['email'].strip():
         added = conn.execute("""insert into notification_deliveries(user_id,channel,event_code,template_code,
-            dedupe_key,to_address,payload,next_attempt_at) values (%s,'email',%s,%s,%s,%s,%s,%s)
+            dedupe_key,to_address,payload,next_attempt_at,status) values (%s,'email',%s,%s,%s,%s,%s,%s,%s)
             on conflict (dedupe_key) do nothing returning id""", (user_id, code, code, key + ':email',
-            streamer['email'], Jsonb(base), timeutil.now())).fetchone()
-        if added:
+            streamer['email'], Jsonb(base), timeutil.now(), 'skipped' if previous else 'pending')).fetchone()
+        if added and not previous:
             queued.append('email')
     if user_id:
         template = notifications._template(conn, code, 'in_app')
-        added = conn.execute("""insert into notifications(user_id,event_code,title,body,link,dedupe_key)
-            values (%s,%s,%s,%s,%s,%s) on conflict (dedupe_key) do nothing returning id""",
+        added = conn.execute("""insert into notifications(user_id,event_code,title,body,link,dedupe_key,hidden_by_user_at)
+            values (%s,%s,%s,%s,%s,%s,%s) on conflict (dedupe_key) do nothing returning id""",
             (user_id, code, notifications.render(template['subject'], base, False),
              notifications.render(template['body_text'], base, False), _LINK,
-             key + ':in_app:' + str(user_id))).fetchone()
-        if added:
+             key + ':in_app:' + str(user_id), timeutil.now() if portal else None)).fetchone()
+        if added and not portal:
             queued.append('in_app')
     if queued:
         audit_event(conn, 'streamer.commission_review_notice', 'streamer_review_holds', row['hold_id'],

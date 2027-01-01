@@ -166,7 +166,7 @@ def _template(conn, code: str, channel: str) -> dict | None:
     if code == 'streamer_review_rejected' and channel in ('email', 'in_app'):
         return _paragraph_notice('Análise de comissão concluída', [
             'A análise da comissão da reserva {codigo} terminou: a comissão foi rejeitada.',
-            'Fundamento: {motivo}. Se precisar de esclarecimentos, procure o suporte.'], 'Acessar o site')
+            'Fundamento: {motivo}.'], 'Acessar o site')
     if code == 'streamer_review_cancelled' and channel in ('email', 'in_app'):
         return _paragraph_notice('Análise de comissão concluída', [
             'A análise da comissão da reserva {codigo} terminou: a comissão foi cancelada.',
@@ -456,17 +456,20 @@ def process_deliveries(limit: int = 50, only_id: str | None = None) -> dict:
                 if not current:
                     continue
                 if accepted_at is None and pid is None:
-                    if current['event_code'] == 'streamer_review_held':
+                    if current.get('event_code') == 'streamer_review_held':
+                        from . import streamer_review_notices
+                        try:
+                            event_id = __import__('uuid').UUID(current['dedupe_key'].split(':')[1])
+                        except (ValueError, IndexError, AttributeError):
+                            raise EmailSendError('Identificador do aviso inválido') from None
                         closed = conn.execute("""select 1 from streamer_review_history e
                             join streamer_review_holds h on h.id=e.hold_id
-                            where %s='streamer_review:'||e.id::text||':email' and
-                            (h.ended_at is not null or (e.event='held' and exists
-                              (select 1 from streamer_review_history x where x.hold_id=h.id and x.event='reason_changed'))
-                             or (e.event='reason_changed' and e.id<>(select x.id from streamer_review_history x
-                               where x.hold_id=h.id and x.event='reason_changed'
-                               order by x.occurred_at desc, x.id desc limit 1)))""",
-                            (current['dedupe_key'],)).fetchone()
-                        if closed:
+                            join streamer_commissions c on c.id=h.commission_id
+                            where e.id=%s and h.ended_at is not null""", (event_id,)).fetchone()
+                        latest = conn.execute("""select c.hold_reason from streamer_review_history e
+                            join streamer_review_holds h on h.id=e.hold_id
+                            join streamer_commissions c on c.id=h.commission_id where e.id=%s""", (event_id,)).fetchone()
+                        if closed or not latest or streamer_review_notices._category(latest['hold_reason']) != current['payload'].get('motivo'):
                             conn.execute("update notification_deliveries set status='skipped' where id=%s", (r['id'],))
                             continue
                     t = _template(conn, r['template_code'], 'email')

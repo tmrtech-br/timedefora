@@ -75,7 +75,7 @@ def test_aviso_no_site_nao_muda(code):
 def test_envio_multiplayer_sem_link_no_payload_aponta_para_as_sessoes(monkeypatch, link, expected):
     """A função do banco (migração 134) enfileira só `codigo` e `nome_usuario`."""
     payload = {'codigo': 'TDF-1234', 'nome_usuario': 'fulano', **({'link': link} if link else {})}
-    row = {'id': 'e1', 'attempts': 0, 'template_code': 'multiplayer_resolution', 'payload': payload,
+    row = {'id': 'e1', 'attempts': 0, 'event_code': 'multiplayer_resolution', 'template_code': 'multiplayer_resolution', 'payload': payload,
            'to_address': 'fulano@example.com', 'provider_message_id': None, 'sent_at': None}
     sent = []
 

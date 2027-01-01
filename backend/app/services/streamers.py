@@ -540,6 +540,15 @@ def release_account(conn, user_id, email: str, *, email_verified: bool) -> None:
     params = {'user': user_id, 'email': email if email_verified else None}
     params['mine'] = account_streamers(conn, user_id)    # antes de desfazer os vínculos
     mine = 'id = any(%(mine)s)'
+    # Só avisos pertencentes aos cadastros desta conta: endereço isolado pode ser compartilhado.
+    conn.execute("""update notification_deliveries d set status=case when d.status in ('pending','failed','sending')
+            then 'skipped' else d.status end, to_address=null, payload='{}'::jsonb
+        from streamer_review_history e join streamer_review_holds h on h.id=e.hold_id
+        join streamer_commissions c on c.id=h.commission_id
+        where d.user_id is null and c.streamer_id=any(%(mine)s)
+          and d.dedupe_key='streamer_review:'||e.id::text||':email'
+          and d.event_code in ('streamer_review_held','streamer_review_released',
+                               'streamer_review_rejected','streamer_review_cancelled')""", params)
     # Cupons antes do streamer: mesma ordem de travas de `_lock`.
     conn.execute(f'''update coupons set active=false
         where active and streamer_id in (select id from streamers where {mine})''', params)
@@ -568,10 +577,6 @@ def release_account(conn, user_id, email: str, *, email_verified: bool) -> None:
     conn.execute('delete from streamer_invites where used_by=%s or lower(email)=lower(%s)', (user_id, email))
     # Card 601: candidaturas do e-mail, só quando ele é comprovadamente da pessoa.
     if email_verified:
-        conn.execute("""update notification_deliveries set status=case when status in ('pending','failed','sending')
-            then 'skipped' else status end, to_address=null, payload='{}'::jsonb
-            where user_id is null and event_code in ('streamer_review_held','streamer_review_released',
-                  'streamer_review_rejected','streamer_review_cancelled') and lower(to_address)=lower(%s)""", (email,))
         from . import streamer_applications
         streamer_applications.delete_for_email(conn, email)
 
