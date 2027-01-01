@@ -10,7 +10,7 @@ import psycopg
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, update
 from ..core.errors import AppError, conflict, not_found, unprocessable
-from . import notifications, owner_payouts, scheduling, streamer_link
+from . import notifications, owner_payouts, payout_deadline, scheduling, streamer_link
 from .settings_store import get_settings
 from .streamer_commissions import PAYABLE
 
@@ -24,20 +24,16 @@ _REFUND_IN_FLIGHT = '''exists (select 1 from refunds rf join payments p on p.id=
 
 
 # Prazo único do streamer, no Pix e no Stripe: 24 h desde o fim da sessão e prazo parametrizado desde a aprovação do pagamento.
-_RECENT_PAYMENT = """exists (select 1 from payments p join reservations rs on rs.id=p.reservation_id
+_RECENT_PAYMENT = f"""exists (select 1 from payments p
     where p.reservation_id=st.reservation_id and not p.is_duplicate
     and p.status in ('approved','refunded','charged_back') and (
-    coalesce(p.approved_at, case when rs.streamer_payout_days is null then p.created_at end) is null or
-    coalesce(p.approved_at, case when rs.streamer_payout_days is null then p.created_at end)
-        + coalesce(rs.streamer_payout_days,7) * interval '1 day' > %(approved)s))"""
-_MISSING_APPROVAL = """exists (select 1 from payments p join reservations rs on rs.id=p.reservation_id
+    p.approved_at is null or p.approved_at + {payout_deadline.DAYS_SQL} * interval '1 day' > %(approved)s))"""
+_MISSING_APPROVAL = """exists (select 1 from payments p
     where p.reservation_id=st.reservation_id and not p.is_duplicate
-      and p.status in ('approved','refunded','charged_back')
-      and rs.streamer_payout_days is not null and p.approved_at is null)"""
-# Momento da aprovação mais recente da venda (nulo sem pagamento: cupom integral).
-_PAID_AT = """(select max(coalesce(p.approved_at, case when rs.streamer_payout_days is null then p.created_at end))
-    from payments p join reservations rs on rs.id=p.reservation_id where p.reservation_id=st.reservation_id
-    and not p.is_duplicate and p.status in ('approved','refunded','charged_back'))"""
+      and p.status in ('approved','refunded','charged_back') and p.approved_at is null)"""
+_PAID_AT = """(select max(p.approved_at) from payments p
+    where p.reservation_id=st.reservation_id and not p.is_duplicate
+    and p.status in ('approved','refunded','charged_back'))"""
 _MATURE = f's.ended_at <= %(cutoff)s and not {_RECENT_PAYMENT}'
 
 
@@ -656,6 +652,7 @@ def detail(conn, streamer_id, *, include_owner_match: bool = True) -> dict:
 def pay(conn, streamer_id, *, expected_amount_cents: int, expected_pix_updated_at, paid_on, proof_url: str | None, notes: str,
         idempotency_key: str, by_user) -> dict:
     """Registra um Pix feito à mão, quitando todas as comissões já liberadas."""
+    payout_deadline.lock(conn)
     streamer = one(conn, 'select * from streamers where id=%s for no key update', (streamer_id,))
     if not streamer:
         raise not_found('Streamer não encontrado.')

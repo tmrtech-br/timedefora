@@ -63,7 +63,7 @@ def test_estorno_interno_de_excedente_preserva_repasse(world, freeze, paid):
         assert after == {'status': 'paid' if paid else 'eligible', 'owner_cents': settlement['owner_cents']}
 
 
-def test_repasse_agendado_24_horas_e_pago_manual(world, freeze):
+def test_repasse_aguarda_prazo_vigente_e_pago_manual(world, freeze):
     owner = make_user('dono_repasse', roles=('client', 'owner'))
     dono = _console_do_dono(world, owner)
     freeze(at(2, 8, 0))
@@ -82,7 +82,7 @@ def test_repasse_agendado_24_horas_e_pago_manual(world, freeze):
     worker.tick()
     with tx() as conn:
         assert one(conn, 'select count(*) n from owner_payouts', ())['n'] == 0
-    freeze(at(3, 8, 5))                                    # 24h depois: agenda para pagamento manual
+    freeze(at(9, 8, 5))                                    # prazo de sete dias cumprido
     worker.tick()
     with tx() as conn:
         po = one(conn, 'select * from owner_payouts where settlement_id=%s', (st['id'],))
@@ -112,7 +112,7 @@ def test_repasse_espera_destino_cadastrado(world, freeze):
     j = player.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).json()
     freeze(at(2, 8, 5))
     player.post(f"/sessions/{j['session_id']}/end")
-    freeze(at(3, 8, 6))
+    freeze(at(9, 8, 6))
     worker.tick()
     with tx() as conn:
         assert one(conn, 'select status from owner_payouts', ())['status'] == 'waiting_destination'
@@ -136,7 +136,7 @@ def test_repasse_sandbox_paga_e_envia_email_da_venda(world, freeze):
     j = player.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).json()
     freeze(at(2, 8, 5))
     assert player.post(f"/sessions/{j['session_id']}/end").status_code == 200
-    freeze(at(3, 8, 6))
+    freeze(at(9, 8, 6))
     worker.tick()
     with tx() as conn:
         po = one(conn, 'select p.* from owner_payouts p join owner_settlements s on s.id=p.settlement_id where s.reservation_id=%s', (rid,))
@@ -175,7 +175,7 @@ def _repasse_agendado(world, freeze, nome):
     j = player.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).json()
     freeze(at(2, 8, 5))
     assert player.post(f"/sessions/{j['session_id']}/end").status_code == 200
-    freeze(at(3, 8, 6))
+    freeze(at(9, 8, 6))
     worker.tick()
     with tx() as conn:
         st = one(conn, 'select * from owner_settlements where reservation_id=%s', (rid,))

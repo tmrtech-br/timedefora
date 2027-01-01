@@ -4,6 +4,9 @@ import re
 
 from .settings_store import get_settings, without_settings_snapshot
 
+# Valor lido na própria transação; snapshots da venda permanecem como histórico.
+DAYS_SQL = "coalesce((select (value #>> '{}')::int from global_settings where key='payout_delay_days'), 7)"
+
 
 def delay(conn):
     with without_settings_snapshot():
@@ -136,11 +139,10 @@ def _notify_recipients(conn, *, message, dedupe):
 
 
 def notify_change(conn, previous, days, change_id):
-    """Uma alteração vale somente para vendas futuras com o termo correspondente aceito."""
+    """A alteração do parâmetro alcança os repasses pendentes."""
     _notify_recipients(conn, message=(
         f'O prazo proposto foi alterado de {previous} para {days} {'dia' if days == 1 else 'dias'}. '
-        'A aplicação a novas vendas depende da publicação e do aceite do termo correspondente; '
-        'vendas anteriores mantêm o prazo registrado.'), dedupe=f'payout_delay_changed:{change_id}')
+        'O prazo vigente se aplica aos repasses pendentes, inclusive de vendas anteriores.'), dedupe=f'payout_delay_changed:{change_id}')
 
 
 def notify_terms_rollout(conn):
@@ -158,6 +160,5 @@ def notify_terms_rollout(conn):
         on conflict (key) do nothing returning key""", (Jsonb(True),))
     if marker:
         _notify_recipients(conn, message=(
-            'Os termos de repasse foram atualizados. O prazo indicado em cada termo vale somente para '
-            'vendas posteriores ao aceite; as anteriores mantêm o prazo anterior. '
+            'Os termos de repasse foram atualizados. O prazo vigente se aplica aos repasses pendentes. '
             'A sessão deve terminar sem incidente há pelo menos 24 horas.'), dedupe='card598:rollout')
