@@ -8,13 +8,12 @@ import type { ApiError } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import styles from './PolicyHistory.module.css';
 
-// Card 655: histórico público dos cinco documentos, com o período em que cada versão valeu.
+// Card 655: histórico público dos documentos gerais, com o período em que cada versão valeu.
+// Card 667: os termos de papel ficam só no portal de quem tem o papel (RoleTerm).
 const DOCS = [
   ['terms', 'Termos de Uso'],
   ['privacy', 'Privacidade'],
   ['cancellation', 'Cancelamento e reembolso'],
-  ['owner_terms', 'Proprietário de console'],
-  ['streamer_terms', 'Streamer parceiro'],
 ] as const;
 
 type Period = { version: string; valid_from: string; valid_until: string | null; is_current: boolean };

@@ -2,12 +2,14 @@
 
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import { Headphones, Hourglass, Landmark, LifeBuoy, Tag } from 'lucide-react';
+import { Headphones, Hourglass, Landmark, LifeBuoy, ScrollText, Tag } from 'lucide-react';
 import StreamerDashboard from '@/components/streamer/StreamerDashboard';
 import RetainedScreen, { RetainedBanner, useRetained } from '@/components/RetainedValue';
 import { PayoutSetup } from '@/components/StripeOnboarding';
 import SupportPanel from '@/components/SupportPanel';
-import { portalMenuItems, visibleMenuItems } from '@/lib/streamerPortal.mjs';
+import { Alert } from '@/components/ui';
+import RoleTerm from '@/components/RoleTerm';
+import { portalMenuItems, termMenuItems, visibleMenuItems } from '@/lib/streamerPortal.mjs';
 import type { PortalTabId } from '@/lib/streamerPortalTypes';
 import type { LinkedStreamerAccess } from '@/lib/useStreamerAccess';
 import styles from './StreamerDashboard.module.css';
@@ -27,6 +29,9 @@ const STREAMER_MENU = portalMenuItems('streamer').map((item) => ({
   icon: STREAMER_ICONS[item.id as StreamerTab],
 }));
 
+type Tab = StreamerTab | ReturnType<typeof termMenuItems>[number]['id'];
+const TERM_TABS = ['termo-streamer', 'termo-proprietario'];
+
 /**
  * Card 597 (S3): Portal exclusivo do streamer puro.
  * Nunca exibe Cadastro ou Ajuda e não consulta endpoints exclusivos de proprietário.
@@ -34,31 +39,37 @@ const STREAMER_MENU = portalMenuItems('streamer').map((item) => ({
 export default function StreamerPortal({
   access,
   onReloadAccess,
+  ownerPending = false,
 }: {
   access: LinkedStreamerAccess;
   onReloadAccess: () => void;
+  /** Card 667: perfil duplo sem o aceite de proprietário: só a parte de streamer funciona. */
+  ownerPending?: boolean;
 }) {
-  const [tab, setTab] = useState<StreamerTab>('dashboard');
+  const [tab, setTab] = useState<Tab>('dashboard');
   const [supportOpen, setSupportOpen] = useState(false);
   const menu = useRef<HTMLElement>(null);
 
   const retained = useRetained('streamer');
   const items = visibleMenuItems(STREAMER_MENU, Boolean(retained));
+  const termItems = termMenuItems({ streamer: true, owner: access.is_owner,
+    pending: { streamer: !access.terms?.accepted_at, owner: ownerPending } });
+  const term = termItems.find((item) => item.id === tab);
   // O link do e-mail (#retido) espera a resposta; sem o recurso, fica no Resumo.
-  const shown: StreamerTab = tab === 'retido' && !retained ? 'dashboard' : tab;
+  const shown: Tab = tab === 'retido' && !retained ? 'dashboard' : tab;
 
   useEffect(() => {
     const fromHash = () => {
       const h = window.location.hash.slice(1) as PortalTabId;
       const found = STREAMER_MENU.find((item) => item.id === h);
-      setTab(found ? found.id : 'dashboard');
+      setTab(found ? found.id : TERM_TABS.includes(h) ? (h as string as Tab) : 'dashboard');
     };
     fromHash();
     window.addEventListener('hashchange', fromHash);
     return () => window.removeEventListener('hashchange', fromHash);
   }, []);
 
-  const go = (id: StreamerTab) => {
+  const go = (id: Tab) => {
     setTab(id);
     try {
       window.history.replaceState(null, '', `#${id}`);
@@ -100,10 +111,34 @@ export default function StreamerPortal({
             {m.label}
           </a>
         ))}
+        {termItems.map((m) => (
+          <a
+            key={m.id}
+            href={`#${m.id}`}
+            className={shown === m.id ? 'on' : ''}
+            aria-current={shown === m.id ? 'page' : undefined}
+            onClick={(e) => {
+              e.preventDefault();
+              go(m.id);
+            }}
+          >
+            <ScrollText size={16} aria-hidden />
+            {m.label}
+            {m.pending && <span className="pill amber">aceitar</span>}
+          </a>
+        ))}
       </nav>
 
       <div className="stack">
-        {access.owner_authorized && (
+        {ownerPending && (
+          <Alert inline kind="warn">
+            <span>
+              <b>Falta aceitar o Termo do Proprietário.</b> Consoles, horários e recebimentos de aluguel ficam bloqueados.{' '}
+              <Link className="link-purple" href="/proprietario/termos">Ler e aceitar</Link>
+            </span>
+          </Alert>
+        )}
+        {!ownerPending && access.owner_authorized && (
           <div className={`card ${styles.ownerLinkBar}`}>
             <span className="small muted">
               {access.is_owner
@@ -116,7 +151,8 @@ export default function StreamerPortal({
           </div>
         )}
 
-        {shown !== 'dashboard' && <h2 className="owner-title">{title}</h2>}
+        {shown !== 'dashboard' && !term && <h2 className="owner-title">{title}</h2>}
+        {term && <RoleTerm key={term.role} role={term.role} />}
 
         {shown === 'dashboard' && retained && <RetainedBanner data={retained} onOpen={() => go('retido')} />}
         {shown === 'retido' && (

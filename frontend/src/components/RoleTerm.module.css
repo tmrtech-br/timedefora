@@ -1,0 +1,16 @@
+.term { display: flex; flex-direction: column; gap: 16px; min-width: 0; overflow-wrap: anywhere; }
+.history { display: flex; flex-direction: column; gap: 12px; }
+.history h2 { margin: 8px 0 0; font-size: 20px; }
+.version { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.version h3 { margin: 0; font-size: 16px; }
+.version ul, .changes ul { margin: 0; padding-left: 18px; }
+.changes h2 { margin: 0 0 8px; font-size: 17px; }
+/* Dentro do portal já há o menu lateral: o índice vai para cima do texto antes de apertar a leitura. */
+@media (max-width: 1200px) {
+  .term :global(.legal-layout) { grid-template-columns: 1fr; }
+  .term :global(.legal-toc) { position: static; max-height: none; }
+}
+@media print {
+  .history, .controls { display: none; }
+  :global(.owner-portal > .admin-nav) { display: none; }
+}

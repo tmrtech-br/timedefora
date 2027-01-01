@@ -279,9 +279,9 @@ test('Streamer puro: menu, isolamento de /owner/*, dashboard S4, filtros, pagina
   await expect(page.locator('#player-sidebar').getByRole('link', { name: 'Portal do streamer' })).toBeVisible();
   await expect(page.locator('#player-sidebar').getByRole('link', { name: 'Alugue seu console' })).toHaveCount(0);
 
-  // Menu do portal: apenas 3 itens (sem Cadastro e sem Ajuda).
+  // Menu do portal: sem Cadastro e sem Ajuda; o termo do papel no fim.
   const nav = page.getByRole('navigation', { name: 'Menu do portal do streamer' });
-  await expect(nav.getByRole('link')).toHaveText(['Resumo cupons', 'Configurações de recebimento', 'Suporte']);
+  await expect(nav.getByRole('link')).toHaveText(['Resumo cupons', 'Configurações de recebimento', 'Suporte', 'Termo do Streamer']);
 
   // Hero, aviso amarelo Stripe, 4 KPIs e gráficos.
   await expect(page.getByText('Meu cupom LIVEMARIA')).toBeVisible();
@@ -399,7 +399,7 @@ test('Proprietário puro: Resumo aluguel com Meus repasses do aluguel no fim e C
 
   await expect(page.locator('#player-sidebar').getByRole('link', { name: 'Portal do proprietário' })).toBeVisible();
   const nav = page.getByRole('navigation', { name: 'Menu do proprietário' });
-  await expect(nav.getByRole('link')).toHaveText(['Resumo aluguel', 'Cadastro', 'Configurações de recebimento', 'Suporte', 'Ajuda']);
+  await expect(nav.getByRole('link')).toHaveText(['Resumo aluguel', 'Cadastro', 'Configurações de recebimento', 'Suporte', 'Ajuda', 'Termo do Proprietário']);
 
   // Meus repasses do aluguel no fim do Resumo aluguel + prints 1280/1024/390.
   await expect(page.getByRole('heading', { name: 'Meus repasses do aluguel' })).toBeVisible();
@@ -494,7 +494,7 @@ test('Proprietário + streamer: Meu portal, UM Resumo com alternador Console/Cup
 
   await expect(page.locator('#player-sidebar').getByRole('link', { name: 'Meu portal' })).toBeVisible();
   const nav = page.getByRole('navigation', { name: 'Menu do portal' });
-  await expect(nav.getByRole('link')).toHaveText(['Resumo', 'Cadastro', 'Configurações de recebimento', 'Suporte', 'Ajuda']);
+  await expect(nav.getByRole('link')).toHaveText(['Resumo', 'Cadastro', 'Configurações de recebimento', 'Suporte', 'Ajuda', 'Termo do Streamer', 'Termo do Proprietário']);
 
   const switcher = page.getByRole('group', { name: 'O que mostrar no Resumo' });
   await expect(switcher.getByRole('button', { name: 'Console' })).toHaveAttribute('aria-pressed', 'true');

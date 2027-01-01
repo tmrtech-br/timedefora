@@ -71,8 +71,10 @@ def test_rascunho_versao_inexistente_e_tipo_desconhecido_nao_aparecem(world, fre
     assert '9.3' not in [v['version'] for v in visitor.get('/policies/terms/versions').json()]
     assert visitor.get('/policies/terms/versions/9.3').status_code == 404
     assert visitor.get('/policies/outro/versions').status_code == 404
-    for kind in ('privacy', 'cancellation', 'owner_terms', 'streamer_terms'):
+    for kind in ('privacy', 'cancellation'):
         assert visitor.get(f'/policies/{kind}/versions').status_code == 200, kind
+    for kind in ('owner_terms', 'streamer_terms'):   # card 667: só para quem tem o papel, logado
+        assert visitor.get(f'/policies/{kind}/versions').status_code == 404, kind
 
 
 def test_rascunho_publicado_leva_o_resumo_e_vai_para_o_arquivo(world, freeze):

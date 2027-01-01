@@ -32,7 +32,7 @@ export function policySections(body: string) {
   return { intro, sections };
 }
 
-const slug = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+export const slug = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
 export default function PolicyPage({ kind }: { kind: Kind }) {
   const { data, error, reload } = useApi<Policy>(`/policies/${kind}`);

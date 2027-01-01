@@ -198,8 +198,6 @@ def test_v21_aceite_antigo_na_fronteira_sql_desfaz_concessao_de_papel(world, fre
 
 
 def test_v21_agendamento_exige_revisao_30_dias_e_nao_publica_minuta(world, freeze):
-    from fastapi.testclient import TestClient
-    from app.main import app
     freeze(at(2, 8))
     admin, _ = admin_api('agenda_v21')
     starts = at(2, 8) + timedelta(days=31)
@@ -213,7 +211,7 @@ def test_v21_agendamento_exige_revisao_30_dias_e_nao_publica_minuta(world, freez
         assert setting('owner_terms_v21_enabled', True).status_code == 200
         assert setting('owner_terms_v21_starts_at', (at(2, 8) + timedelta(days=29)).isoformat()).status_code == 422
         assert setting('owner_terms_v21_notice_at', at(2, 8).isoformat()).status_code == 422
-        public = TestClient(app).get('/policies/owner_terms').json()
+        public = login(make_user('candidato_v21')).get('/owner/program-terms').json()
         assert public['version'] != '2.1'
         assert admin.post('/admin/policies', json={'kind': 'owner_terms', 'version': '2.1', 'title': 'QA', 'body': 'Texto candidato para QA apenas.'}).status_code == 409
     finally:
