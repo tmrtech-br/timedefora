@@ -335,7 +335,7 @@ def test_availability_cache_isolation_and_expiration(monkeypatch):
         'owner_username': None,
     }])
     busy_calls = []
-    monkeypatch.setattr(scheduling, '_busy', lambda conn, cid, a, b: busy_calls.append(cid) or [])
+    monkeypatch.setattr(scheduling, '_busy', lambda conn, cid, a, b, **kwargs: busy_calls.append(cid) or [])
     monkeypatch.setattr(scheduling, 'resolve_package', lambda *a, **kw: {'id': uuid.uuid4(), 'price_cents': 5000})
 
     class FakeResult:

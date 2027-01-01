@@ -192,7 +192,8 @@ def lock_consoles_for_capacity(conn, console_ids) -> None:
         agent_capacity.lock_agent(conn, agent_id)
 
 
-def _busy(conn, console_id, a: datetime, b: datetime, exclude_reservation=None) -> list[tuple[datetime, datetime]]:
+def _busy(conn, console_id, a: datetime, b: datetime, exclude_reservation=None, *, agent_intervals=None) -> list[tuple[datetime, datetime]]:
+    """Retorna bloqueios do console e agente; opcionalmente expõe os do agente para reuso."""
     rows = conn.execute(
         """select starts_at s, blocked_until e from reservations where console_id in (select public.physical_console_ids(%s)) and status = any(%s)
              and not (status='pending_payment' and hold_expires_at <= %s)
@@ -213,7 +214,10 @@ def _busy(conn, console_id, a: datetime, b: datetime, exclude_reservation=None) 
     window = maintenance.booking_block(conn)
     if window:
         intervals.append((window[0], b if window[1] is None else window[1]))
-    intervals.extend(agent_capacity.runtime_busy(conn, console_id, a, b, exclude=exclude_reservation))
+    agent_busy = agent_capacity.runtime_busy(conn, console_id, a, b, exclude=exclude_reservation)
+    if agent_intervals is not None:
+        agent_intervals.extend(agent_busy)
+    intervals.extend(agent_busy)
     return sorted(intervals)
 
 
@@ -1358,6 +1362,20 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, targe
 
     for c in consoles:
         windows = windows_by_console.get(c['id'], [])
+        console_busy: list[tuple[datetime, datetime]] | None = None
+        agent_busy: list[tuple[datetime, datetime]] = []
+
+        def get_busy() -> list[tuple[datetime, datetime]]:
+            nonlocal console_busy
+            if console_busy is None:
+                if batch_ctx is not None:
+                    console_busy = batch_ctx['busy'].get(c['id'], [])
+                else:
+                    range_start = min(lead, day_lead, scheduled_lead)
+                    range_end = max([horizon, *(w['ends_at'] for w in windows)]) + timedelta(minutes=setup) + bonus
+                    console_busy = _busy(conn, c['id'], range_start, range_end, agent_intervals=agent_busy)
+            return console_busy
+
         cur = next((w for w in windows if w['starts_at'] <= n), None)
         nxt = next((w for w in windows if w['starts_at'] > n), None)
         platform_rate = st['booking_rate_cents_per_minute'] and c['owner_user_id'] is None
@@ -1375,7 +1393,9 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, targe
             end = min(window['ends_at'], today_end, c['operating_ends_at'] or today_end)
             # Card 509: o horário semanal do console também limita o que a tela anuncia.
             for a, b in _clip_to_hours(hours_by_console.get(c['id'], []), start, end):
-                busy = batch_ctx['agent_busy'].get(c['id'], []) if batch_ctx is not None else agent_capacity.runtime_busy(conn, c['id'], a, b)
+                if batch_ctx is None:
+                    get_busy()
+                busy = batch_ctx['agent_busy'].get(c['id'], []) if batch_ctx is not None else agent_busy
                 for free_start, free_end in _subtract_intervals(a, b, busy):
                     if free_end - free_start >= timedelta(minutes=1):
                         info['scheduled_windows'].append({'starts_at': free_start.isoformat(), 'ends_at': free_end.isoformat()})
@@ -1401,19 +1421,6 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, targe
                 game_q_items.append((entry, uid_str))
 
         hours = hours_by_console.get(c['id'], [])
-        console_busy: list[tuple[datetime, datetime]] | None = None
-
-        def get_busy() -> list[tuple[datetime, datetime]]:
-            nonlocal console_busy
-            if console_busy is None:
-                if batch_ctx is not None:
-                    console_busy = batch_ctx['busy'].get(c['id'], [])
-                else:
-                    range_start = min(lead, day_lead)
-                    range_end = max([horizon, *(w['ends_at'] for w in windows)]) + timedelta(minutes=setup) + bonus
-                    console_busy = _busy(conn, c['id'], range_start, range_end)
-            return console_busy
-
         def closed_now(console_id=c['id']) -> bool:
             """Manutenção ou bloqueio em andamento."""
             if batch_ctx is not None:

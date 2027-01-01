@@ -349,12 +349,21 @@ def test_horario_cheio_informa_capacidade_do_agente(world):
     assert response.status_code == 409, response.text
     assert 'Horário cheio' in response.text
     assert 'Próximo horário disponível' in response.text
-    assert '08:31' in response.text
+    # Preparo antecipado de cinco minutos (padrão), apesar do setup ser zero.
+    assert '08:35' in response.text
     query = {'mode': 'scheduled', 'minutes': 10, 'duration_limit': 'true', 'start_at': at(2, 8, 15).isoformat()}
     quote = player.get(f"/catalog/games/{world['game']['slug']}/quote", params=query)
     assert quote.status_code == 200, quote.text
     assert quote.json()['max_minutes'] == 0
     assert 'Horário cheio' in quote.json()['message']
+    assert '08:35' in quote.json()['message']
+    # A sugestão acompanha o tempo de preparo configurado e continua após a reserva.
+    from app.core.db import tx
+    with tx() as conn:
+        conn.execute("""insert into global_settings(key, value) values ('prep_lead_minutes', '1')
+                        on conflict (key) do update set value=excluded.value""")
+    quote = player.get(f"/catalog/games/{world['game']['slug']}/quote", params=query)
+    assert quote.status_code == 200, quote.text
     assert '08:31' in quote.json()['message']
 
 
