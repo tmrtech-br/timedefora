@@ -86,6 +86,11 @@ DEFAULTS = {
     'stripe_payout_hour': 10,                  # hora, America/Sao_Paulo
     'streamer_pix_mfa_cooldown_hours': 24,  # carência após ativar MFA antes de alterar Pix
     'streamer_retained_expiry_days': 0,        # card 656: extinto (nada expira); só aceita 0
+    'streamer_review_days': 10,
+    'streamer_review_external_days': 30,
+    'streamer_review_day_type': 'business',
+    'streamer_review_external_day_type': 'calendar',
+    'streamer_review_holidays': [],
     'streamer_retained_expiry_since': '',     # card 656: sem uso
     'streamer_terms_notice_days': 30,          # card 604: aviso antes de uma versão nova dos Termos do Streamer valer
     'streamer_retained_expiry_test': False,    # card 656: sem uso
