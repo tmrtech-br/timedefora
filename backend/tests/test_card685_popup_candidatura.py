@@ -40,7 +40,7 @@ def test_aparece_so_depois_de_confirmar_uma_vez_e_sem_dado_pessoal(world):
     assert item['id'] == f"streamer_application:{row['id']}"
     assert item['title'] == 'Nova candidatura de streamer'
     assert item['text'] == 'Aguardando análise.'
-    assert item['link'] == LINK
+    assert item['link'] == f"{LINK}&aviso={row['id']}"   # endereço próprio: o clique sempre navega
     assert datetime.fromisoformat(item['at']) == row['email_confirmed_at']
     # Nada do candidato sai no aviso.
     for value in (row['name'], row['email'], row['channel_url']):

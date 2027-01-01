@@ -74,7 +74,9 @@ def _alert(row: dict) -> dict:
     elif kind == 'console':
         title, link, text = 'Console para aprovar', f'/admin/aprovacoes?{row["ref"]}', a
     elif kind == 'streamer_application':
-        title, link, text = 'Nova candidatura de streamer', QUEUE_LINK, 'Aguardando análise.'
+        # `aviso` deixa o endereço único: com a fila já aberta o clique ainda navega e a tela remonta.
+        title, text = 'Nova candidatura de streamer', 'Aguardando análise.'
+        link = f'{QUEUE_LINK}&aviso={row["key"]}'
     else:
         title, link, text = 'Jogo para aprovar', f'/admin/aprovacoes?{row["ref"]}', f'{a} em {b}'
     return {'id': f'{kind}:{row["key"]}', 'kind': kind, 'title': title, 'text': text, 'link': link, 'at': row['at']}
