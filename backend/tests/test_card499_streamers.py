@@ -353,9 +353,24 @@ def test_cadastro_valida_nome_unico_pix_limites_e_permissao(world, freeze):
 
 def test_rls_nas_tabelas_novas():
     with tx() as conn:
-        rows = all_(conn, """select relrowsecurity from pg_class where relnamespace='public'::regnamespace
+        rows = all_(conn, """select relname, relrowsecurity from pg_class where relnamespace='public'::regnamespace
                              and relkind='r' and relname like 'streamer%%'""")
-    assert len(rows) == 10 and all(r['relrowsecurity'] for r in rows)
+        policies = all_(conn, """select tablename, policyname from pg_policies where schemaname='public'
+                                  and tablename in ('streamer_review_holds', 'streamer_review_history')""")
+        grants = all_(conn, """select c.relname, a.privilege_type from pg_class c
+            cross join lateral aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a
+            left join pg_roles r on r.oid=a.grantee
+            where c.relnamespace='public'::regnamespace
+              and c.relname in ('streamer_review_holds','streamer_review_history')
+              and (a.grantee=0 or r.rolname in ('anon','authenticated'))""")
+    expected = {'streamers', 'streamer_payouts', 'streamer_commissions', 'streamer_commission_decisions',
+                'streamer_invites', 'streamer_retention_notices', 'streamer_applications',
+                'streamer_application_events', 'streamer_rejection_reasons', 'streamer_terms_notices',
+                'streamer_review_holds', 'streamer_review_history'}
+    assert {r['relname'] for r in rows} == expected
+    assert all(r['relrowsecurity'] for r in rows)
+    assert not policies  # Sem políticas, RLS nega acesso aos papéis sujeitos a ela.
+    assert not grants   # Nenhum acesso direto de PUBLIC, anon ou authenticated.
 
 
 def test_editar_comissao_e_reativar_cupom_revalidam_os_100_por_cento(world, freeze):
