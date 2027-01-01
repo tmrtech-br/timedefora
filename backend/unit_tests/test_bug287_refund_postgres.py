@@ -32,7 +32,7 @@ def financial(postgres, monkeypatch):
             base_cents integer, owner_share_bps integer, owner_cents integer,
             status text, updated_at timestamptz, hold_reason text,
             version integer not null default 1, released_causes text[] not null default '{}');
-        create table owner_payouts (id uuid primary key, settlement_id uuid unique,
+        create table owner_payouts (id uuid primary key, settlement_id uuid unique, created_at timestamptz default now(),
             owner_user_id uuid, amount_cents integer check (amount_cents>0), status text,
             scheduled_for timestamptz, updated_at timestamptz, last_error text,
             proof_url text, notes text);

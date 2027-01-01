@@ -78,7 +78,7 @@ def test_payout_requires_real_origin_and_24_hours(world, freeze):
     worker.tick()
     with tx() as conn:
         assert one(conn, 'select count(*) n from owner_payouts')['n'] == 0
-    freeze(at(3, 8, 6))
+    freeze(at(9, 8, 6))
     worker.tick()
     with tx() as conn:
         assert one(conn, 'select status from owner_payouts')['status'] == 'awaiting_manual'
@@ -104,6 +104,7 @@ def test_existing_simulated_payout_is_preserved_and_allows_live(world, freeze, m
     with tx() as conn:
         assert one(conn, 'select status,amount_cents from owner_payouts where id=%s', (payout['id'],)) == {
             'status': 'awaiting_manual', 'amount_cents': st['owner_cents']}
+    freeze(at(9, 8, 6))
     admin, _ = admin_api('card458_preserved_admin')
     assert admin.get('/admin/owner-payouts').json() == []
     assert len(admin.get('/admin/owner-payouts?view=test').json()) == 1

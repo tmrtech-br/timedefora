@@ -41,6 +41,7 @@ const AUDIT_ACTIONS: Record<string, string> = {
   'owner.console_submitted': 'Console enviado para aprovação', 'owner.console_unpublished': 'Console retirado da venda', 'owner.detection_submitted': 'Detecção de jogo enviada',
   'owner.diagnostics_queued': 'Diagnóstico pedido pelo proprietário', 'owner.game_deleted': 'Jogo do proprietário excluído', 'owner.game_draft_created': 'Rascunho de jogo criado',
   'owner.game_edit_approved': 'Edição de jogo aprovada', 'owner.game_edit_rejected': 'Edição de jogo recusada', 'owner.game_edited': 'Jogo do proprietário editado', 'owner.game_window_deleted': 'Janela de jogo excluída', 'owner.interest': 'Interesse em alugar console', 'owner.network_tested': 'Rede do proprietário testada',
+  'payment.approval_date_verified': 'Data de aprovação do pagamento comprovada',
   'owner.payout_delay_changed': 'Prazo de repasse alterado',
   'owner.payout_adjusted': 'Repasse ajustado', 'owner.payout_cancelled': 'Repasse cancelado', 'owner.payout_destination_changed': 'Dados de recebimento alterados',
   'owner.payout_destinations_viewed': 'Dados de recebimento consultados', 'owner.payout_paid': 'Repasse pago', 'owner.psn_account_deleted': 'Conta PSN do proprietário excluída',

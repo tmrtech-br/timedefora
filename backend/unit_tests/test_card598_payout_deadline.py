@@ -36,11 +36,11 @@ def test_aviso_inicial_exige_as_duas_publicacoes_e_eh_idempotente(monkeypatch):
     monkeypatch.setattr(payout_deadline, 'lock', lambda conn, exclusive=False: None)
     monkeypatch.setattr(payout_deadline, 'delay', lambda conn: timedelta(days=7))
     def one(conn, sql, args=()):
-        assert 'card598_rollout_notified' in sql
+        assert 'card665_rollout_notified' in sql
         if state['marked']:
             return None
         state['marked'] = True
-        return {'key': 'card598_rollout_notified'}
+        return {'key': 'card665_rollout_notified'}
     def all_(conn, sql):
         if 'policy_documents' in sql:
             return [{'kind': 'owner_terms', 'version': '2.5'},
@@ -171,16 +171,16 @@ def test_sql_proprietario_usa_prazo_vigente_e_preserva_cupom():
     db = sqlite3.connect(':memory:')
     db.executescript("""
       create table owner_settlements(id text, reservation_id text);
-      create table owner_payouts(settlement_id text, created_at text);
+      create table owner_payouts(settlement_id text, created_at text, status text);
       create table payments(reservation_id text, is_duplicate boolean, status text, approved_at text);
-      insert into owner_settlements values ('antiga','antiga'),('nova','nova'),('cupom','cupom'),('sem_data','sem_data'),('repasse','repasse');
+      insert into owner_settlements values ('antiga','antiga'),('nova','nova'),('cupom','cupom'),('sem_data','sem_data'),('repasse','repasse'),('cancelado','cancelado');
       insert into payments values ('antiga',false,'approved','2026-12-02T08:00:00+00:00');
       insert into payments values ('nova',false,'approved','2026-12-02T08:00:00+00:00');
-      insert into payments values ('sem_data',false,'approved',null),('repasse',false,'approved',null);
-      insert into owner_payouts values ('repasse','2026-12-02T08:00:00+00:00');
+      insert into payments values ('sem_data',false,'approved',null),('repasse',false,'approved',null),('cancelado',false,'approved',null);
+      insert into owner_payouts values ('repasse','2026-12-02T08:00:00+00:00','scheduled'),('cancelado','2026-12-02T08:00:00+00:00','cancelled');
     """)
     expr = owner_payouts.MATURE_PAYMENT.replace(payout_deadline.DAYS_SQL, '7')
-    start = "coalesce(pmaturity.approved_at, (select po.created_at from owner_payouts po\n          where po.settlement_id=st.id))"
+    start = "coalesce(pmaturity.approved_at, (select po.created_at from owner_payouts po\n          where po.settlement_id=st.id and po.status not in ('paid','cancelled')))"
     expr = expr.replace(start + " + 7 * interval '1 day' > %s", 'julianday(' + start + ') + 7 > julianday(?)')
     query = f'select st.id from owner_settlements st where {expr} order by st.id'
     assert [r[0] for r in db.execute(query, ('2026-12-08T08:00:00+00:00',))] == ['cupom']

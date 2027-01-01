@@ -51,7 +51,7 @@ test('paginas de proprietario e como-funciona nao prometem Pix automatico ou 10 
     assert.doesNotMatch(content, /Repasse automático/i, `${rel} nao deve prometer repasse automatico`);
     assert.doesNotMatch(content, /10 minutos após o fim/i, `${rel} nao deve prometer 10 minutos apos o fim`);
   }
-  assert.match(src('components/StripeOnboarding.tsx'), /prazo de cada venda depende do termo aceito/);
+  assert.match(src('components/StripeOnboarding.tsx'), /prazo vigente após a aprovação vale para repasses pendentes/);
   assert.match(src('components/StripeOnboarding.tsx'), /pelo menos 24 horas/);
   assert.match(src('components/owner/MyPayouts.tsx'), /owner_share_bps/);
   assert.match(src('app/alugue-seu-console/page.tsx'), /autorização comercial da Sony/i);
@@ -102,11 +102,11 @@ test('admin politicas permite editar rascunho e publicar versao revisada', () =>
 test('textos publicos nao prometem confirmacao/reembolso inexistente na fila e informam prazo configurado', () => {
   assert.doesNotMatch(src('app/checkout/[id]/page.tsx'), /pedimos sua confirmação/i);
   assert.doesNotMatch(src('app/suporte/page.tsx'), /pedimos confirmação antes/i);
-  assert.match(src('components/StripeOnboarding.tsx'), /prazo de cada venda depende do termo aceito/);
+  assert.match(src('components/StripeOnboarding.tsx'), /prazo vigente após a aprovação vale para repasses pendentes/);
   assert.match(src('components/StripeOnboarding.tsx'), /pelo menos 24 horas/);
-  assert.match(src('app/alugue-seu-console/page.tsx'), /vendas anteriores mantêm seu prazo/i);
+  assert.match(src('app/alugue-seu-console/page.tsx'), /repasses pendentes, inclusive de vendas anteriores/i);
   assert.match(src('app/alugue-seu-console/page.tsx'), /pelo menos 24 horas/);
-  assert.match(src('components/owner/OwnerHelp.tsx'), /vendas posteriores ao aceite/);
+  assert.match(src('components/owner/OwnerHelp.tsx'), /repasses pendentes, inclusive de vendas anteriores/);
 });
 
 

@@ -80,9 +80,9 @@ MATURE_PAYMENT = f"""not exists (select 1 from payments pmaturity
     where pmaturity.reservation_id=st.reservation_id and not pmaturity.is_duplicate
       and pmaturity.status='approved' and (
         coalesce(pmaturity.approved_at, (select po.created_at from owner_payouts po
-          where po.settlement_id=st.id)) is null or
+          where po.settlement_id=st.id and po.status not in ('paid','cancelled'))) is null or
         coalesce(pmaturity.approved_at, (select po.created_at from owner_payouts po
-          where po.settlement_id=st.id)) + {payout_deadline.DAYS_SQL} * interval '1 day' > %s))"""
+          where po.settlement_id=st.id and po.status not in ('paid','cancelled'))) + {payout_deadline.DAYS_SQL} * interval '1 day' > %s))"""
 
 
 APPROVED_PAYMENT = """exists (select 1 from payments pa where pa.reservation_id=st.reservation_id

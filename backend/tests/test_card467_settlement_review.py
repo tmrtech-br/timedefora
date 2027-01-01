@@ -160,8 +160,8 @@ def test_release_real_held_settlement_schedules_normally_without_sending_money(w
     decs = admin.get('/admin/owner-payouts/review/decisions').json()
     assert any(d['settlement_id'] == str(st['id']) and d['action'] == 'release' for d in decs)
 
-    # Após 24h, o fluxo normal agenda o repasse (sem pagar automaticamente no provedor manual).
-    freeze(at(3, 8, 6))
+    # Após sete dias, o fluxo normal agenda o repasse sem pagamento automático.
+    freeze(at(9, 8, 6))
     worker.tick()
     with tx() as conn:
         po = one(conn, 'select * from owner_payouts where settlement_id=%s', (st['id'],))

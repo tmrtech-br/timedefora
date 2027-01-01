@@ -18,7 +18,7 @@ def test_existing_payout_cannot_be_marked_paid_before_delay(monkeypatch):
     with pytest.raises(AppError) as error:
         owner_payouts.mark_paid(conn, 'p', 'u', None, 'teste')
     assert error.value.code == 'payout_unavailable'
-    assert 'owner_payout_days' in conn.execute.call_args.args[0]
+    assert 'payout_delay_days' in conn.execute.call_args.args[0]
     assert conn.execute.call_args.args[1] == ('s', now - timedelta(hours=24), now)
 
 
@@ -32,7 +32,7 @@ def test_dispatch_uses_24_hour_cutoff():
         assert owner_payouts.dispatch(conn, now) == 0
     selected = next(call for call in conn.execute.call_args_list if 'select p.* from owner_payouts' in call.args[0])
     assert selected.args[1] == (now, now - timedelta(hours=24), now)
-    assert 'owner_payout_days' in selected.args[0]
+    assert 'payout_delay_days' in selected.args[0]
 
 
 def test_scheduling_uses_24_hour_cutoff():
@@ -41,7 +41,7 @@ def test_scheduling_uses_24_hour_cutoff():
     conn.execute.return_value.fetchall.return_value = []
     assert owner_payouts.schedule_due(conn, now) == 0
     assert conn.execute.call_args.args[1] == (now - timedelta(hours=24), now)
-    assert 'owner_payout_days' in conn.execute.call_args.args[0]
+    assert 'payout_delay_days' in conn.execute.call_args.args[0]
 
 
 def test_payout_delay_is_readable_in_legacy_terms():

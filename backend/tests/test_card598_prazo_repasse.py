@@ -215,11 +215,28 @@ def test_revisao_data_aprovacao_exige_superadmin_e_auditoria(world, freeze):
     with tx() as conn:
         payment = one(conn, "select id from payments where reservation_id=%s and status='approved'", (rid,))
         conn.execute('update payments set approved_at=null where id=%s', (payment['id'],))
+    freeze(at(9, 8, 6))
+    with tx() as conn:
+        assert owner_payouts.schedule_due(conn) == 0
     admin, _ = admin_api('admin_revisao665', role='admin')
     superadmin, actor = admin_api('super_revisao665')
     body = {'approved_at': at(2, 8).isoformat(), 'reason': 'Comprovante conferido no provedor'}
     url = f"/admin/payouts/missing-approval/{payment['id']}"
+    assert any(row['id'] == str(payment['id']) for row in superadmin.get('/admin/payouts/missing-approval').json())
     assert admin.post(url, json=body).status_code == 403
+    assert superadmin.post(url, json={**body, 'approved_at': at(1, 8).isoformat()}).status_code == 422
+    assert superadmin.post(url, json={**body, 'approved_at': at(10, 8).isoformat()}).status_code == 422
+    assert superadmin.post(url, json={**body, 'approved_at': '2026-12-02T08:00:00'}).status_code == 422
+    assert superadmin.post(url, json={**body, 'reason': '     '}).status_code == 422
+    assert superadmin.post(url, json={**body, 'extra': True}).status_code == 422
+    with tx() as conn:
+        st = one(conn, 'select * from owner_settlements where reservation_id=%s', (rid,))
+        po = one(conn, """insert into owner_payouts(settlement_id, owner_user_id, amount_cents, status, scheduled_for)
+            values (%s,%s,%s,'scheduled',%s) returning id""", (st['id'], owner['id'], st['owner_cents'], at(2, 8, 5)))
+    assert superadmin.post(url, json=body).status_code == 409
+    assert all(row['id'] != str(payment['id']) for row in superadmin.get('/admin/payouts/missing-approval').json())
+    with tx() as conn:
+        conn.execute("update owner_payouts set status='cancelled' where id=%s", (po['id'],))
     assert superadmin.post(url, json=body).status_code == 200
     assert superadmin.post(url, json=body).status_code == 409
     with tx() as conn:
@@ -238,3 +255,19 @@ def test_prazo_repasse_serializa_agendamento_com_alteracao(world):
     with tx() as settings_conn:
         row = one(settings_conn, 'select pg_try_advisory_xact_lock(%s) as acquired', (598071,))
         assert row['acquired']
+
+
+def test_prazo_bloqueado_exibe_venda_de_envio_pendente(world, freeze):
+    freeze(at(2, 8))
+    player = login(make_user('jogador_envio665'))
+    rid = reserve(player, world, 10).json()['id']
+    assert pay(player, rid).status_code == 200
+    with tx() as conn:
+        payment = one(conn, "select id from payments where reservation_id=%s and status='approved'", (rid,))
+        conn.execute("""insert into stripe_transfers(payment_id, owner_cents, streamer_cents, status)
+                         values (%s, 1, 0, 'sending')""", (payment['id'],))
+    admin, _ = admin_api('super_envio665')
+    response = admin.put('/admin/settings/payout_delay_days', json={'value': 8, 'reason': 'Alteração solicitada'})
+    assert response.status_code == 409
+    assert response.json()['code'] == 'payout_in_progress'
+    assert str(payment['id']) in response.text

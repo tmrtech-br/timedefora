@@ -379,7 +379,7 @@ export default function Params() {
           </fieldset>
           <fieldset className="param param-advanced" style={{ margin: 0, minWidth: 0 }} disabled={busy || !isSuper}>
             <div><h3>Prazo dos repasses<span className="pill amber" style={{ marginLeft: 8 }}>crítico</span></h3>
-              <p>Vale para novas vendas após o aceite dos termos, por Pix e Stripe. Vendas anteriores mantêm seu prazo. A sessão deve ter terminado sem incidente há pelo menos 24 horas.</p></div>
+              <p>Vale para repasses pendentes por Pix e Stripe, inclusive de vendas anteriores. A sessão deve ter terminado sem incidente há pelo menos 24 horas.</p></div>
             <label className="field">Dias
               <input type="number" min={1} max={30} value={payoutDraft ?? String(v.payout_delay_days ?? 7)} aria-invalid={!!payoutError}
                 onChange={(e) => { setPayoutDraft(e.target.value); setPayoutError(''); }}
