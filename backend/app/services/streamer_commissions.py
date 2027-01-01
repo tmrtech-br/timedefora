@@ -295,6 +295,27 @@ def decide(conn, commission_id, *, action: str, actor_user_id: str, reason: str,
     return {'ok': True, 'idempotent': False, 'commission': updated}
 
 
+def record_platform_delay(conn, commission_id, *, actor_user_id: str, reason: str) -> dict:
+    """Registra uma atribuição manual, sem liberar a comissão nem presumir atraso."""
+    reason = (reason or '').strip()
+    if not 5 <= len(reason) <= 500:
+        raise unprocessable('reason_required', 'Informe o motivo com 5 a 500 caracteres.')
+    commission = one(conn, 'select id, status from streamer_commissions where id=%s for update', (commission_id,))
+    if not commission:
+        raise not_found('Comissão não encontrada.')
+    if commission['status'] != 'held':
+        raise conflict('commission_not_held', 'Somente comissões retidas podem receber este registro.')
+    hold = one(conn, 'select id from streamer_review_holds where commission_id=%s and ended_at is null for update',
+               (commission_id,))
+    if not hold:
+        raise conflict('review_hold_missing', 'A retenção não possui histórico de análise.')
+    event = insert(conn, 'streamer_review_history', {'hold_id': hold['id'], 'event': 'platform_delay',
+                   'reason': reason, 'status': 'held', 'actor_user_id': actor_user_id})
+    audit_event(conn, 'streamer.commission_platform_delay', 'streamer_commissions', commission_id,
+                reason=reason, details={'review_hold_id': str(hold['id']), 'event_id': str(event['id'])})
+    return {'ok': True, 'event_id': event['id']}
+
+
 def review_queue(conn) -> list[dict]:
     return all_(conn, '''
         select st.id, st.streamer_id, sm.name streamer_name, st.reservation_id, r.code reservation_code,

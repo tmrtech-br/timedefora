@@ -3814,6 +3814,11 @@ CRITICAL_SETTINGS = {'ps5_disconnect_ai_enabled', 'console_error_guard_enabled',
                      'psapp_link_enabled', 'payout_delay_days', 'payment_gateway', 'stripe_required_to_publish', 'stripe_payout_weekday', 'stripe_payout_hour', 'streamer_retained_expiry_days', 'streamer_retained_expiry_test', 'streamer_terms_notice_days', 'streamer_pix_mfa_cooldown_hours', 'streamer_applications_enabled', 'streamer_confirmation_daily_limit', 'streamer_digest_hour', 'payments_live', 'payments_real_since', 'spectator_mode_enabled', 'spectator_console_ids', 'spectator_max_per_console',
                      'spectator_requires_screen_guard', 'checkout_connection_consent_enabled', 'checkout_connection_policy_version'}
 
+STREAMER_REVIEW_SETTINGS = {'streamer_review_days', 'streamer_review_external_days',
+                            'streamer_review_day_type', 'streamer_review_external_day_type',
+                            'streamer_review_holidays'}
+CRITICAL_SETTINGS |= STREAMER_REVIEW_SETTINGS
+
 
 @router.get('/settings/payment-account')
 def payment_account(p: Principal = Depends(ADMIN)):
@@ -3974,8 +3979,9 @@ def get_all_settings(p: Principal = Depends(ADMIN)):
     hidden = set() if _money_visible(p) else set(MONEY_SETTINGS)  # só as chaves: mascarar texto seria gravado de volta
     if not p.has('superadmin'):
         hidden.update(('multiplayer_enabled', 'multiplayer_test_users'))
+        hidden.update(STREAMER_REVIEW_SETTINGS)
     return {'values': {k: v for k, v in current.items() if k not in hidden},
-            'defaults': {k: v for k, v in DEFAULTS.items() if k not in hidden}, 'critical': sorted(CRITICAL_SETTINGS),
+            'defaults': {k: v for k, v in DEFAULTS.items() if k not in hidden}, 'critical': sorted(CRITICAL_SETTINGS - hidden),
             'spectator': spectator, 'psapp_unlinked_ps5': unlinked,
             'psapp_unlinked_reservations': doomed,
             'supplier_readiness': legal.supplier_readiness(current),
@@ -4032,6 +4038,23 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
             raise unprocessable('validation_error', 'Informe um motivo com pelo menos 5 caracteres.')
     if key in CRITICAL_SETTINGS - {'sales_paused'} and not p.has('superadmin'):
         raise forbidden('Somente superadministradores alteram esta configuração.')
+    if key in STREAMER_REVIEW_SETTINGS:
+        if len(body.reason.strip()) < 5:
+            raise unprocessable('validation_error', 'Informe um motivo com pelo menos 5 caracteres.')
+        if key in ('streamer_review_days', 'streamer_review_external_days') and (type(body.value) is not int or not 1 <= body.value <= 365):
+            raise unprocessable('validation_error', 'Informe um prazo inteiro de 1 a 365 dias.')
+        if key in ('streamer_review_day_type', 'streamer_review_external_day_type') and body.value not in ('business', 'calendar'):
+            raise unprocessable('validation_error', 'Tipo de dia inválido.')
+        if key == 'streamer_review_holidays':
+            if not isinstance(body.value, list) or len(body.value) > 1000:
+                raise unprocessable('validation_error', 'Informe uma lista de datas de feriados.')
+            try:
+                if any(not isinstance(v, str) or date.fromisoformat(v).isoformat() != v for v in body.value):
+                    raise ValueError
+            except ValueError:
+                raise unprocessable('validation_error', 'Informe datas válidas no formato AAAA-MM-DD.') from None
+            if len(set(body.value)) != len(body.value):
+                raise unprocessable('validation_error', 'Informe datas de feriados sem repetição.')
     default = DEFAULTS[key]
     if key == 'spectator_max_per_console' and (type(body.value) is not int or not 1 <= body.value <= 50):
         raise unprocessable('validation_error', 'Limite de espectadores: use de 1 a 50.')
