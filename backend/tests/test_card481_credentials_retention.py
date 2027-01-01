@@ -76,6 +76,8 @@ def test_other_retention_classes_do_not_change():
             'console.multiplayer_gate_enrolled', 'console.multiplayer_gate_released',
             'console.multiplayer_gate_recovery_requested', 'console.multiplayer_gate_recovery_result',
             'console.multiplayer_gate_agent_restart', 'console.multiplayer_gate_signal',
+            # Card 678: somente a ação nova passa da classe padrão de 3 para 7 dias.
+            'reservation.replacement_entry_blocked',
         }
         multiplayer_changes = [r for r in changed if r['a'] in multiplayer_actions and r['after'] == 7]
         assert {(r['a'], r['before'], r['after']) for r in multiplayer_changes} == {
