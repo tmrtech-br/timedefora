@@ -1,5 +1,5 @@
 'use client';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import Agenda from '@/components/admin/Agenda';
 import Agents from '@/components/admin/Agents';
 import ConsoleNow from '@/components/admin/ConsoleNow';
@@ -28,5 +28,7 @@ const MAP: Record<string, React.ComponentType> = { agora: ConsoleNow, consoles: 
 export default function Section() {
   const { section } = useParams<{ section: string }>();
   const C = MAP[section];
-  return C ? <C /> : <Alert inline kind="error">Seção não encontrada.</Alert>;
+  // Card 685: o aviso de candidatura pode ser clicado com Streamers já aberta; remontar abre a aba pedida e recarrega.
+  const aba = useSearchParams()?.get('aba');
+  return C ? <C key={section === 'streamers' ? `aba:${aba}` : section} /> : <Alert inline kind="error">Seção não encontrada.</Alert>;
 }
