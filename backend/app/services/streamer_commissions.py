@@ -328,14 +328,65 @@ def record_platform_delay(conn, commission_id, *, actor_user_id: str, reason: st
 
 
 def review_queue(conn) -> list[dict]:
-    return all_(conn, '''
+    from .streamer_review_auto import _calendar
+    from .streamer_review_deadline import checked_deadline
+    rows = all_(conn, '''
         select st.id, st.streamer_id, sm.name streamer_name, st.reservation_id, r.code reservation_code,
                g.title game, st.base_cents, st.amount_cents, st.status, st.hold_reason, st.version,
-               s.ended_at session_ended_at, st.updated_at
+               s.ended_at session_ended_at, st.updated_at, b.basis review_basis,
+               h.held_at review_held_at, h.original_days, h.original_external_days, h.original_day_type,
+               coalesce(cal.holidays,h.original_holidays) review_holidays
         from streamer_commissions st
         join streamers sm on sm.id=st.streamer_id
         join reservations r on r.id=st.reservation_id
         join games g on g.id=r.game_id
         join game_sessions s on s.id=st.session_id
+        left join streamer_review_holds h on h.commission_id=st.id and h.ended_at is null
+        left join streamer_review_basis b on b.hold_id=h.id
+        left join lateral (select holidays from streamer_review_calendar_corrections
+                           where hold_id=h.id order by created_at desc,id desc limit 1) cal on true
         where st.status='held'
         order by st.updated_at desc, st.id limit 300''')
+    for row in rows:
+        if row['review_basis'] not in ('general', 'bank_dispute'):
+            row['review_auto_status'] = 'evidencia_insuficiente'
+        else:
+            external = row['review_basis'] == 'bank_dispute'
+            calendar = _calendar(row['review_holidays'])
+            try:
+                due = checked_deadline(row['review_held_at'], row['original_external_days'] if external else row['original_days'],
+                                       'calendar' if external else row['original_day_type'], calendar) if calendar is not None else None
+            except (ValueError, TypeError):
+                due = None
+            row['review_auto_status'] = 'calendario_valido' if due else 'calendario_incompleto'
+        for key in ('review_held_at', 'original_days', 'original_external_days', 'original_day_type', 'review_holidays'):
+            row.pop(key, None)
+    return rows
+
+
+def correct_review_calendar(conn, commission_id, *, holidays: list[str], reason: str, actor_user_id: str) -> dict:
+    from datetime import date
+    from psycopg.types.json import Jsonb
+    reason = (reason or '').strip()
+    if not 5 <= len(reason) <= 200:
+        raise unprocessable('reason_required', 'Informe motivo com 5 a 200 caracteres, sem dados pessoais.')
+    if not isinstance(holidays, list) or not 1 <= len(holidays) <= 1000:
+        raise unprocessable('invalid_calendar', 'Informe uma lista não vazia de feriados.')
+    try:
+        if any(not isinstance(v, str) or date.fromisoformat(v).isoformat() != v for v in holidays):
+            raise ValueError
+    except ValueError:
+        raise unprocessable('invalid_calendar', 'Informe datas válidas no formato AAAA-MM-DD.') from None
+    if len(set(holidays)) != len(holidays):
+        raise unprocessable('invalid_calendar', 'Não repita datas.')
+    commission = one(conn, 'select id,status from streamer_commissions where id=%s for update', (commission_id,))
+    if not commission:
+        raise not_found('Comissão não encontrada.')
+    hold = one(conn, 'select id from streamer_review_holds where commission_id=%s and ended_at is null for update', (commission_id,))
+    if commission['status'] != 'held' or not hold:
+        raise conflict('commission_not_held', 'Somente retenções abertas podem ser corrigidas.')
+    correction = insert(conn, 'streamer_review_calendar_corrections', {'hold_id': hold['id'],
+                        'holidays': Jsonb(sorted(holidays)), 'actor_user_id': actor_user_id, 'reason': reason})
+    audit_event(conn, 'streamer.commission_calendar_corrected', 'streamer_review_holds', hold['id'],
+                reason=reason, details={'correction_id': str(correction['id']), 'holidays_count': len(holidays)})
+    return {'ok': True, 'correction_id': correction['id']}

@@ -91,6 +91,7 @@ DEFAULTS = {
     'streamer_review_day_type': 'business',
     'streamer_review_external_day_type': 'calendar',
     'streamer_review_holidays': [],
+    'streamer_review_auto_release_enabled': False,
     'streamer_retained_expiry_since': '',     # card 656: sem uso
     'streamer_terms_notice_days': 30,          # card 604: aviso antes de uma versão nova dos Termos do Streamer valer
     'streamer_retained_expiry_test': False,    # card 656: sem uso

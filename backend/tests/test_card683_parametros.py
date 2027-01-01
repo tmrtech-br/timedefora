@@ -16,6 +16,7 @@ from test_card499_streamers import _buy, _commission, _payment, _play, _setup
     ('streamer_review_day_type', 'business'),
     ('streamer_review_external_day_type', 'calendar'),
     ('streamer_review_holidays', ['2027-01-01']),
+    ('streamer_review_auto_release_enabled', False),
 ])
 def test_apenas_superadmin_altera(world, key, value):
     admin, _ = admin_api('admin683', role='admin')

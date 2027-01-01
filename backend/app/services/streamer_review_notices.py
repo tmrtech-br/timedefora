@@ -44,7 +44,7 @@ def _category(reason, *, code=False, result=False):
 def _deadline(row):
     external = row['original_basis'] == 'bank_dispute'
     count = row['original_external_days'] if external else row['original_days']
-    kind = row['original_external_day_type'] if external else row['original_day_type']
+    kind = 'calendar' if external else row['original_day_type']
     return (f'{count} dias úteis (segunda a sexta, exceto feriados nacionais)' if kind == 'business'
             else f'{count} dias corridos')
 
@@ -125,11 +125,13 @@ def run(limit: int = 50) -> int:
                coalesce(e.reason, (select x.reason from streamer_review_history x where x.hold_id=h.id
                          and x.event='reason_changed' order by x.occurred_at desc,x.id desc limit 1),h.initial_reason)
              end current_reason,
-             h.original_basis, h.original_days, h.original_external_days, h.original_day_type,
+             case when b.basis='bank_dispute' then 'bank_dispute' else h.original_basis end original_basis,
+             h.original_days, h.original_external_days, h.original_day_type,
              h.original_external_day_type, r.code,
              (select d.decided_cause from streamer_commission_decisions d
               where d.commission_id=c.id and d.action='reject' order by d.created_at desc, d.id desc limit 1) rejection_cause
           from streamer_review_history e join streamer_review_holds h on h.id=e.hold_id
+          left join streamer_review_basis b on b.hold_id=h.id
           join streamer_commissions c on c.id=h.commission_id join streamers s on s.id=c.streamer_id
           join reservations r on r.id=c.reservation_id left join users u on u.id=s.user_id
           where ((e.event='held' and h.ended_at is null and not exists

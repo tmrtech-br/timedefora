@@ -186,6 +186,19 @@ class PlatformDelayIn(BaseModel):
     idempotency_key: str = Field(min_length=8, max_length=128)
 
 
+class ReviewCalendarIn(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    holidays: list[str] = Field(min_length=1, max_length=1000)
+    reason: str = Field(min_length=5, max_length=200)
+
+
+@router.post('/streamers/commissions/{commission_id}/review-calendar')
+def correct_streamer_review_calendar(commission_id: uuid.UUID, body: ReviewCalendarIn, p: Principal = Depends(SUPER)):
+    with tx(p.user_id) as conn:
+        return jsonable(streamer_commissions.correct_review_calendar(
+            conn, commission_id, holidays=body.holidays, reason=body.reason, actor_user_id=p.user_id))
+
+
 @router.post('/streamers/commissions/{commission_id}/platform-delay')
 def record_streamer_platform_delay(commission_id: uuid.UUID, body: PlatformDelayIn, p: Principal = Depends(ADMIN)):
     with tx(p.user_id) as conn:

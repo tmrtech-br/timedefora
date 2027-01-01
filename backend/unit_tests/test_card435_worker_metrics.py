@@ -59,6 +59,7 @@ def _stub_worker_tick(monkeypatch, *, order=None):
     monkeypatch.setattr(worker, '_console_health', record('console_health', None))
     monkeypatch.setattr(worker.notifications, 'process_deliveries', record('emails', 0))
     monkeypatch.setattr(worker.streamer_review_notices, 'run', record('streamer_review_notices', 0))
+    monkeypatch.setattr(worker.streamer_review_auto, 'run', record('streamer_review_auto', 0))
     monkeypatch.setattr(worker.payments, 'dispatch_refunds', record('refunds_dispatched', 0))
     monkeypatch.setattr(worker.payments, 'reconcile_pending', record('reconcile_pending', 0))
     monkeypatch.setattr(worker.support_attachments, 'purge_expired', record('support_attachments_purge', 0))

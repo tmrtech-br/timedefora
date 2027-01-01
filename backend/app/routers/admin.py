@@ -3816,7 +3816,7 @@ CRITICAL_SETTINGS = {'ps5_disconnect_ai_enabled', 'console_error_guard_enabled',
 
 STREAMER_REVIEW_SETTINGS = {'streamer_review_days', 'streamer_review_external_days',
                             'streamer_review_day_type', 'streamer_review_external_day_type',
-                            'streamer_review_holidays'}
+                            'streamer_review_holidays', 'streamer_review_auto_release_enabled'}
 CRITICAL_SETTINGS |= STREAMER_REVIEW_SETTINGS
 
 
