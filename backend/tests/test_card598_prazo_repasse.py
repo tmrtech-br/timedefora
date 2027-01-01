@@ -23,7 +23,7 @@ def preservar_politicas(clean):
                          (row['is_current'], row['requires_legal_review'], row['published_at'], row['body'], row['id']))
 
 
-def test_venda_antiga_conserva_24h_quando_parametro_muda(world, freeze):
+def test_venda_antiga_pendente_adota_parametro_vigente(world, freeze):
     owner = make_user('dono_card598', roles=('client', 'owner'))
     _console_do_dono(world, owner)
     freeze(at(2, 8))
@@ -35,10 +35,10 @@ def test_venda_antiga_conserva_24h_quando_parametro_muda(world, freeze):
     session = player.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).json()
     freeze(at(2, 8, 5))
     assert player.post(f"/sessions/{session['session_id']}/end").status_code == 200
-    freeze(at(3, 8, 4))
+    freeze(at(9, 7, 59))
     with tx() as conn:
         assert owner_payouts.schedule_due(conn) == 0
-    freeze(at(3, 8, 5))
+    freeze(at(9, 8))
     with tx() as conn:
         assert owner_payouts.schedule_due(conn) == 1
         payout = one(conn, 'select p.id from owner_payouts p join owner_settlements s on s.id=p.settlement_id where s.reservation_id=%s', (rid,))
@@ -46,6 +46,10 @@ def test_venda_antiga_conserva_24h_quando_parametro_muda(world, freeze):
     assert superadmin.put('/admin/settings/payout_delay_days', json={'value': 10, 'reason': 'Prazo atualizado'}).status_code == 200
     with tx() as conn:
         assert one(conn, "select 1 from notifications where user_id=%s and event_code='payout_delay_changed'", (owner['id'],))
+        assert owner_payouts.dispatch(conn) == 0
+        assert one(conn, 'select status from owner_payouts where id=%s', (payout['id'],))['status'] == 'scheduled'
+    freeze(at(12, 8))
+    with tx() as conn:
         assert owner_payouts.dispatch(conn) == 1
         assert one(conn, 'select status from owner_payouts where id=%s', (payout['id'],))['status'] == 'awaiting_manual'
 
@@ -194,3 +198,121 @@ def test_venda_mantem_ultimo_prazo_aceito_apos_publicacao_posterior(world):
                 (user['id'], current['id'], context, Jsonb({'body': current['body']})))
         assert payout_deadline.sale_snapshot(conn, owner['id'], streamer['id']) == {
             'owner_payout_days': 10, 'streamer_payout_days': 10}
+
+
+def test_revisao_data_aprovacao_exige_superadmin_e_auditoria(world, freeze):
+    owner = make_user('dono_revisao665', roles=('client', 'owner'))
+    _console_do_dono(world, owner)
+    freeze(at(2, 8))
+    player = login(make_user('jogador_revisao665'))
+    rid = reserve(player, world, 10).json()['id']
+    assert pay(player, rid).status_code == 200
+    _real_sale(rid)
+    worker.tick()
+    session = player.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).json()
+    freeze(at(2, 8, 5))
+    assert player.post(f"/sessions/{session['session_id']}/end").status_code == 200
+    with tx() as conn:
+        payment = one(conn, "select id from payments where reservation_id=%s and status='approved'", (rid,))
+        conn.execute('update payments set approved_at=null where id=%s', (payment['id'],))
+    freeze(at(9, 8, 6))
+    with tx() as conn:
+        assert owner_payouts.schedule_due(conn) == 0
+    admin, _ = admin_api('admin_revisao665', role='admin')
+    superadmin, actor = admin_api('super_revisao665')
+    mfa_pending, pending_actor = admin_api('super_revisao665_mfa')
+    with tx() as conn:
+        conn.execute('update auth_sessions set mfa_verified_at=null where user_id=%s', (pending_actor['id'],))
+    body = {'approved_at': at(2, 8).isoformat(), 'reason': 'Comprovante conferido no provedor'}
+    url = f"/admin/payouts/missing-approval/{payment['id']}"
+    assert any(row['id'] == str(payment['id']) for row in superadmin.get('/admin/payouts/missing-approval').json())
+    assert admin.post(url, json=body).status_code == 403
+    pending_response = mfa_pending.post(url, json=body)
+    assert pending_response.status_code == 403 and pending_response.json()['code'] == 'mfa_required'
+    with tx() as conn:
+        assert one(conn, 'select approved_at from payments where id=%s', (payment['id'],))['approved_at'] is None
+        assert not one(conn, "select 1 from audit_logs where action='payment.approval_date_verified' and record_id=%s", (str(payment['id']),))
+    assert superadmin.post(url, json={**body, 'approved_at': at(1, 8).isoformat()}).status_code == 422
+    assert superadmin.post(url, json={**body, 'approved_at': at(10, 8).isoformat()}).status_code == 422
+    assert superadmin.post(url, json={**body, 'approved_at': '2026-12-02T08:00:00'}).status_code == 422
+    assert superadmin.post(url, json={**body, 'reason': '     '}).status_code == 422
+    assert superadmin.post(url, json={**body, 'extra': True}).status_code == 422
+    with tx() as conn:
+        st = one(conn, 'select * from owner_settlements where reservation_id=%s', (rid,))
+        po = one(conn, """insert into owner_payouts(settlement_id, owner_user_id, amount_cents, status, scheduled_for)
+            values (%s,%s,%s,'scheduled',%s) returning id""", (st['id'], owner['id'], st['owner_cents'], at(2, 8, 5)))
+    assert superadmin.post(url, json=body).status_code == 409
+    assert all(row['id'] != str(payment['id']) for row in superadmin.get('/admin/payouts/missing-approval').json())
+    with tx() as conn:
+        conn.execute("update owner_payouts set status='cancelled' where id=%s", (po['id'],))
+    assert superadmin.post(url, json=body).status_code == 200
+    assert superadmin.post(url, json=body).status_code == 409
+    with tx() as conn:
+        row = one(conn, 'select approved_at from payments where id=%s', (payment['id'],))
+        event = one(conn, "select actor_user_id, reason from audit_logs where action='payment.approval_date_verified' and record_id=%s", (str(payment['id']),))
+    assert row['approved_at'] == at(2, 8)
+    assert event['actor_user_id'] == actor['id']
+    assert event['reason'] == body['reason']
+
+
+def test_prazo_repasse_serializa_agendamento_com_alteracao(world):
+    with tx() as scheduling_conn, tx() as settings_conn:
+        owner_payouts.schedule_due(scheduling_conn)
+        row = one(settings_conn, 'select pg_try_advisory_xact_lock(%s) as acquired', (598071,))
+        assert not row['acquired']
+    with tx() as settings_conn:
+        row = one(settings_conn, 'select pg_try_advisory_xact_lock(%s) as acquired', (598071,))
+        assert row['acquired']
+
+
+def test_prazo_bloqueado_exibe_venda_de_envio_pendente(world, freeze):
+    freeze(at(2, 8))
+    player = login(make_user('jogador_envio665'))
+    rid = reserve(player, world, 10).json()['id']
+    assert pay(player, rid).status_code == 200
+    with tx() as conn:
+        payment = one(conn, "select id from payments where reservation_id=%s and status='approved'", (rid,))
+        conn.execute("""insert into stripe_transfers(payment_id, owner_cents, streamer_cents, status)
+                         values (%s, 1, 0, 'sending')""", (payment['id'],))
+    admin, _ = admin_api('super_envio665')
+    response = admin.put('/admin/settings/payout_delay_days', json={'value': 8, 'reason': 'Alteração solicitada'})
+    assert response.status_code == 409
+    assert response.json()['code'] == 'payout_in_progress'
+    assert str(payment['id']) in response.text
+
+
+def test_lote_stripe_legado_usa_somente_repasse_pendente_da_parcela(world, freeze):
+    from datetime import timedelta
+    from uuid import uuid4
+    from app.services import stripe_payouts
+
+    owner = make_user('dono_lote665', roles=('client', 'owner'))
+    _console_do_dono(world, owner)
+    freeze(at(2, 8))
+    player = login(make_user('jogador_lote665'))
+    rid = reserve(player, world, 10).json()['id']
+    assert pay(player, rid).status_code == 200
+    worker.tick()
+    session = player.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).json()
+    freeze(at(2, 8, 5))
+    assert player.post(f"/sessions/{session['session_id']}/end").status_code == 200
+    base = at(2, 8, 5)
+    with tx() as conn:
+        payment = one(conn, "select id from payments where reservation_id=%s and status='approved'", (rid,))
+        settlement = one(conn, 'select * from owner_settlements where reservation_id=%s', (rid,))
+        conn.execute("update payments set provider='stripe', approved_at=null where id=%s", (payment['id'],))
+        conn.execute("""insert into stripe_splits(payment_id,total_cents,refunded_cents,owner_cents,streamer_cents,platform_cents)
+                        values (%s,1000,0,500,0,500)""", (payment['id'],))
+        conn.execute("""insert into owner_payouts(settlement_id,owner_user_id,amount_cents,status,scheduled_for,created_at)
+                        values (%s,%s,%s,'scheduled',%s,%s)""", (settlement['id'], owner['id'], settlement['owner_cents'], base, base))
+        batch = uuid4()
+        due = base + timedelta(days=7)
+        def candidates(moment):
+            return {row['id'] for row in stripe_payouts._candidates(conn, batch, moment, moment)}
+        assert payment['id'] not in candidates(due - timedelta(microseconds=1))
+        assert payment['id'] in candidates(due)
+        conn.execute("update owner_payouts set status='cancelled' where settlement_id=%s", (settlement['id'],))
+        assert payment['id'] not in candidates(due + timedelta(days=1))
+        conn.execute("update owner_payouts set status='scheduled' where settlement_id=%s", (settlement['id'],))
+        conn.execute('update stripe_splits set owner_cents=0, streamer_cents=500 where payment_id=%s', (payment['id'],))
+        assert payment['id'] not in candidates(due + timedelta(days=1))

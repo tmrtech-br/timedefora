@@ -4248,6 +4248,9 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
             streamer_terms.lock(conn)
             streamer_terms.promote(conn)
             payout_deadline.lock(conn, exclusive=True)
+            stuck = one(conn, "select payment_id from stripe_transfers where status='sending' order by claimed_at nulls first limit 1")
+            if stuck:
+                raise conflict('payout_in_progress', f"Aguarde ou concilie a transferência pendente da venda {stuck['payment_id']}.")
         schedule_key = key in ('payment_gateway', 'stripe_payout_weekday', 'stripe_payout_hour')
         previous_value = one(conn, 'select value from global_settings where key=%s', (key,)) if schedule_key or key == 'payout_delay_days' else None
         conn.execute('''insert into global_settings(key, value, updated_by) values (%s,%s,%s)
@@ -4818,6 +4821,61 @@ def stripe_account_unlink(user_id: uuid.UUID, body: StripeUnlinkIn, p: Principal
     if len(reason) < 5:   # só espaços não é motivo
         raise unprocessable('validation_error', 'Informe o motivo (ao menos 5 caracteres).')
     stripe_accounts.unlink(user_id, p.user_id, reason)
+    return {'ok': True}
+
+
+class PayoutApprovalEvidenceIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    approved_at: AwareDatetime
+    reason: str = Field(..., min_length=5, max_length=500)
+
+
+@router.get('/payouts/missing-approval')
+def payout_missing_approval(p: Principal = Depends(ADMIN)):
+    """Pendências de pagamento sem data de aprovação para revisão administrativa."""
+    _require_money(p)
+    with tx() as conn:
+        rows = all_(conn, """select pm.id, pm.reservation_id, r.code, pm.provider, pm.status
+            from payments pm join reservations r on r.id=pm.reservation_id
+            where not pm.is_duplicate and pm.status in ('approved','refunded','charged_back')
+              and pm.approved_at is null
+              and not exists (select 1 from owner_payouts po join owner_settlements st on st.id=po.settlement_id where st.reservation_id=pm.reservation_id and po.status <> 'cancelled')
+              and not exists (select 1 from streamer_commissions sc where sc.reservation_id=pm.reservation_id and sc.payout_id is not null)
+              and not exists (select 1 from stripe_transfers tr where tr.payment_id=pm.id and tr.status <> 'cancelled')
+              and (
+                exists (select 1 from owner_settlements st where st.reservation_id=pm.reservation_id
+                        and st.status in ('held','eligible')) or
+                exists (select 1 from streamer_commissions st where st.reservation_id=pm.reservation_id
+                        and st.status in ('held','eligible')))
+            order by pm.created_at, pm.id limit 300""")
+        return jsonable(rows)
+
+
+@router.post('/payouts/missing-approval/{payment_id}')
+def payout_record_approval(payment_id: uuid.UUID, body: PayoutApprovalEvidenceIn, p: Principal = Depends(SUPER)):
+    """Registra data comprovada sem remover retenções; o prazo normal continua aplicável."""
+    reason = body.reason.strip()
+    if len(reason) < 5:
+        raise unprocessable('validation_error', 'Informe a comprovação da data de aprovação.')
+    if body.approved_at > timeutil.now():
+        raise unprocessable('validation_error', 'A data de aprovação não pode estar no futuro.')
+    with tx(p.user_id) as conn:
+        row = one(conn, 'select id, reservation_id, status, approved_at, created_at, is_duplicate from payments where id=%s for update', (payment_id,))
+        if not row:
+            raise not_found('Pagamento não encontrado.')
+        if row['is_duplicate'] or row['status'] not in ('approved', 'refunded', 'charged_back') or row['approved_at'] is not None:
+            raise conflict('approval_review_unavailable', 'Pagamento não está pendente de data de aprovação.')
+        if body.approved_at < row['created_at']:
+            raise unprocessable('validation_error', 'A data de aprovação é anterior à criação do pagamento.')
+        if one(conn, """select 1 where exists (select 1 from owner_payouts po join owner_settlements st on st.id=po.settlement_id where st.reservation_id=%s and po.status <> 'cancelled') or exists (select 1 from streamer_commissions sc where sc.reservation_id=%s and sc.payout_id is not null) or exists (select 1 from stripe_transfers tr where tr.payment_id=%s and tr.status <> 'cancelled')""", (row['reservation_id'], row['reservation_id'], payment_id)):
+            raise conflict('approval_review_unavailable', 'Já existe repasse para este pagamento.')
+        if not one(conn, """select 1 from payments pm where pm.id=%s and (
+            exists (select 1 from owner_settlements st where st.reservation_id=pm.reservation_id and st.status in ('held','eligible')) or
+            exists (select 1 from streamer_commissions st where st.reservation_id=pm.reservation_id and st.status in ('held','eligible')))""", (payment_id,)):
+            raise conflict('approval_review_unavailable', 'Não há repasse pendente para este pagamento.')
+        conn.execute('update payments set approved_at=%s where id=%s', (body.approved_at, payment_id))
+        audit_event(conn, 'payment.approval_date_verified', 'payments', payment_id, reason=reason,
+                    details={'approved_at': body.approved_at.isoformat(), 'previous_approved_at': None})
     return {'ok': True}
 
 

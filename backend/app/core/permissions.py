@@ -22,6 +22,7 @@ ADMIN_MENUS = {
     'settings': ('parametros', 'Parâmetros', 'admin'),
     'policies': ('configuracoes', 'Políticas', 'admin'),
     'owner-reviews': ('aprovacoes', 'Aprovação de consoles', 'admin'),
+    'payouts': ('repasses', 'Repasses a proprietários', 'admin'),
     'owner-payouts': ('repasses', 'Repasses a proprietários', 'admin'),
     'payment-lab': ('simulador-pagamentos', 'Simulador de pagamentos', 'admin'),
     'ai': ('ia', 'Assistente de IA', 'superadmin'),

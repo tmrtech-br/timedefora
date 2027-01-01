@@ -3,7 +3,7 @@ from datetime import timedelta
 
 from ..core import timeutil
 from ..core.db import one
-from . import owner_payouts, streamers
+from . import owner_payouts, payout_deadline, streamers
 
 # A carência de 24 h (owner_payouts.PAYOUT_DELAY) abre o aviso; passado este prazo do fim da sessão, ele é urgente.
 URGENT_AFTER = timedelta(hours=36)
@@ -18,10 +18,10 @@ def summary(conn, include_owners: bool = True) -> dict:
     cutoff = now - owner_payouts.PAYOUT_DELAY
     owners = one(conn, f'''
         select count(*) n, coalesce(sum(p.amount_cents), 0) cents,
-               min(greatest(s.ended_at, (select max(pm.approved_at) + rs.owner_payout_days * interval '1 day' - interval '24 hours'
+               min(greatest(s.ended_at, (select max(coalesce(pm.approved_at, p.created_at)) + {payout_deadline.DAYS_SQL} * interval '1 day' - interval '24 hours'
                    from payments pm join reservations rs on rs.id=pm.reservation_id
                    where pm.reservation_id=st.reservation_id and not pm.is_duplicate and pm.status='approved'
-                   group by rs.owner_payout_days))) oldest
+                   ))) oldest
         from owner_payouts p join owner_settlements st on st.id=p.settlement_id join game_sessions s on s.id=st.session_id
         where p.status in ('scheduled','awaiting_manual','failed')
           and st.status='eligible' and st.owner_cents=p.amount_cents
@@ -34,7 +34,7 @@ def summary(conn, include_owners: bool = True) -> dict:
         select count(distinct st.streamer_id) n, coalesce(sum(st.amount_cents), 0) cents,
                -- A comissão usa o prazo salvo na venda; o atraso conta de quando ela pôde ser paga.
                min(greatest(s.ended_at, {streamers._PAID_AT} +
-                   (select coalesce(rs.streamer_payout_days,7) * interval '1 day' - interval '24 hours'
+                   (select {payout_deadline.DAYS_SQL} * interval '1 day' - interval '24 hours'
                     from reservations rs where rs.id=st.reservation_id))) oldest
         from streamer_commissions st join game_sessions s on s.id=st.session_id
         join streamers sm on sm.id=st.streamer_id

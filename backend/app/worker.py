@@ -18,7 +18,7 @@ from .core.db import close_pool, get_pool, insert, tx
 from .core.db_egress import observed
 from .diagnostic_worker import DiagnosticWorker
 from .gamebridge import AdapterError, get_adapter
-from .services import agent_incidents, console_power, console_profiles, forced_end, maintenance, notifications, operational_leases, owner_payouts, payments, preparation, retained_values, scheduling, sessions, streamer_applications, streamer_retention, streamer_terms, stripe_gateway, support_attachments
+from .services import agent_incidents, console_power, console_profiles, forced_end, maintenance, notifications, operational_leases, owner_payouts, payments, payout_deadline, preparation, retained_values, scheduling, sessions, streamer_applications, streamer_retention, streamer_terms, stripe_gateway, support_attachments
 from .services.consoles import console_ref
 from .services.settings_store import get_settings, use_worker_settings_cache
 from .services.console_reconnect import ConsoleStatusWorker, defer_time_up, lock_session
@@ -593,6 +593,11 @@ def tick() -> dict:
     _step(out, 'stripe_reconcile', lambda: stripe_gateway.reconcile_in_background() and None)
     # Cards 604 e 601: entrada em vigor dos Termos do Streamer e aviso da regra de maioridade.
     _step(out, 'streamer_terms_effective', streamer_terms.promote_due)
+    def _payout_rule_notice():
+        with tx() as conn:
+            if not conn.execute("select 1 from global_settings where key='card665_rollout_notified'").fetchone():
+                payout_deadline.notify_terms_rollout(conn)
+    _step(out, 'payout_rule_notice', _payout_rule_notice)
     _step(out, 'streamer_terms_notice', streamer_retention.announce_adult_terms)
     # Card 656: avisos de valor retido aos 30, 180 e 335 dias (no máximo uma vez por hora).
     _step(out, 'retained_values', retained_values.run_due)

@@ -348,7 +348,10 @@ def test_ai_guide_and_assist_use_dynamic_settings_and_block_attachments_by_defau
     # Item 3 & 9: sem promessa falsa de confirmação/reembolso de fila e explicação fiel do teste de conexão direta
     assert 'pedimos confirmação' not in text.lower()
     assert 'conexão direta antes do pagamento' in text.lower()
-    assert '2 dias úteis' in DEFAULTS['owner_payout_sla_text']
+    assert DEFAULTS['payout_delay_days'] == 7
+    assert 'prazo vigente contado da aprovação do pagamento' in DEFAULTS['owner_payout_sla_text']
+    assert 'pelo menos 24 horas após o encerramento da sessão' in DEFAULTS['owner_payout_sla_text']
+    assert 'Pix manual' in DEFAULTS['owner_payout_sla_text']
 
 
 def test_pre_migration_113_compatibility(monkeypatch):

@@ -36,11 +36,11 @@ def test_aviso_inicial_exige_as_duas_publicacoes_e_eh_idempotente(monkeypatch):
     monkeypatch.setattr(payout_deadline, 'lock', lambda conn, exclusive=False: None)
     monkeypatch.setattr(payout_deadline, 'delay', lambda conn: timedelta(days=7))
     def one(conn, sql, args=()):
-        assert 'card598_rollout_notified' in sql
+        assert 'card665_rollout_notified' in sql
         if state['marked']:
             return None
         state['marked'] = True
-        return {'key': 'card598_rollout_notified'}
+        return {'key': 'card665_rollout_notified'}
     def all_(conn, sql):
         if 'policy_documents' in sql:
             return [{'kind': 'owner_terms', 'version': '2.5'},
@@ -58,7 +58,7 @@ def test_aviso_inicial_exige_as_duas_publicacoes_e_eh_idempotente(monkeypatch):
     payout_deadline.notify_terms_rollout(None)
     payout_deadline.notify_terms_rollout(None)
     assert [item[0] for item in sent] == ['owner', 'streamer']
-    assert all('anteriores mantêm o prazo anterior' in item[2]['aviso'].lower() for item in sent)
+    assert all('prazo vigente se aplica aos repasses pendentes' in item[2]['aviso'].lower() for item in sent)
 
 
 @pytest.mark.parametrize(('owner_accepted', 'streamer_accepted', 'expected'), [
@@ -86,7 +86,8 @@ def test_stripe_preserva_prazos_distintos_por_parcela():
     approved = datetime(2026, 12, 1, tzinfo=timezone.utc)
     sale = {'approved_at': approved, 'owner_payout_days': 2, 'streamer_payout_days': 9}
     assert stripe_splits._mature_roles(sale, approved + timedelta(days=1)) == set()
-    assert stripe_splits._mature_roles(sale, approved + timedelta(days=2)) == {'owner'}
+    assert stripe_splits._mature_roles(sale, approved + timedelta(days=2)) == set()
+    assert stripe_splits._mature_roles(sale, approved + timedelta(days=7)) == {'owner', 'streamer'}
     assert stripe_splits._mature_roles(sale, approved + timedelta(days=9)) == {'owner', 'streamer'}
     legacy = {'approved_at': approved, 'owner_payout_days': None, 'streamer_payout_days': None}
     assert stripe_splits._mature_roles(legacy, approved + timedelta(days=6)) == set()
@@ -164,26 +165,26 @@ def test_publicacao_rejeita_prazo_incompreensivel(monkeypatch):
     assert error.value.code == 'payout_terms_invalid'
 
 
-def test_sql_proprietario_respeita_snapshot_e_cupom_sem_pagamento():
+def test_sql_proprietario_usa_prazo_vigente_e_preserva_cupom():
     import sqlite3
-    from app.services import owner_payouts
+    from app.services import owner_payouts, payout_deadline
     db = sqlite3.connect(':memory:')
     db.executescript("""
-      create table reservations(id text primary key, owner_payout_days integer);
       create table owner_settlements(id text, reservation_id text);
+      create table owner_payouts(settlement_id text, created_at text, status text);
       create table payments(reservation_id text, is_duplicate boolean, status text, approved_at text);
-      insert into reservations values ('antiga',null),('nova',7),('cupom',7),('sem_data',7);
-      insert into owner_settlements values ('antiga','antiga'),('nova','nova'),('cupom','cupom'),('sem_data','sem_data');
+      insert into owner_settlements values ('antiga','antiga'),('nova','nova'),('cupom','cupom'),('sem_data','sem_data'),('repasse','repasse'),('cancelado','cancelado');
       insert into payments values ('antiga',false,'approved','2026-12-02T08:00:00+00:00');
       insert into payments values ('nova',false,'approved','2026-12-02T08:00:00+00:00');
-      insert into payments values ('sem_data',false,'approved',null);
+      insert into payments values ('sem_data',false,'approved',null),('repasse',false,'approved',null),('cancelado',false,'approved',null);
+      insert into owner_payouts values ('repasse','2026-12-02T08:00:00+00:00','scheduled'),('cancelado','2026-12-02T08:00:00+00:00','cancelled');
     """)
-    expr = owner_payouts.MATURE_PAYMENT.replace(
-        "pmaturity.approved_at + rs.owner_payout_days * interval '1 day' > %s",
-        'julianday(pmaturity.approved_at) + rs.owner_payout_days > julianday(?)')
+    expr = owner_payouts.MATURE_PAYMENT.replace(payout_deadline.DAYS_SQL, '7')
+    start = "coalesce(pmaturity.approved_at, (select po.created_at from owner_payouts po\n          where po.settlement_id=st.id and po.status not in ('paid','cancelled')))"
+    expr = expr.replace(start + " + 7 * interval '1 day' > %s", 'julianday(' + start + ') + 7 > julianday(?)')
     query = f'select st.id from owner_settlements st where {expr} order by st.id'
-    assert [r[0] for r in db.execute(query, ('2026-12-08T08:00:00+00:00',))] == ['antiga', 'cupom']
-    assert [r[0] for r in db.execute(query, ('2026-12-09T08:00:00+00:00',))] == ['antiga', 'cupom', 'nova']
+    assert [r[0] for r in db.execute(query, ('2026-12-08T08:00:00+00:00',))] == ['cupom']
+    assert [r[0] for r in db.execute(query, ('2026-12-09T08:00:00+00:00',))] == ['antiga', 'cupom', 'nova', 'repasse']
     db.close()
 
 

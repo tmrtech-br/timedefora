@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from ..core import timeutil
 from ..core.db import all_, one
-from . import owner_payouts, stripe_accounts, stripe_provider, stripe_splits, streamers
+from . import payout_deadline, owner_payouts, stripe_accounts, stripe_provider, stripe_splits, streamers
 
 PAGE_SIZE = 25
 
@@ -48,7 +48,7 @@ def _facts_sql() -> str:
                        and exists (select 1 from payments pp
                          where pp.reservation_id=cr.reservation_id and not pp.is_duplicate
                            and pp.status='approved' and ((pp.provider<>'stripe' and %(test_payout)s) or
-                           (pp.approved_at + coalesce(r.streamer_payout_days,7) * interval '1 day' <= %(stripe_cutoff)s and exists
+                           (pp.approved_at + {payout_deadline.DAYS_SQL} * interval '1 day' <= %(stripe_cutoff)s and exists
                              (select 1 from stripe_splits sp where sp.payment_id=pp.id and sp.hold_reason is null
                                and sp.streamer_user_id=%(user)s and sp.streamer_cents>0)
                             and %(stripe_payable)s and exists (select 1 from stripe_accounts sa
@@ -64,8 +64,8 @@ def _facts_sql() -> str:
                     and not exists (select 1 from payments pp join stripe_splits sp on sp.payment_id=pp.id
                       where pp.reservation_id=cr.reservation_id and sp.hold_reason is not null
                         and sp.hold_reason <> 'aguarda_24h')
-                    then 'Aguardando o prazo de ' || coalesce(r.streamer_payout_days,7) ||
-                         case when coalesce(r.streamer_payout_days,7)=1 then ' dia.' else ' dias.' end
+                    then 'Aguardando o prazo de ' || {payout_deadline.DAYS_SQL} ||
+                         case when {payout_deadline.DAYS_SQL}=1 then ' dia.' else ' dias.' end
                   when st.status='expired' then 'Expirada por prazo de cadastro (regra antiga). Fale com o suporte.'
                   when st.status in ('cancelled','rejected') or cr.status='released' then 'Comissão cancelada.'
                   when st.status='held' then 'Comissão em análise.'

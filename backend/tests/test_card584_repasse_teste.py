@@ -70,7 +70,7 @@ def test_sem_as_tres_condicoes_o_bloqueio_continua_igual(world, freeze, monkeypa
     if blocked != 'fora_da_lista':  # o SQL das consultas é o mesmo de antes do card
         assert owner_payouts.with_test(owner_payouts.PAYABLE_SETTLEMENT) is owner_payouts.PAYABLE_SETTLEMENT
         assert owner_payouts.hidden_test() is owner_payouts.TEST_ONLY_SETTLEMENT
-    freeze(at(4, 9))
+    freeze(at(9, 9))
     assert _schedule() == 0 and _payouts() == []
 
     # Mesmo um repasse gravado à força não é marcado como pago.
@@ -104,7 +104,7 @@ def test_proprietario_de_teste_libera_paga_e_ve_o_recebimento(world, freeze, mon
     assert _settlement(rid)['status'] == 'eligible'
 
     assert _schedule() == 0  # carência de 24 h vale também no teste
-    freeze(at(4, 9))
+    freeze(at(9, 9))
     assert _schedule() == 1
     [payout] = _payouts()
     assert (payout['status'], payout['provider']) == ('awaiting_manual', 'manual')
@@ -129,7 +129,7 @@ def test_venda_real_do_mesmo_dono_continua_sem_etiqueta(world, freeze, monkeypat
     owner, owner_api, admin, rid = _owner_sale(world, freeze)
     _real_sale(rid)
     _enable(monkeypatch, owner['id'])
-    freeze(at(4, 9))
+    freeze(at(9, 9))
     assert _schedule() == 1
     [payout] = _payouts()
     assert payout['provider'] == 'manual'
@@ -218,7 +218,7 @@ def test_id_listado_nao_paga_venda_estornada_ou_contestada(world, freeze, monkey
     if real:
         _real_sale(rid)
     _enable(monkeypatch, owner['id'])
-    freeze(at(4, 9))
+    freeze(at(9, 9))
     assert _schedule() == 1
     _payment_status(rid, status)  # antes de a apuração ser atualizada
     [payout] = _payouts()
@@ -313,5 +313,20 @@ def test_origem_a_conferir_nao_entra_pelo_ramo_de_teste(world, freeze, monkeypat
     with tx() as conn:  # live, sem corte payments_real_since: nem real nem teste
         conn.execute("update payments set provider='mercadopago', provider_environment='live' where reservation_id=%s", (rid,))
     _enable(monkeypatch, owner['id'])
-    freeze(at(4, 9))
+    freeze(at(9, 9))
     assert _schedule() == 0 and _payouts() == []
+
+
+def test_streamer_aguarda_sete_dias_exatos(world, freeze, monkeypatch):
+    from datetime import timedelta
+    admin, streamer, account, _ = _streamer_sale(world, freeze)
+    _enable(monkeypatch, streamer['id'], account['id'])
+    with tx() as conn:
+        sale = one(conn, """select p.approved_at from payments p
+            join streamer_commissions c on c.reservation_id=p.reservation_id
+            where c.streamer_id=%s and p.status='approved' and not p.is_duplicate""", (streamer['id'],))
+    deadline = sale['approved_at'] + timedelta(days=7)
+    freeze(deadline - timedelta(microseconds=1))
+    assert admin.get(f"/admin/streamers/{streamer['id']}").json()['test_available_cents'] == 0
+    freeze(deadline)
+    assert admin.get(f"/admin/streamers/{streamer['id']}").json()['test_available_cents'] > 0

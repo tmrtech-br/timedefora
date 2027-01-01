@@ -11,7 +11,7 @@ from datetime import timedelta
 from ..core import timeutil
 from ..core.db import all_, audit_event, one, tx
 from ..core.errors import AppError, conflict, not_found
-from . import notifications, owner_payouts, stripe_accounts, stripe_provider, streamer_commissions
+from . import notifications, owner_payouts, payout_deadline, stripe_accounts, stripe_provider, streamer_commissions
 from .stripe_provider import StripeProvider
 
 log = logging.getLogger(__name__)
@@ -70,8 +70,8 @@ def _compute(conn, payment: dict) -> dict:
     if platform < 0:
         holds.append('venda_nao_cobre')
     # Mesma espera do Pix: 24 h depois do fim da sessão, para dar tempo de abrir incidente.
-    ended = one(conn, 'select max(ended_at) at from game_sessions where reservation_id = any(%s)', (chain,))['at']
-    if ended and ended > timeutil.now() - owner_payouts.PAYOUT_DELAY:
+    ended = one(conn, 'select case when bool_or(ended_at is null) then null else max(ended_at) end at from game_sessions where reservation_id = any(%s)', (chain,))['at']
+    if not ended or ended > timeutil.now() - owner_payouts.PAYOUT_DELAY:
         holds.append('aguarda_24h')
     sent = _sent_cents(conn, payment['id'])
     kept = payment['amount_cents'] - refunds['done'] if payment['status'] == 'approved' else 0
@@ -240,7 +240,9 @@ def reversal_blocker(holds: list, divergences: list) -> str | None:
 
 def _payment(conn, payment_id, lock: bool = False) -> dict:
     row = one(conn, f'''select p.id, p.reservation_id, p.status, p.provider, p.provider_payment_id, p.amount_cents,
-                               p.approved_at, p.is_duplicate, r.owner_payout_days, r.streamer_payout_days
+                               p.approved_at, p.is_duplicate, r.owner_payout_days, r.streamer_payout_days,
+                               (select max(op.created_at) from owner_payouts op join owner_settlements os on os.id=op.settlement_id
+                                 where os.reservation_id=p.reservation_id and op.status not in ('paid','cancelled')) owner_payout_created_at
                         from payments p join reservations r on r.id=p.reservation_id
                         where p.id=%s {'for update of p' if lock else ''}''', (payment_id,))
     if not row or row['provider'] != 'stripe' or row['is_duplicate']:
@@ -398,13 +400,11 @@ def reconcile_sending(limit: int = 10) -> int:
     return len(rows)
 
 
-def _mature_roles(payment: dict, now) -> set[str]:
-    """O legado Stripe aguardava sete dias para ambas as parcelas."""
-    approved = payment.get('approved_at')
-    if not approved:
-        return set()
+def _mature_roles(payment: dict, now, days: int = 7) -> set[str]:
+    """Aplica o prazo vigente; data do repasse existente só supre a parcela correspondente."""
     return {role for role in ('owner', 'streamer')
-            if approved + timedelta(days=payment.get(f'{role}_payout_days') or 7) <= now}
+            if (base := payment.get('approved_at') or payment.get(f'{role}_payout_created_at'))
+            and base + timedelta(days=days) <= now}
 
 
 def _partition_roles(part: dict, already_sent: set[str], mature_roles: set[str]) -> tuple[list[str], dict]:
@@ -422,13 +422,14 @@ def transfer(payment_id, actor_id: str | None, reason: str, batch_id=None) -> li
         raise AppError(503, 'stripe_unavailable', 'Stripe de teste não configurado.')
     with tx() as conn:
         _payment(conn, payment_id)
+        days = payout_deadline.delay(conn).days
     divergent = _reconcile(payment_id, actor_id, reason)   # antes das retenções: o dinheiro pode já ter saído
     with tx(actor_id) as conn:
         payment = _payment(conn, payment_id, lock=True)
         split = _record(conn, payment)
     if payment['status'] != 'approved':
         raise conflict('payment_not_approved', 'Só venda aprovada pode ser transferida.')
-    if not _mature_roles(payment, timeutil.now()):
+    if not _mature_roles(payment, timeutil.now(), days):
         raise conflict('sale_too_recent', 'A venda ainda não cumpriu o prazo de repasse.')
     if split['hold_reason']:
         raise conflict('split_held', HOLDS[split['hold_reason']])
@@ -459,8 +460,10 @@ def transfer(payment_id, actor_id: str | None, reason: str, batch_id=None) -> li
     results, claimed = [], []
     now = timeutil.now()
     with tx(actor_id) as conn:
+        payout_deadline.lock(conn)
+        days = payout_deadline.delay(conn).days
         current = _payment(conn, payment_id, lock=True)   # serializa duas execuções da mesma venda
-        mature_roles = _mature_roles(current, timeutil.now())
+        mature_roles = _mature_roles(current, timeutil.now(), days)
         if not mature_roles:
             raise conflict('sale_too_recent', 'A venda ainda não cumpriu o prazo de repasse.')
         no_pix = _streamer_without_pix(conn, current['reservation_id'])
@@ -587,7 +590,7 @@ def _send(payment_id, charge: str, account_id: str, item: dict, actor_id: str, r
 
 
 def admin_listing(conn) -> list[dict]:
-    rows = all_(conn, '''select s.payment_id, p.reservation_id, r.code reservation_code, p.approved_at, s.total_cents, s.refunded_cents,
+    rows = all_(conn, '''select s.payment_id, p.reservation_id, r.code reservation_code, p.approved_at, (select max(op.created_at) from owner_payouts op join owner_settlements os on os.id=op.settlement_id where os.reservation_id=p.reservation_id and op.status not in ('paid','cancelled')) owner_payout_created_at, s.total_cents, s.refunded_cents,
             s.owner_cents, s.streamer_cents, s.platform_cents, s.excess_cents, s.hold_reason, r.owner_payout_days, r.streamer_payout_days,
             o.username owner_username, m.username streamer_username,
             coalesce((select json_agg(json_build_object('status', t.status,
@@ -609,12 +612,13 @@ def admin_listing(conn) -> list[dict]:
             exists (select 1 from stripe_transfers t where t.payment_id=s.payment_id and t.status in ('created', 'offset')),
             p.approved_at desc nulls last limit 100''')
     now = timeutil.now()
+    days = payout_deadline.delay(conn).days
     for row in rows:
         reservation_id = row.pop('reservation_id')
         row['owners'] = [{'username': o['username'], 'cents': int(o['cents'])}
                          for o in owner_parts(conn, reservation_id)] if row['hold_reason'] else []
         row['hold'] = HOLDS.get(row.pop('hold_reason'))
-        row['eligible'] = any(row[f'{role}_cents'] > 0 for role in _mature_roles(row, now))
+        row['eligible'] = any(row[f'{role}_cents'] > 0 for role in _mature_roles(row, now, days))
         for item in row['transfers']:
             item['reason'] = HOLDS.get(item['reason'])
     return rows

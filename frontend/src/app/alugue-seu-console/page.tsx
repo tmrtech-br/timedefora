@@ -152,7 +152,7 @@ export default function RentYourConsole() {
             <div><dt>Plataforma</dt><dd>{share === null ? '…' : pct(100 - share)}</dd></div>
           </dl>
           <p className="small muted">A parte da plataforma cobre taxas de pagamento, servidores, transmissão, atendimento aos jogadores e divulgação.
-            Cada venda segue o prazo do termo aceito quando foi feita. Após o aceite do termo novo, vendas posteriores usam o prazo vigente na venda; vendas anteriores mantêm seu prazo. A sessão deve terminar sem incidente há pelo menos 24 horas.
+            O prazo vigente após a aprovação do pagamento vale para repasses pendentes, inclusive de vendas anteriores. A sessão deve terminar sem incidente há pelo menos 24 horas.
             Ter uma chave Pix cadastrada é obrigatório para publicar o console. Sem chave Pix cadastrada não há envio: os valores ficam identificados e disponíveis para regularização.</p>
         </div>
       </section>
