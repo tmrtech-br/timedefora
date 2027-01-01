@@ -104,8 +104,9 @@ def test_estorno_proporcional_recusado_bloqueia_remarcacao(world, freeze, monkey
     options = api.get(f'/reservations/{rid}/recovery')
     assert options.status_code == 200, options.text
     assert options.json()['minutes'] == 30 and options.json()['refund_cents'] == 5000
-    response = api.post(f'/reservations/{rid}/{choice}', json={})
-    assert response.status_code == 409, response.text
+    body = {'obligation_id': options.json()['retry_obligation_id']} if choice == 'platform-refund' else {}
+    response = api.post(f'/reservations/{rid}/{choice}', json=body)
+    assert response.status_code == (200 if choice == 'platform-refund' else 409), response.text
 
 
 @pytest.mark.parametrize('partial', [False, True])

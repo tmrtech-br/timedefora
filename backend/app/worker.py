@@ -160,12 +160,17 @@ def _end_expired_sessions(conn, n, *, session_id=None, process_sessions=True, pr
     ended = 0
     for s in rows:
         with worker_isolation.item(conn, 'sessão', s['id']):
+            r_hint = conn.execute('select * from reservations where id=%s', (s['reservation_id'],)).fetchone()
+            blocked_replacement = False
+            if r_hint and r_hint.get('rescheduled_from'):
+                from .services import refund_obligations
+                blocked_replacement = refund_obligations.chain_blocked(conn, r_hint['id'])
             s = lock_session(conn, s['id'], skip_locked=True)
             if not s or s['status'] not in ('ready', 'active') or s['contract_ends_at'] > n or s['console_down_since']:
                 continue
             if defer_time_up(s, n):
                 continue
-            if not s['first_connected_at'] and payments.full_refund_pending(conn, s['reservation_id']):
+            if not s['first_connected_at'] and (blocked_replacement or payments.full_refund_pending(conn, s['reservation_id'])):
                 r = conn.execute('select * from reservations where id=%s', (s['reservation_id'],)).fetchone()
                 payments.resolve_pending_refund_reservation(conn, r)
                 sessions.end_session(conn, s, 'admin')
@@ -180,10 +185,17 @@ def _end_expired_sessions(conn, n, *, session_id=None, process_sessions=True, pr
     if not process_unserved:
         return ended
     pending = conn.execute("""select * from reservations where status='confirmed' and ends_at <= %s
-                            order by id for update skip locked""", (n,)).fetchall()
+                            order by id""", (n,)).fetchall()
     for r in pending:
         with worker_isolation.item(conn, 'reserva', r['id']):
-            if payments.full_refund_pending(conn, r['id']):
+            if r.get('rescheduled_from'):
+                from .services import refund_obligations
+                blocked = refund_obligations.chain_blocked(conn, r['id'])
+                r = conn.execute('select * from reservations where id=%s', (r['id'],)).fetchone()
+            else:
+                r = conn.execute("select * from reservations where id=%s for update skip locked", (r['id'],)).fetchone()
+                blocked = False
+            if r and r['status'] == 'confirmed' and (blocked or payments.full_refund_pending(conn, r['id'])):
                 payments.resolve_pending_refund_reservation(conn, r)
                 ended += 1
     unserved = conn.execute("""select r.* from reservations r

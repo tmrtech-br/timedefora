@@ -10,7 +10,7 @@ import { dateTime, money, moneyWithCents } from '@/lib/format';
 
 type Suggestion = { game_id: string; title: string; starts_at: string; console: string; console_id: string };
 type Options = {
-  minutes: number; refund_cents: number;
+  minutes: number; refund_cents: number; retry_obligation_id?: string | null;
   same_game: Suggestion | null;
   other_games: Suggestion[];
   suggestions: Suggestion[];
@@ -52,8 +52,8 @@ export default function RecoveryPanel({ reservationId, gameTitle, totalMinutes, 
   async function refund() {
     setBusy(true); setSending('refund'); setErr('');
     try {
-      const r = await post<{ status: string; amount_cents: number }>(`/reservations/${reservationId}/platform-refund`);
-      if (r.status === 'failed') { setErr('O estorno foi recusado. Você pode tentar novamente ou escolher remarcar.'); return; }
+      const r = await post<{ status: string; amount_cents: number }>(`/reservations/${reservationId}/platform-refund`, opts?.retry_obligation_id ? { obligation_id: opts.retry_obligation_id } : undefined);
+      if (r.status === 'failed') { setErr('O estorno foi recusado. Atualize a página para tentar novamente ou fale com o suporte.'); return; }
       setDone(r.status === 'completed' ? `Estorno de ${money(r.amount_cents)} enviado para o seu Pix. Pode levar alguns minutos para aparecer.`
         : 'Estorno solicitado. Nossa equipe vai concluir e você será avisado.');
     } catch (e) { setErr(e instanceof ApiError ? e.message : 'Não foi possível solicitar o estorno.'); }

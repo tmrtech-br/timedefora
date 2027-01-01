@@ -213,6 +213,8 @@
     "psn.ps5_queried": 0,
     "psn.token_expired": 3,
     "psn.token_validated": 3,
+    "payment.mp_mediation": 90,
+    "refund.external_uncertainty_resolved": 90,
     "refund.legacy_resolved": 90,
     "refund.completed": 90,
     "refund.payment_reversed": 90,

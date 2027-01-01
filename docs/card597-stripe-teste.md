@@ -21,7 +21,7 @@ Uma reserva paga no teste **fica confirmada de verdade** e usa o console, sem en
 2. No painel do Stripe **em modo de teste**, criar o webhook `https://<API pública>/webhooks/stripe` com os eventos:
    `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
    `checkout.session.async_payment_failed`, `checkout.session.expired`, `payment_intent.succeeded`,
-   `payment_intent.payment_failed`.
+   `payment_intent.payment_failed`, `charge.dispute.created`, `charge.dispute.updated` e `charge.dispute.closed`.
 3. Gravar as três variáveis no ambiente da API (nunca em chat, log ou commit) e reiniciar pelo worker.
 4. Conferir em Configurações > Marca (Stripe) o logo e as cores; o nome "Time de Fora" já vai na sessão.
 

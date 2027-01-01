@@ -39,7 +39,9 @@ def _paid(conn, r: dict) -> dict | None:
 
 def lock_reservation(conn, r: dict) -> dict:
     """Trava reserva e raiz antes dos pagamentos, na ordem financeira canônica."""
-    reservation_ids = [r['id'], _root(conn, r)['id']]
+    root_id = _root(conn, r)['id']
+    conn.execute('select id from reservations where id=%s for update', (root_id,)).fetchone()
+    reservation_ids = [r['id'], root_id]
     reservations = conn.execute(
         'select * from reservations where id=any(%s) order by id for update', (reservation_ids,),
     ).fetchall()
@@ -113,7 +115,21 @@ def options(conn, r: dict) -> dict:
                    for g, slot in selected]
     same = next((o for o in suggestions if o['game_id'] == str(r['game_id'])), None)
     other = [o for o in suggestions if o['game_id'] != str(r['game_id'])]
-    return {'minutes': minutes, 'refund_cents': el['refund_cents'],
+    retry = conn.execute("""select ob.id, ob.amount_due_cents - coalesce((select sum(done.amount_cents)
+        from refunds done where done.obligation_id=ob.id and done.status='completed'),0) remaining
+        from refund_obligations ob where ob.payment_id=%s and ob.reservation_id=%s and ob.incident_id is null
+        and exists (select 1 from refunds rf where rf.obligation_id=ob.id and rf.status='failed')
+        and not exists (select 1 from refunds rf where rf.obligation_id=ob.id and rf.status in ('requested','processing'))
+        and not exists (select 1 from refund_obligation_resolutions rs where rs.obligation_id=ob.id)
+        and ob.amount_due_cents > coalesce((select sum(done.amount_cents) from refunds done
+            where done.obligation_id=ob.id and done.status='completed'), 0)
+        order by ob.id limit 2""", (el['payment_id'], r['id'])).fetchall() if el['payment_id'] else []
+    retry = [x for x in retry if x['remaining'] > 0]
+    if retry:
+        same, other, suggestions = None, [], []
+    amount = min(el['refund_cents'], retry[0]['remaining']) if len(retry) == 1 else el['refund_cents']
+    return {'minutes': minutes, 'refund_cents': amount,
+            'retry_obligation_id': str(retry[0]['id']) if len(retry) == 1 else None,
             'same_game': same, 'other_games': other, 'suggestions': suggestions,
             'preparation_cleanup_pending': blocked}
 
@@ -285,15 +301,22 @@ def reschedule(conn, user, r: dict, game_id=None, console_id=None, expected_star
     return new
 
 
-def refund(conn, user, r: dict) -> dict:
+def refund(conn, user, r: dict, *, obligation_id=None) -> dict:
     r = lock_reservation(conn, r)
     el = eligibility(conn, r)
     if not el or not el['payment_id'] or el['refund_cents'] <= 0:
         raise conflict('not_refundable', 'Não há valor a estornar para esta reserva.')
-    rf = payments.create_refund(conn, el['payment_id'], el['refund_cents'],
-                                'Falha da plataforma: estorno escolhido pelo cliente.', user.user_id)
+    amount = el['refund_cents']
+    if obligation_id:
+        choices = options(conn, r)
+        if str(choices['retry_obligation_id']) != str(obligation_id):
+            raise conflict('refund_obligation_invalid', 'Não foi possível vincular o reembolso.')
+        amount = choices['refund_cents']
+    rf = payments.create_refund(conn, el['payment_id'], amount,
+        'Falha da plataforma: estorno escolhido pelo cliente.', user.user_id,
+        claimant_id=r['id'] if r.get('rescheduled_from') else None, obligation_id=obligation_id)
     conn.execute("update reservations set resolution_notes=%s where id=%s",
-                 (f"Estorno de {timeutil.money(el['refund_cents'])} solicitado.", r['id']))
+                 (f"Estorno de {timeutil.money(amount)} solicitado.", r['id']))
     return rf
 
 

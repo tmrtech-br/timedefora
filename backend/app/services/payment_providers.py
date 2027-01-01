@@ -35,6 +35,8 @@ class ProviderPayment:
     amount_cents: int
     method: str
     approved_at: datetime | None = None     # horário de aprovação informado pelo provedor (não o da chegada do aviso)
+    raw_status: str | None = None
+    refunded_cents: int | None = None
 
 
 class PaymentProvider(Protocol):
@@ -220,9 +222,18 @@ class MercadoPagoProvider:
             approved = datetime.fromisoformat(d['date_approved']) if d.get('date_approved') else None
         except (TypeError, ValueError):
             approved = None
+        refunded = None
+        if d.get('transaction_amount_refunded') is not None:
+            try:
+                value = Decimal(str(d['transaction_amount_refunded'])) * 100
+                if value.is_finite() and value >= 0 and value == value.to_integral_value():
+                    refunded = int(value)
+            except (ValueError, TypeError, DecimalException):
+                pass
         return ProviderPayment(str(d['id']), MP_STATUS.get(d.get('status'), 'pending'), d.get('status_detail') or '',
                                d.get('external_reference'), int(round(float(d.get('transaction_amount') or 0) * 100)),
-                               'pix' if ptype == 'bank_transfer' else ('card' if 'card' in ptype else 'unknown'), approved)
+                               'pix' if ptype == 'bank_transfer' else ('card' if 'card' in ptype else 'unknown'), approved,
+                               raw_status=d.get('status'), refunded_cents=refunded)
 
     def search_payment_ids(self, external_reference: str) -> list[str]:
         """Procura todos os pagamentos da referência; nunca aceita uma resposta truncada."""

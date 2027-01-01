@@ -197,7 +197,9 @@ def _local(payment_id: str) -> dict | None:
     with tx() as conn:
         return one(conn, """select p.id, p.status, p.amount_cents, p.provider,
                                    (select coalesce(sum(amount_cents),0) from refunds rf
-                                     where rf.payment_id=p.id and rf.status='completed') refunded_cents
+                                     where rf.payment_id=p.id and rf.status='completed') refunded_cents,
+                                   (select coalesce(array_agg(rf.amount_cents), array[]::integer[]) from refunds rf
+                                     where rf.payment_id=p.id and rf.status in ('requested','processing')) pending_refund_cents
                               from payments p where p.id=%s""", (payment_id,))
 
 
@@ -220,8 +222,20 @@ def _compare(intent: dict, payment_id: str) -> str | None:
     if intent.get('amount_received') != local['amount_cents']:
         return 'valor_divergente'
     charge = intent.get('latest_charge')
-    if isinstance(charge, dict) and int(charge.get('amount_refunded') or 0) != local['refunded_cents']:
-        return 'estorno_divergente'
+    if isinstance(charge, dict):
+        difference = int(charge.get('amount_refunded') or 0) - local['refunded_cents']
+        if difference:
+            # Divergência só é explicada por valores integrais de tentativas locais ainda abertas.
+            possible = {0}
+            pending = local.get('pending_refund_cents') or []
+            if difference > 0 and len(pending) <= 128:
+                for amount in pending:
+                    possible |= {value + amount for value in possible if value + amount <= difference}
+                    if difference in possible:
+                        return None
+                    if len(possible) > 10000:
+                        break
+            return 'estorno_divergente'
     return None
 
 
@@ -231,9 +245,12 @@ def _alert(payment_id: str, kind: str) -> None:
             from . import payments
             payments._lock_payment_reservation(conn, payment_id)
             conn.execute('select id from payments where id=%s for update', (payment_id,))
-            conn.execute('''insert into refund_external_uncertainties(payment_id, detected_at, cleared_at)
-                values (%s, %s, null) on conflict (payment_id) do update
-                set detected_at=excluded.detected_at, cleared_at=null''', (payment_id, timeutil.now()))
+            conn.execute('''insert into refund_external_uncertainties(payment_id, kind, detected_at, cleared_at)
+                values (%s, %s, %s, null) on conflict (payment_id) do update set
+                kind=case when refund_external_uncertainties.kind='contestacao_incerta'
+                     and refund_external_uncertainties.cleared_at is null then 'contestacao_incerta' else excluded.kind end,
+                revision=refund_external_uncertainties.revision+1,
+                detected_at=excluded.detected_at, cleared_at=null''', (payment_id, kind, timeutil.now()))
         audit_event(conn, 'payment.stripe_divergence', 'payments', payment_id, details={'kind': kind})
         preparation.notify_staff(conn, 'staff_incident', {
             'incidente': 'Divergência na conciliação do Stripe (teste)',
@@ -241,10 +258,25 @@ def _alert(payment_id: str, kind: str) -> None:
             dedupe=f'stripe-divergence:{payment_id}:{kind}', link='/admin/financeiro')
 
 
+def confirm_no_active_reversal(payment_id: str, provider_payment_id: str, refunded_cents: int) -> bool:
+    """Consulta o provedor sem travas locais; dados ausentes nunca autorizam a liberação."""
+    if not provider_payment_id or not _OBJECT_ID.fullmatch(provider_payment_id):
+        return False
+    intent = StripeProvider().request('GET', f'/payment_intents/{provider_payment_id}',
+                                      params={'expand[]': 'latest_charge'})
+    metadata, charge = intent.get('metadata') or {}, intent.get('latest_charge')
+    return bool(metadata.get('payment_id') == str(payment_id) and metadata.get('origin') == settings.api_public_url
+                and intent.get('status') == 'succeeded' and isinstance(charge, dict)
+                and charge.get('disputed') is False and type(charge.get('amount_refunded')) is int
+                and charge['amount_refunded'] == refunded_cents)
+
+
 def _flag_dispute(dispute_id: str) -> str:
     """Registra incerteza; nunca infere o resultado financeiro pelo corpo do webhook."""
     provider = StripeProvider()
     dispute = provider.request('GET', f'/disputes/{dispute_id}')
+    if dispute.get('status') == 'won':
+        return 'ignored'  # não apaga incertezas anteriores ou outras contestações
     charge_id = dispute.get('charge')
     if not isinstance(charge_id, str) or not _OBJECT_ID.fullmatch(charge_id):
         raise AppError(502, 'stripe_unreachable', 'Contestação sem cobrança identificável.')

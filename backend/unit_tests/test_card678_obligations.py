@@ -65,3 +65,104 @@ def test_migration_preserves_retention_policy_and_classifies_entry_block():
     assert added in definition(new)
     assert definition(new).replace(added, original) == definition(old)
     assert 'reindex index public.audit_logs_retention_idx' in new
+
+
+def test_nao_permite_nova_tentativa_em_obrigacao_manualmente_quitada(monkeypatch):
+    from types import SimpleNamespace
+    from app.core.errors import AppError
+    from app.services.refund_obligations import for_new_attempt
+
+    class Conn:
+        def execute(self, query, args=None):
+            if 'with recursive tree' in query:
+                row = {'id': 'r'}
+            elif 'from refund_obligations where id=' in query:
+                row = {'id': 'ob', 'payment_id': 'p', 'reservation_id': 'r',
+                       'incident_id': None, 'amount_due_cents': 1000}
+            elif 'from refund_obligation_resolutions' in query:
+                row = {'id': 'resolution'}
+            elif 'sum(amount_cents)' in query:
+                row = {'confirmed': 0, 'pending': False}
+            else:
+                row = None
+            return SimpleNamespace(fetchone=lambda: row)
+    with pytest.raises(AppError) as exc:
+        for_new_attempt(Conn(), {'id': 'p', 'reservation_id': 'r'}, 1000, obligation_id='ob')
+    assert exc.value.code == 'refund_obligation_in_progress'
+
+
+def test_reconciliacao_nao_marca_estorno_em_transito_como_divergente(monkeypatch):
+    from app.services import stripe_gateway
+    monkeypatch.setattr(stripe_gateway, '_local', lambda _: {'provider': 'stripe', 'status': 'approved',
+        'amount_cents': 5000, 'refunded_cents': 1000, 'pending_refund_cents': [500]})
+    intent = {'id': 'pi_teste', 'status': 'succeeded', 'amount_received': 5000,
+              'latest_charge': {'amount_refunded': 1500}}
+    assert stripe_gateway._compare(intent, 'p') is None
+
+
+def test_contestacao_ganha_nao_cria_incerteza_falsa(monkeypatch):
+    from app.services import stripe_gateway
+    alerts = []
+    monkeypatch.setattr(stripe_gateway.StripeProvider, 'request',
+                        lambda self, method, path: {'status': 'won', 'charge': 'ch_teste'})
+    monkeypatch.setattr(stripe_gateway, '_alert', lambda *args: alerts.append(args))
+    assert stripe_gateway._flag_dispute('dp_teste') == 'ignored'
+    assert not alerts
+
+
+def test_verificacao_externa_exige_cobranca_sem_contestacao(monkeypatch):
+    from app.services import stripe_gateway
+    from app.config import settings
+    intent = {'metadata': {'payment_id': 'p', 'origin': settings.api_public_url}, 'status': 'succeeded',
+              'latest_charge': {'disputed': False, 'amount_refunded': 500}}
+    monkeypatch.setattr(stripe_gateway.StripeProvider, 'request', lambda *a, **k: intent)
+    assert stripe_gateway.confirm_no_active_reversal('p', 'pi_123', 500)
+    intent['latest_charge']['disputed'] = True
+    assert not stripe_gateway.confirm_no_active_reversal('p', 'pi_123', 500)
+    intent['latest_charge'].pop('disputed')
+    assert not stripe_gateway.confirm_no_active_reversal('p', 'pi_123', 500)
+
+
+def test_trava_cadeia_reserva_raiz_antes_da_reposicao():
+    from types import SimpleNamespace
+    from app.services.refund_obligations import lock_chain
+    sqls = []
+    rows = {'child': {'id': 'child', 'rescheduled_from': 'root'},
+            'root': {'id': 'root', 'rescheduled_from': None}}
+    class Conn:
+        def execute(self, query, args=None):
+            sqls.append((query, args))
+            if query.startswith('select id, rescheduled_from'):
+                row = rows[args[0]]
+                return SimpleNamespace(fetchone=lambda: row)
+            if query.startswith('select id from reservations'):
+                return SimpleNamespace(fetchone=lambda: {'id': args[0]})
+            if 'with recursive tree' in query:
+                return SimpleNamespace(fetchall=lambda: [{'id': 'child'}, {'id': 'root'}])
+            if 'select * from reservations' in query:
+                return SimpleNamespace(fetchall=lambda: list(rows.values()))
+            if 'select * from payments' in query:
+                return SimpleNamespace(fetchall=lambda: [])
+            raise AssertionError(query)
+    lock_chain(Conn(), 'child')
+    locks = [(query, args) for query, args in sqls if 'for update' in query]
+    assert locks[0][1] == ('root',)
+
+
+def test_retorno_mp_em_mediacao_preserva_estado_externo():
+    from app.services.payment_providers import MP_STATUS
+    assert MP_STATUS['in_mediation'] == 'pending'
+    from app.services.payment_providers import ProviderPayment
+    result = ProviderPayment('mp', 'pending', '', 'p', 5000, 'pix', raw_status='in_mediation')
+    assert result.raw_status == 'in_mediation'
+
+
+def test_cancelamento_nao_vincula_obrigacao_ambigua():
+    from types import SimpleNamespace
+    from app.services.refund_obligations import retry_for_cancellation
+    class Conn:
+        def __init__(self, rows): self.rows = rows
+        def execute(self, query, args): return SimpleNamespace(fetchall=lambda: self.rows)
+    assert retry_for_cancellation(Conn([{'id': 'one'}]), 'p', 'r', 500) == 'one'
+    assert retry_for_cancellation(Conn([{'id': 'one'}, {'id': 'two'}]), 'p', 'r', 500) is None
+    assert retry_for_cancellation(Conn([]), 'p', 'r', 500) is None

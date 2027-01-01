@@ -39,11 +39,14 @@ create table public.refund_obligation_resolutions (
   unique (payment_id, provider_evidence),
   foreign key (obligation_id, payment_id) references public.refund_obligations(id, payment_id) on delete restrict
 );
+create unique index refund_resolution_evidence_unique on public.refund_obligation_resolutions(lower(provider_evidence));
 create trigger refund_obligation_resolution_immutable before update or delete on public.refund_obligation_resolutions
   for each row execute function public.refund_obligation_immutable();
 
 create table public.refund_external_uncertainties (
   payment_id uuid primary key references public.payments(id) on delete restrict,
+  kind text not null default 'estorno_divergente' check (kind in ('estorno_divergente','contestacao_incerta','mp_mediacao')),
+  revision integer not null default 1 check (revision > 0),
   detected_at timestamptz not null default now(),
   cleared_at timestamptz,
   check (cleared_at is null or cleared_at >= detected_at)

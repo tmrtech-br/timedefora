@@ -58,6 +58,14 @@ def sync(conn, reservation_id, source: str, by_user=None) -> None:
         payment = returned_payment(conn, s['reservation_id'])
         connected = s['status'] == 'active' and s['first_connected_at'] is not None
         if payment and payment['status'] != 'approved' and connected and s['forced_end_at'] is None:
+            reservation = conn.execute('select rescheduled_from, code from reservations where id=%s', (s['reservation_id'],)).fetchone()
+            if reservation and reservation['rescheduled_from']:
+                audit_event(conn, 'payment.reversed_active_session', 'payments', payment['id'],
+                            details={'reservation_id': str(s['reservation_id']), 'source': source})
+                preparation.notify_staff(conn, 'staff_incident', {'incidente': 'Pagamento revertido com sessão em andamento',
+                    'detalhe': f"Reserva {reservation['code']}: a sessão em andamento permanece ativa."},
+                    dedupe=f"replacement-active-reversed:{payment['id']}:{s['id']}", link='/admin/sessoes')
+                continue
             _schedule(conn, s, payment, source, by_user, now + DELAY)
 
 
@@ -94,7 +102,7 @@ def require_confirmation(conn, payment_id, amount_cents: int, confirmed: bool) -
         join reservations r on r.id=s.reservation_id join users u on u.id=s.user_id
         join games g on g.id=r.game_id join consoles c on c.id=s.console_id
         where s.reservation_id in (select id from tree) and s.status='active'
-          and s.first_connected_at is not null and s.forced_end_at is null
+          and r.rescheduled_from is null and s.first_connected_at is not null and s.forced_end_at is null
         limit 1""", (p['reservation_id'],)).fetchone()
     if live:
         raise conflict('active_session_confirmation_required',

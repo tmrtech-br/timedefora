@@ -34,7 +34,7 @@ export function dayOnly(value: string) {
   return value.split('-').reverse().join('/');
 }
 
-export type RefundQuote = { band?: string; automatic: boolean; refund_cents: number; retained_cents: number; message: string };
+export type RefundQuote = { retry_obligation_id?: string | null; band?: string; automatic: boolean; refund_cents: number; retained_cents: number; message: string };
 
 /**
  * Valores dos três quadros do cancelamento, só quando o servidor já decidiu a devolução.

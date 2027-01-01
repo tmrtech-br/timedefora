@@ -203,7 +203,31 @@ export default function Finance() {
           } }] : []),
           ...(r.provider === 'mercadopago' ? [{ id: 'reconcile', label: 'Conciliar', execute: () => run(async () => { await post(`/admin/payments/${r.id}/reconcile`); pays.reload(); }, 'Conciliado.') }] : []),
         ]} /> : null]]} /><Pager list={pays} /></section>
-      <section className="card"><h2>Reembolsos</h2><DataTable limit={PAGE_SIZE} rows={refunds.rows} error={refunds.error?.message} cols={[['Data', (r) => dateTime(String(r.created_at))], ['Reserva', (r) => String(r.reservation_code)], ['Valor', (r) => money(Number(r.amount_cents))], ['Motivo', (r) => String(r.reason)], ['Status', (r) => label_of(REFUND_STATUS, r.status)]]} /><Pager list={refunds} /></section>
+      <section className="card"><h2>Reembolsos</h2><DataTable limit={PAGE_SIZE} rows={refunds.rows} error={refunds.error?.message} cols={[['Data', (r) => dateTime(String(r.created_at))], ['Reserva', (r) => String(r.reservation_code)], ['Valor', (r) => money(Number(r.amount_cents))], ['Motivo', (r) => String(r.reason)], ['Status', (r) => label_of(REFUND_STATUS, r.status)], ['', (r) => ['failed', 'completed'].includes(String(r.status)) && r.obligation_id && Number(r.retry_remaining_cents) > 0 ? <DropdownActions label={`Ações do reembolso ${String(r.reservation_code)}`} actions={[{ id: 'retry', label: 'Reembolsar saldo', execute: async () => {
+        const reason = await ask({ title: 'Reembolsar o saldo desta obrigação?', label: 'Motivo (registrado na auditoria)',
+          message: `A tentativa usa a mesma obrigação e o saldo de ${money(Number(r.retry_remaining_cents))}.`, confirm: 'Continuar', danger: true });
+        if (!reason) return;
+        const intent_id = crypto.randomUUID();
+        await run(async () => {
+          let approvedReason = reason;
+          const send = (confirmed: boolean) => post<{ status: string }>(`/admin/payments/${r.payment_id}/refund`,
+            { amount_cents: Number(r.retry_remaining_cents), reason: approvedReason, intent_id, obligation_id: r.obligation_id, confirm_active_session: confirmed });
+          let result: { status: string };
+          try { result = await send(false); }
+          catch (e) {
+            if (!(e instanceof ApiError) || e.code !== NEEDS_CONFIRMATION) throw e;
+            const session = e.data.session as LiveSession;
+            const confirm = await ask({ ...LIVE_REFUND, label: 'Confirme o motivo', defaultValue: reason,
+              message: <LiveRefundNotice session={session} amount={money(Number(r.retry_remaining_cents))} /> });
+            if (!confirm) return;
+            approvedReason = confirm;
+            result = await send(true);
+          }
+          pays.reload(); refunds.reload();
+          if (result.status === 'failed') throw new Error('O provedor recusou o reembolso.');
+          toast('ok', result.status === 'completed' ? 'Reembolso processado.' : 'Reembolso solicitado.');
+        });
+      } }]} /> : null]]} /><Pager list={refunds} /></section>
       <section className="card"><h2>Webhooks recebidos</h2><DataTable limit={5} rows={hooks.data} error={hooks.error?.message} cols={[['Recebido', (r) => dateTime(String(r.received_at))], ['Provedor', (r) => label_of(PROVIDER, r.provider)], ['Recurso', (r) => String(r.resource_id)],
         ['Assinatura', (r) => (r.signature_valid ? 'válida' : 'inválida')], ['Processamento', (r) => label_of(WEBHOOK_STATUS, r.processing_status)], ['Erro', (r) => String(r.error || '')]]} /></section>
       {askDialog}

@@ -460,8 +460,13 @@ def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident
     if not p or p['status'] != 'approved':
         raise conflict('not_refundable', 'Somente pagamentos aprovados podem ser reembolsados.')
     if incident_id is None and obligation_id is None and conn.execute('''select 1 from refunds rf
+        left join refund_obligations ob on ob.id=rf.obligation_id
         left join refund_obligation_resolutions rs on rs.obligation_id=rf.obligation_id
-        where rf.payment_id=%s and rf.status='failed' and rs.id is null limit 1''', (payment_id,)).fetchone():
+        where rf.payment_id=%s and rf.status='failed' and rs.id is null
+          and (ob.id is null or coalesce((select sum(done.amount_cents) from refunds done
+              where done.obligation_id=ob.id and done.status='completed'
+                and done.provider_refund_id is not null), 0) < ob.amount_due_cents)
+        limit 1''', (payment_id,)).fetchone():
         raise conflict('refund_obligation_ambiguous', 'O reembolso está em análise pela equipe.')
     allocated = conn.execute("""with recursive replacements as (
         select id, status, resolution_notes from reservations where rescheduled_from=%s
@@ -527,16 +532,16 @@ def refund_after_commit(conn, refund):
     return refund
 
 
-def _finish_refund(conn, reservation, p, rf, pid):
+def _finish_refund(conn, reservation, p, rf, pid, *, preserve_active=False):
     """Conclui com os locks de reserva, pagamento e estorno já adquiridos."""
     amount_cents = rf['amount_cents']
     by_user = rf['requested_by']
     reason = rf['reason']
     if pid and conn.execute("""select 1 from refund_obligation_resolutions
-        where payment_id=%s and provider_evidence=%s and obligation_id is distinct from %s::uuid
+        where lower(provider_evidence)=lower(%s) and obligation_id is distinct from %s::uuid
         union all select 1 from refunds where payment_id=%s and provider_refund_id=%s and id<>%s
         and status='completed' limit 1""",
-        (p['id'], pid, rf.get('obligation_id'), p['id'], pid, rf['id'])).fetchone():
+        (pid, rf.get('obligation_id'), p['id'], pid, rf['id'])).fetchone():
         conn.execute("""update refunds set status='processing', attempt_until=null,
             error='Confirmação financeira exige conciliação.' where id=%s""", (rf['id'],))
         audit_event(conn, 'refund.reconciliation_required', 'refunds', rf['id'], reason='Comprovante já vinculado.')
@@ -565,7 +570,7 @@ def _finish_refund(conn, reservation, p, rf, pid):
         incident = linked['incident_id'] if linked else None
     if incident and not p['is_duplicate']:
         _close_refunded_replacement(conn, incident)
-    if not p.get('is_duplicate'):
+    if not p.get('is_duplicate') and not preserve_active:
         forced_end.sync(conn, reservation['id'], 'refund_completed', by_user)   # rede de segurança; não reinicia o prazo
     owner_settlements.refresh(conn, reservation['id'])
     notifications.notify(conn, str(p['user_id']), 'refund_completed', {'valor': timeutil.money(amount_cents), 'codigo': reservation['code']},
@@ -888,12 +893,22 @@ def process_mp_notification(data_id: str, webhook_id=None, expected_reference=No
                              (timeutil.now(), webhook_id))
             return 'ignored'
         _lock_payment_reservation(conn, info.external_reference)
-        local = conn.execute('select provider, provider_environment from payments where id=%s for update',
+        local = conn.execute('select provider, provider_environment, provider_payment_id, is_duplicate from payments where id=%s for update',
                              (info.external_reference,)).fetchone()
         if not local or local['provider'] != 'mercadopago' or local['provider_environment'] not in (None, mp_config.environment):
             raise AppError(409, 'mp_environment_mismatch', 'O ambiente deste pagamento não foi confirmado.')
         if local['provider_environment'] is None:
             conn.execute('update payments set provider_environment=%s where id=%s', (mp_config.environment, info.external_reference))
+        if (getattr(info, 'raw_status', None) == 'in_mediation' and not local.get('is_duplicate')
+                and (not local.get('provider_payment_id') or local['provider_payment_id'] == info.provider_payment_id)):
+            conn.execute('''insert into refund_external_uncertainties(payment_id, kind, detected_at, cleared_at)
+                values (%s, 'mp_mediacao', %s, null) on conflict (payment_id) do update
+                set kind='mp_mediacao', revision=refund_external_uncertainties.revision+1,
+                    detected_at=excluded.detected_at, cleared_at=null''', (info.external_reference, timeutil.now()))
+            audit_event(conn, 'payment.mp_mediation', 'payments', info.external_reference)
+            preparation.notify_staff(conn, 'staff_incident', {'incidente': 'Pagamento em mediação',
+                'detalhe': 'Confira o pagamento e resolva a pendência financeira.'},
+                dedupe=f"mp-mediation:{info.external_reference}", link='/admin/financeiro')
         result = apply_status(conn, info.external_reference, info.status, 'webhook',
                               {'status_detail': info.status_detail}, info.provider_payment_id, info.amount_cents, info.method,
                               approved_at=info.approved_at)

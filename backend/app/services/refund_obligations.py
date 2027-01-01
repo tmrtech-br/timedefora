@@ -71,6 +71,8 @@ def for_new_attempt(conn, payment, amount, *, incident_id=None, claimant_id=None
             raise conflict('refund_obligation_ambiguous', 'O reembolso está em análise pela equipe.')
         obligation = insert(conn, 'refund_obligations', {'payment_id': payment['id'],
             'reservation_id': reservation_id, 'incident_id': incident_id, 'amount_due_cents': due_amount or amount})
+    if conn.execute('select id from refund_obligation_resolutions where obligation_id=%s', (obligation['id'],)).fetchone():
+        raise conflict('refund_obligation_in_progress', 'O reembolso está em análise pela equipe.')
     totals = conn.execute('''select coalesce(sum(amount_cents) filter (where status='completed'),0) confirmed,
         coalesce(bool_or(status in ('requested','processing')),false) pending
         from refunds where obligation_id=%s''', (obligation['id'],)).fetchone()
@@ -93,6 +95,9 @@ def lock_chain(conn, reservation_id):
             raise conflict('refund_chain_uncertain', 'Sua reserva está em análise. Fale com o suporte.')
         current = row['rescheduled_from']
     root = row['id']
+    # Os escritores financeiros já travam a raiz primeiro; manter a mesma ordem.
+    if not conn.execute('select id from reservations where id=%s for update', (root,)).fetchone():
+        raise conflict('refund_chain_uncertain', 'Sua reserva está em análise. Fale com o suporte.')
     tree = conn.execute('''with recursive tree(id) as (
         select id from reservations where id=%s
         union select r.id from reservations r join tree t on r.rescheduled_from=t.id)
@@ -145,3 +150,18 @@ def chain_blocked(conn, reservation_id, *, include_original=False):
         if not may_release(obligation['amount_due_cents'], attempts, bool(resolution), False):
             return True
     return False
+
+
+def retry_for_cancellation(conn, payment_id, reservation_id, amount):
+    """Opção inequívoca para o usuário confirmar ao cancelar a mesma reserva."""
+    if not payment_id or not amount:
+        return None
+    rows = conn.execute("""select ob.id from refund_obligations ob
+        where ob.payment_id=%s and ob.reservation_id=%s and ob.incident_id is null
+          and ob.amount_due_cents - coalesce((select sum(x.amount_cents) from refunds x
+              where x.obligation_id=ob.id and x.status='completed'),0) = %s
+          and exists (select 1 from refunds x where x.obligation_id=ob.id and x.status='failed')
+          and not exists (select 1 from refunds x where x.obligation_id=ob.id and x.status in ('requested','processing'))
+          and not exists (select 1 from refund_obligation_resolutions rs where rs.obligation_id=ob.id)
+        order by ob.id limit 2""", (payment_id, reservation_id, amount)).fetchall()
+    return str(rows[0]['id']) if len(rows) == 1 else None

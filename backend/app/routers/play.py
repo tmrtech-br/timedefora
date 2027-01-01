@@ -312,6 +312,10 @@ def get_reservation(rid: uuid.UUID, p: Principal = Depends(current_user)):
         v['refund_min_minutes'] = int(st['cancel_full_refund_min_minutes_before'])
         if str(r['user_id']) == p.user_id and r['status'] in _QUOTED_STATUSES:
             v['refund_quote'] = refund_policy.quote(conn, r, st).as_dict()
+            from ..services import refund_obligations
+            pay, _ = refund_policy.balance(conn, r)
+            v['refund_quote']['retry_obligation_id'] = refund_obligations.retry_for_cancellation(
+                conn, pay['id'] if pay else None, r['id'], v['refund_quote']['refund_cents'])
         return v
 
 
@@ -319,6 +323,7 @@ class CancelIn(BaseModel):
     reason: str = Field(default='', max_length=500)
     request_kind: Literal['cancellation', 'withdrawal'] = 'cancellation'
     expected_refund_cents: int | None = Field(default=None, ge=0)   # valor mostrado antes de confirmar
+    obligation_id: uuid.UUID | None = None
 
 
 _QUOTED_STATUSES = ('confirmed', 'active', 'completed', 'no_show', 'needs_resolution')
@@ -373,9 +378,14 @@ def cancel(rid: uuid.UUID, body: CancelIn, background: BackgroundTasks, p: Princ
                     req_row['request_kind'] = body.request_kind
                 cancellation = insert(conn, 'cancellation_requests', req_row)
             if quote.refund_cents:
+                if body.obligation_id:
+                    from ..services import refund_obligations
+                    available = refund_obligations.retry_for_cancellation(conn, facts.payment['id'], r['id'], quote.refund_cents)
+                    if available != str(body.obligation_id):
+                        raise conflict('refund_changed', 'Confira o valor da devolução antes de confirmar.')
                 payments.create_refund(conn, facts.payment['id'], quote.refund_cents,
                                        'Direito de arrependimento / cancelamento dentro da política', None,
-                                       cancellation_request_id=cancellation['id'])
+                                       cancellation_request_id=cancellation['id'], obligation_id=body.obligation_id)
             if ended_session_id:
                 owner_settlements.refresh(conn, r['id'])
                 background.add_task(sessions.dispatch_agent_cleanup, ended_session_id)
@@ -778,6 +788,9 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
         if v['can_request_cancellation'] and hasattr(conn, 'execute'):
             facts = refund_policy.load(conn, r)
             v['refund_quote'] = refund_policy.evaluate(r, facts, n, st_room).as_dict()
+            from ..services import refund_obligations
+            v['refund_quote']['retry_obligation_id'] = refund_obligations.retry_for_cancellation(
+                conn, facts.payment['id'] if facts.payment else None, r['id'], v['refund_quote']['refund_cents'])
             v['within_withdrawal_window'] = bool(facts.purchased_at
                                                  and n - facts.purchased_at <= refund_policy.WITHDRAWAL_WINDOW)
     if not ready and not paused_until and r['status'] == 'confirmed' and prep and prep['status'] == 'pending':
@@ -1093,10 +1106,14 @@ def reschedule(rid: uuid.UUID, body: RescheduleIn, background: BackgroundTasks, 
     return {'reservation_id': str(new['id']), 'code': new['code'], 'starts_at': new['starts_at'].isoformat()}
 
 
+class RecoveryRefundIn(BaseModel):
+    obligation_id: uuid.UUID | None = None
+
+
 @router.post('/reservations/{rid}/platform-refund')
-def platform_refund(rid: uuid.UUID, p: Principal = Depends(verified_user)):
+def platform_refund(rid: uuid.UUID, body: RecoveryRefundIn | None = None, p: Principal = Depends(verified_user)):
     with tx() as conn:
-        rf = recovery.refund(conn, p, _own_reservation(conn, rid, p))
+        rf = recovery.refund(conn, p, _own_reservation(conn, rid, p), obligation_id=body.obligation_id if body else None)
     return {'status': rf['status'], 'amount_cents': rf['amount_cents']}
 
 
