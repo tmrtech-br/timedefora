@@ -79,7 +79,8 @@ export default function PolicyHistory() {
   const params = useSearchParams();
   const asked = params.get('doc');
   const doc = DOCS.find(([kind]) => kind === asked)?.[0] ?? 'terms';
-  const version = params.get('versao');
+  // Card 667: link antigo de um termo de papel cai na lista, sem abrir a versão de outro documento.
+  const version = asked && asked !== doc ? null : params.get('versao');
   return (
     <div className={styles.page}>
       {version

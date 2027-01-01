@@ -11,6 +11,8 @@
   .term :global(.legal-toc) { position: static; max-height: none; }
 }
 @media print {
-  .history, .controls { display: none; }
+  .history, .controls { display: none !important; }
   :global(.owner-portal > .admin-nav) { display: none; }
+  /* sem o menu, o texto ocupa a folha inteira em vez da coluna dele */
+  :global(.owner-portal) { display: block !important; }
 }

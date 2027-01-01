@@ -43,6 +43,8 @@ export declare function termMenuItems(input: {
   pending?: { owner?: boolean; streamer?: boolean };
 }): { id: 'termo-streamer' | 'termo-proprietario'; label: string; role: 'owner' | 'streamer'; pending: boolean }[];
 
+export declare function shownTab<T extends string>(tab: T, termItems: { id: string }[], hasRetained: boolean): T | 'dashboard';
+
 export declare function isRetainedData(data: unknown): boolean;
 
 export declare function visibleMenuItems<T extends { id: string }>(items: T[], hasRetained: boolean): T[];

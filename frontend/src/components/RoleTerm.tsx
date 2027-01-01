@@ -1,12 +1,15 @@
 'use client';
 import Link from 'next/link';
 import { useState } from 'react';
+import StatusPanel from './StatusPanel';
 import { CalendarCheck2, ChevronDown, CircleCheck, FileText, Printer, ScrollText } from 'lucide-react';
 import AuthCard from './AuthCard';
 import { policySections, slug } from './PolicyPage';
 import { Alert, BlockError, Skeleton } from './ui';
 import type { ApiError } from '@/lib/api';
+import { isStaff, useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
+import { useStreamerAccess } from '@/lib/useStreamerAccess';
 import styles from './RoleTerm.module.css';
 
 // Card 667: termo do streamer e do proprietário, só para a própria pessoa logada que tem o papel.
@@ -29,7 +32,7 @@ const ROLES = {
 
 type Role = keyof typeof ROLES;
 type Period = { version: string; valid_from: string; valid_until: string | null; accepted_at: string | null; changes: string[] };
-type Current = Period & { title: string; body: string; history: Period[] };
+type Current = Period & { title: string; body: string; history: (Period & { has_text: boolean })[] };
 type Text = Period & { title: string; body: string; is_current: boolean };
 
 const day = (iso: string) => new Date(iso).toLocaleDateString('pt-BR', { timeZone: 'America/Fortaleza' });
@@ -37,11 +40,19 @@ const period = (v: Period) => `${day(v.valid_from)}${v.valid_until ? ` a ${day(v
 
 function Denied({ role }: { role: Role }) {
   const { name, who, guide, join } = ROLES[role];
+  // Quem tem o outro papel ganha o atalho para o próprio termo.
+  const { me } = useAuth();
+  const staff = isStaff(me);
+  const access = useStreamerAccess(Boolean(role === 'owner' && me && !staff && me.email_verified));
+  const other = role === 'streamer'
+    ? (!staff && me?.roles.includes('owner') ? ['/proprietario/termo', ROLES.owner.name] : null)
+    : (access.linked ? ['/streamer/termo', ROLES.streamer.name] : null);
   return (
     <AuthCard title="Acesso restrito">
       <Alert inline kind="warn"><span><b>O {name} é só para {who}.</b> Sua conta não tem esse papel.</span></Alert>
       <p className="muted">{guide}</p>
       <Link className="btn primary block" href={join[0]}>{join[1]}</Link>
+      {other && <Link className="btn block" href={other[0]}>Ver o meu {other[1]}</Link>}
       <Link className="btn block" href="/suporte">Falar com o suporte</Link>
     </AuthCard>
   );
@@ -84,17 +95,19 @@ function Document({ role, data, current }: { role: Role; data: { title: string; 
           <button type="button" className="legal-toc-toggle" aria-expanded={indexOpen} onClick={() => setIndexOpen(!indexOpen)}>Índice do documento<ChevronDown size={18} aria-hidden /></button>
           <div className="legal-toc-list">
             <b>Neste documento</b>
-            {/* Rola até a cláusula sem trocar o #, que escolhe a aba do portal. */}
+            {/* Rola até a cláusula (e leva o foco) sem trocar o #, que escolhe a aba do portal. */}
             <ol>{sections.map((s) => <li key={s.title}><a href={`#${slug(s.title)}`} onClick={(e) => {
               e.preventDefault();
               setIndexOpen(false);
-              document.getElementById(slug(s.title))?.scrollIntoView({ block: 'start' });
+              const clause = document.getElementById(slug(s.title));
+              clause?.focus({ preventScroll: true });
+              clause?.scrollIntoView({ block: 'start' });
             }}>{s.title}</a></li>)}</ol>
           </div>
         </nav>
         <article className="legal-body">
           {intro.length > 0 && <section className="legal-intro">{intro.map((p, i) => <p key={i}>{p}</p>)}</section>}
-          {sections.map((s) => <section key={s.title} id={slug(s.title)} className="legal-section">
+          {sections.map((s) => <section key={s.title} id={slug(s.title)} className="legal-section" tabIndex={-1}>
             <h2>{s.title}</h2>
             {s.paragraphs.map((p, j) => <p key={j}>{p}</p>)}
           </section>)}
@@ -107,8 +120,8 @@ function Document({ role, data, current }: { role: Role; data: { title: string; 
 function OldVersion({ role, version, onBack }: { role: Role; version: string; onBack: () => void }) {
   const { data, error, reload } = useApi<Text>(`/role-terms/${role}/versions/${encodeURIComponent(version)}`);
   return (
-    <div className={styles.term}>
-      <div className={styles.controls}><button type="button" className="btn sm" onClick={onBack}>Voltar à versão atual e ao histórico</button></div>
+    <div className={`legal ${styles.term}`}>
+      <div className={styles.controls}><button type="button" className="btn sm" autoFocus onClick={onBack}>Voltar à versão atual e ao histórico</button></div>
       {error && !data && <Failure role={role} error={error} onRetry={reload} />}
       {!data && !error && <Skeleton h={300} />}
       {data && <>
@@ -122,27 +135,33 @@ function OldVersion({ role, version, onBack }: { role: Role; version: string; on
 export default function RoleTerm({ role }: { role: Role }) {
   const { data, error, reload } = useApi<Current>(`/role-terms/${role}`);
   const [version, setVersion] = useState<string | null>(null);
-  const open = (v: string | null) => { setVersion(v); window.scrollTo(0, 0); };
-  if (version) return <OldVersion key={version} role={role} version={version} onBack={() => open(null)} />;
+  const [returned, setReturned] = useState<string | null>(null);   // ao voltar, o foco retorna à versão aberta
+  const open = (v: string) => { setVersion(v); window.scrollTo(0, 0); };
+  if (version) return <OldVersion key={version} role={role} version={version} onBack={() => { setReturned(version); setVersion(null); }} />;
   if (error && !data) return <Failure role={role} error={error} onRetry={reload} />;
   if (!data) return <Skeleton h={300} />;
   const { portal, blocked, accept } = ROLES[role];
   return (
-    <div className={styles.term}>
-      {!data.accepted_at && <Alert inline kind="warn"><span className={styles.controls}>
-        <b>Falta aceitar a versão {data.version}.</b> Sem aceitar, você não consegue usar {portal}. {blocked}{' '}
-        <a className="btn primary sm" href={accept}>Ler e aceitar</a>
-      </span></Alert>}
-      {data.accepted_at && <div><span className="pill green"><CircleCheck size={14} aria-hidden />Aceito por você em {day(data.accepted_at)}</span></div>}
+    <div className={`legal ${styles.term}`}>
+      {!data.accepted_at && <div className={styles.controls}><StatusPanel kind="warn" title={`Falta aceitar a versão ${data.version}`}
+        actions={<a className="btn primary" href={accept}>Ler e aceitar</a>}>
+        <p>Sem aceitar, você não consegue usar {portal}. {blocked}</p>
+      </StatusPanel></div>}
+      <div className={`row ${styles.controls}`}>
+        {data.accepted_at && <span className="pill green"><CircleCheck size={14} aria-hidden />Aceito por você em {day(data.accepted_at)}</span>}
+        {data.history.length > 0 && <button type="button" className="btn sm" onClick={() => document.getElementById('versoes-anteriores')?.scrollIntoView({ block: 'start' })}>Ver versões anteriores ({data.history.length})</button>}
+      </div>
       <Document role={role} data={data} current />
-      <section className={styles.history}>
+      <section id="versoes-anteriores" className={styles.history}>
         <h2>Versões anteriores</h2>
         {data.history.length === 0 && <Alert inline kind="info">Você ainda não aceitou versões anteriores deste termo.</Alert>}
         {data.history.map((v) => <article key={v.version} className={`card ${styles.version}`}>
           <h3>Versão {v.version}</h3>
           <span className="small muted">Valeu de {period(v)}{v.accepted_at && ` · aceito por você em ${day(v.accepted_at)}`}</span>
           {v.changes.length > 0 && <ul>{v.changes.map((c) => <li key={c}>{c}</li>)}</ul>}
-          <button type="button" className="btn sm" onClick={() => open(v.version)}>Ver o texto desta versão</button>
+          {v.has_text
+            ? <button type="button" className="btn sm" autoFocus={returned === v.version} onClick={() => open(v.version)}>Ver o texto desta versão</button>
+            : <p className="small muted">O texto desta versão não está guardado. Se precisar dele, fale com o suporte.</p>}
         </article>)}
       </section>
     </div>

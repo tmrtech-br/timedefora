@@ -62,11 +62,11 @@ function OwnerPortal() {
   const isDual = Boolean(terms.data?.is_owner && isStreamer);
   // Card 667: a pendência de um papel bloqueia só a parte dele; quem é também streamer segue com os cupons.
   const ownerPending = Boolean(terms.data?.is_owner && !terms.data.accepted_at);
-  if (ownerPending && shouldProbeStreamer && isStreamer && streamer.loading && !streamer.data) return <Skeleton h={320} />;
+  if (ownerPending && shouldProbeStreamer && streamer.loading && !streamer.data) return <Skeleton h={320} />;
   if (ownerPending && streamer.linked?.terms.accepted_at) return (
     <section aria-labelledby="owner-title">
       <h1 id="owner-title">Meu portal</h1>
-      <StreamerPortal access={streamer.linked} onReloadAccess={() => { void streamer.reload(); }} ownerPending />
+      <StreamerPortal access={streamer.linked} onReloadAccess={() => { void streamer.reload(); }} />
     </section>
   );
   // Card 655: proprietário sem o aceite vigente não usa o portal (vendas feitas e repasses seguem no servidor).

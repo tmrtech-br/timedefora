@@ -144,3 +144,17 @@ def test_perfil_duplo_tem_os_dois_e_a_pendencia_e_por_papel(boss):
     assert owner['version'] == '9.4' and owner['accepted_at'] is None and len(owner['history']) == 1
     assert api.get('/role-terms/streamer').json()['accepted_at']
     assert api.get('/streamer/summary').status_code == 200        # a pendência de proprietário não fecha o streamer
+
+
+def test_versao_aceita_sem_texto_guardado_continua_no_historico(boss):
+    _publish(boss, 'streamer_terms', '9.1')
+    user, api = _streamer(boss, 'semtexto667')
+    _publish(boss, 'streamer_terms', '9.2')
+    with tx() as conn:          # aceite antigo: sem cópia do texto no registro nem no documento
+        conn.execute("""insert into policy_acceptances(user_id, policy_id, context)
+            select %s, id, 'streamer_enrollment' from policy_documents where kind='streamer_terms' and version='9.1'""",
+                     (user['id'],))
+        conn.execute("update policy_documents set archived_body=null where kind='streamer_terms' and version='9.1'")
+    history = api.get('/role-terms/streamer').json()['history']
+    assert [(v['version'], v['has_text']) for v in history] == [('9.1', False)]
+    assert api.get('/role-terms/streamer/versions/9.1').status_code == 404

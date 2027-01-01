@@ -34,5 +34,5 @@ test('com aceite pendente o termo segue no menu e a pendência de proprietário 
   assert.match(read('components/RestrictedPortal.tsx'), /termMenuItems[\s\S]*<RoleTerm/);
   assert.match(read('components/OwnerInventory.tsx'), /<RoleTerm/);
   assert.match(read('components/streamer/StreamerPortal.tsx'), /<RoleTerm/);
-  assert.match(read('app/proprietario/page.tsx'), /ownerPending && streamer\.linked\?\.terms\.accepted_at[\s\S]{0,300}<StreamerPortal[\s\S]{0,200}ownerPending/);
+  assert.match(read('app/proprietario/page.tsx'), /ownerPending && streamer\.linked\?\.terms\.accepted_at[\s\S]{0,300}<StreamerPortal/);
 });

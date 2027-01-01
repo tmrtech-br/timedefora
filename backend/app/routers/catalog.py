@@ -475,7 +475,8 @@ def _role_terms(conn, role: str, p: Principal) -> dict:
     doc = one(conn, "select to_jsonb(d)->>'change_summary' change_summary from policy_documents d where id=%s",
               (current['id'],))
     old = [{**r, 'valid_from': r['published_at'], 'valid_until': periods.get(r['id'], {}).get('valid_until'),
-            'changes': _changes(r['change_summary'])} for r in accepted if r['id'] != current['id'] and r['body']]
+            'changes': _changes(r['change_summary']), 'has_text': bool(r['body'])}
+           for r in accepted if r['id'] != current['id']]
     return {'current': {'version': current['version'], 'title': current['title'],
                         'body': legal.redact_cpf(current['body']), 'valid_from': current['published_at'],
                         'valid_until': None, 'is_current': True, 'changes': _changes(doc['change_summary']),
@@ -490,7 +491,8 @@ _OLD_FIELDS = ('version', 'valid_from', 'valid_until', 'accepted_at', 'changes')
 def role_terms(role: Literal['owner', 'streamer'], p: Principal = Depends(verified_user)):
     with tx() as conn:
         data = _role_terms(conn, role, p)
-    return jsonable({**data['current'], 'history': [{k: r[k] for k in _OLD_FIELDS} for r in data['old']]})
+    return jsonable({**data['current'],
+                     'history': [{k: r[k] for k in (*_OLD_FIELDS, 'has_text')} for r in data['old']]})
 
 
 @router.get('/role-terms/{role}/versions/{version}')
@@ -499,7 +501,7 @@ def role_terms_version(role: Literal['owner', 'streamer'], version: str, p: Prin
         data = _role_terms(conn, role, p)
     if version == data['current']['version']:
         return jsonable(data['current'])
-    row = next((r for r in data['old'] if r['version'] == version), None)
+    row = next((r for r in data['old'] if r['version'] == version and r['has_text']), None)
     if not row:
         raise not_found('Versão não encontrada.')
     return jsonable({**{k: row[k] for k in _OLD_FIELDS}, 'title': row['title'],

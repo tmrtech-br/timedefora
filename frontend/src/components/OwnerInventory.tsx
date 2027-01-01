@@ -18,7 +18,7 @@ import SupportPanel from '@/components/SupportPanel';
 import type { OwnerConsole, PsnAccount } from '@/components/owner/shared';
 import { portalMenuItems, visibleMenuItems } from '@/lib/streamerPortal.mjs';
 import RoleTerm from '@/components/RoleTerm';
-import { termMenuItems } from '@/lib/streamerPortal.mjs';
+import { shownTab, termMenuItems } from '@/lib/streamerPortal.mjs';
 import type { PortalTabId } from '@/lib/streamerPortalTypes';
 import { type LinkedStreamerAccess } from '@/lib/useStreamerAccess';
 
@@ -107,7 +107,7 @@ export default function OwnerInventory({
   }, [isDual]);
   const go = (id: Tab) => { setTab(id); try { window.history.replaceState(null, '', `#${id}`); } catch { /* */ } };
   // O link do e-mail (#retido) espera a resposta; sem o recurso, fica no Resumo.
-  const shown: Tab = tab === 'retido' && !retained.length ? 'dashboard' : tab;
+  const shown: Tab = shownTab(tab, termItems, retained.length > 0);
   const title = menuItems.find((m) => m.id === shown)?.label;
   const term = termItems.find((item) => item.id === shown);
   // Card 503 (O11): no celular as abas ficam numa linha só; a aberta aparece sem precisar rolar.

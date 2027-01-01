@@ -9,7 +9,8 @@ import { PayoutSetup } from '@/components/StripeOnboarding';
 import SupportPanel from '@/components/SupportPanel';
 import { Alert } from '@/components/ui';
 import RoleTerm from '@/components/RoleTerm';
-import { portalMenuItems, termMenuItems, visibleMenuItems } from '@/lib/streamerPortal.mjs';
+import { useProgramTerms } from '@/components/owner/OwnerEnrollment';
+import { portalMenuItems, shownTab, termMenuItems, visibleMenuItems } from '@/lib/streamerPortal.mjs';
 import type { PortalTabId } from '@/lib/streamerPortalTypes';
 import type { LinkedStreamerAccess } from '@/lib/useStreamerAccess';
 import styles from './StreamerDashboard.module.css';
@@ -39,13 +40,13 @@ const TERM_TABS = ['termo-streamer', 'termo-proprietario'];
 export default function StreamerPortal({
   access,
   onReloadAccess,
-  ownerPending = false,
 }: {
   access: LinkedStreamerAccess;
   onReloadAccess: () => void;
-  /** Card 667: perfil duplo sem o aceite de proprietário: só a parte de streamer funciona. */
-  ownerPending?: boolean;
 }) {
+  // Card 667: perfil duplo sem o aceite de proprietário: só a parte de streamer funciona, e a tela avisa.
+  const program = useProgramTerms(Boolean(access.is_owner));
+  const ownerPending = Boolean(program.data?.is_owner && !program.data.accepted_at);
   const [tab, setTab] = useState<Tab>('dashboard');
   const [supportOpen, setSupportOpen] = useState(false);
   const menu = useRef<HTMLElement>(null);
@@ -56,7 +57,7 @@ export default function StreamerPortal({
     pending: { streamer: !access.terms?.accepted_at, owner: ownerPending } });
   const term = termItems.find((item) => item.id === tab);
   // O link do e-mail (#retido) espera a resposta; sem o recurso, fica no Resumo.
-  const shown: Tab = tab === 'retido' && !retained ? 'dashboard' : tab;
+  const shown: Tab = shownTab(tab, termItems, Boolean(retained));
 
   useEffect(() => {
     const fromHash = () => {
