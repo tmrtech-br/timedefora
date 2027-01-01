@@ -1,5 +1,6 @@
 """Rotas públicas: home/dashboard, catálogo, página do jogo, filas públicas, políticas."""
 from datetime import date, datetime
+from typing import Literal
 from uuid import UUID
 import os
 
@@ -8,9 +9,9 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 
 from ..core import public_cache, security, timeutil
 from ..core.db import all_, get_pool, one, tx
-from ..core.deps import SESSION_COOKIE, Principal, client_ip, optional_user
-from ..core.errors import not_found
-from ..services import catalog, game_offerings, legal, scheduling, streamer_terms, support_attachments
+from ..core.deps import SESSION_COOKIE, Principal, client_ip, optional_user, verified_user
+from ..core.errors import forbidden, not_found
+from ..services import catalog, game_offerings, legal, owners, scheduling, streamer_link, streamer_terms, support_attachments
 from ..services.catalog_batch import LiveBatch, _pipeline_fetchall
 from ..services.settings_store import (PUBLIC_FLAGS, disabled_platforms, get_settings, settings_generation,
                                        settings_snapshot)
@@ -384,6 +385,8 @@ def console_queue(console_id: UUID, p: Principal | None = Depends(optional_user)
 
 @router.get('/policies/{kind}')
 def policy(kind: str):
+    if kind == 'owner_terms':     # card 667: só pelas rotas de quem tem o papel
+        raise not_found('Política não encontrada.')
     with tx() as conn:
         if kind == streamer_terms.KIND:
             streamer_terms.promote(conn)
@@ -399,13 +402,11 @@ def policy(kind: str):
     return jsonable(d)
 
 
-HISTORY_KINDS = ('terms', 'privacy', 'cancellation', 'owner_terms', 'streamer_terms')
+HISTORY_KINDS = ('terms', 'privacy', 'cancellation')     # card 667: os termos de papel não têm histórico público
 
 
 def _history(conn, kind: str) -> list[dict]:
     """Card 655: versões oficiais que já valeram, da mais nova para a mais antiga, com o período de cada uma."""
-    if kind not in HISTORY_KINDS:
-        raise not_found('Política não encontrada.')
     if kind == streamer_terms.KIND:
         streamer_terms.promote(conn)
     # to_jsonb: antes da migração 152 as colunas não existem e só a vigente aparece.
@@ -421,18 +422,28 @@ def _history(conn, kind: str) -> list[dict]:
     return [row for row in rows if row['is_current'] or row['archived_body'] is not None]
 
 
+def _public_history(kind: str) -> None:
+    if kind not in HISTORY_KINDS:
+        raise not_found('Política não encontrada.')
+
+
+def _changes(summary: str | None) -> list[str]:
+    return [line.strip().lstrip('-•').strip() for line in (summary or '').splitlines() if line.strip()]
+
+
 @router.get('/policies/{kind}/versions')
 def policy_versions(kind: str):
+    _public_history(kind)
     with tx() as conn:
         rows = _history(conn, kind)
     return jsonable([{'version': r['version'], 'title': r['title'], 'valid_from': r['published_at'],
                       'valid_until': r['valid_until'], 'is_current': r['is_current'],
-                      'changes': [line.strip().lstrip('-•').strip() for line in (r['change_summary'] or '').splitlines()
-                                  if line.strip()]} for r in rows])
+                      'changes': _changes(r['change_summary'])} for r in rows])
 
 
 @router.get('/policies/{kind}/versions/{version}')
 def policy_version(kind: str, version: str):
+    _public_history(kind)
     with tx() as conn:
         row = next((r for r in _history(conn, kind) if r['version'] == version), None)
         if not row:
@@ -443,3 +454,55 @@ def policy_version(kind: str, version: str):
             body = row['archived_body']
     return jsonable({'version': row['version'], 'title': row['title'], 'body': legal.redact_cpf(body),
                      'valid_from': row['published_at'], 'valid_until': row['valid_until'], 'is_current': row['is_current']})
+
+
+# Card 667: termos de papel, só para a própria pessoa logada que tem o papel. Leitura não depende de aceite.
+def _role_terms(conn, role: str, p: Principal) -> dict:
+    """Vigente e aceites da própria pessoa; 403 para quem não tem o papel."""
+    if p.is_staff or not (streamer_link.linked(conn, p.user_id) if role == 'streamer' else 'owner' in p.roles):
+        raise forbidden('Este termo é só para quem participa do programa com este papel.', code='role_terms_forbidden')
+    if role == 'streamer':
+        kind, context, current = streamer_terms.KIND, streamer_link.TERMS_CONTEXT, streamer_link.current_terms(conn)
+    else:
+        kind, context, current = 'owner_terms', 'owner_enrollment', owners.current_terms(conn)
+    periods = {r['id']: r for r in _history(conn, kind)}
+    accepted = all_(conn, """select d.id, d.version, d.title, d.published_at, a.accepted_at,
+            coalesce(a.details->>'body', to_jsonb(d)->>'archived_body') body,
+            to_jsonb(d)->>'change_summary' change_summary
+        from policy_acceptances a join policy_documents d on d.id=a.policy_id
+        where a.user_id=%s and a.context=%s and d.kind=%s
+        order by d.published_at desc""", (p.user_id, context, kind))
+    doc = one(conn, "select to_jsonb(d)->>'change_summary' change_summary from policy_documents d where id=%s",
+              (current['id'],))
+    old = [{**r, 'valid_from': r['published_at'], 'valid_until': periods.get(r['id'], {}).get('valid_until'),
+            'changes': _changes(r['change_summary']), 'has_text': bool(r['body'])}
+           for r in accepted if r['id'] != current['id']]
+    return {'current': {'version': current['version'], 'title': current['title'],
+                        'body': legal.redact_cpf(current['body']), 'valid_from': current['published_at'],
+                        'valid_until': None, 'is_current': True, 'changes': _changes(doc['change_summary']),
+                        'accepted_at': next((r['accepted_at'] for r in accepted if r['id'] == current['id']), None)},
+            'old': old}
+
+
+_OLD_FIELDS = ('version', 'valid_from', 'valid_until', 'accepted_at', 'changes')
+
+
+@router.get('/role-terms/{role}')
+def role_terms(role: Literal['owner', 'streamer'], p: Principal = Depends(verified_user)):
+    with tx() as conn:
+        data = _role_terms(conn, role, p)
+    return jsonable({**data['current'],
+                     'history': [{k: r[k] for k in (*_OLD_FIELDS, 'has_text')} for r in data['old']]})
+
+
+@router.get('/role-terms/{role}/versions/{version}')
+def role_terms_version(role: Literal['owner', 'streamer'], version: str, p: Principal = Depends(verified_user)):
+    with tx() as conn:
+        data = _role_terms(conn, role, p)
+    if version == data['current']['version']:
+        return jsonable(data['current'])
+    row = next((r for r in data['old'] if r['version'] == version and r['has_text']), None)
+    if not row:
+        raise not_found('Versão não encontrada.')
+    return jsonable({**{k: row[k] for k in _OLD_FIELDS}, 'title': row['title'],
+                     'body': legal.redact_cpf(row['body']), 'is_current': False})

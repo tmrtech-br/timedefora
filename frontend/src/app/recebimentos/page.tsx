@@ -42,8 +42,8 @@ function Recebimentos() {
   // Card 655: sem o aceite de nenhum perfil que receba aqui, a tela fica fechada. Perfil duplo com só um
   // pendente segue para o outro (os avisos de cada cadastro continuam na própria tela).
   if (isOwner && ownerTerms.loading && !ownerTerms.data) return <Skeleton h={160} />;
-  if (ownerTermsPending && (!streamer.linked || streamerTermsPending)) return <RestrictedPortal portal="owner" href="/proprietario/termos" />;
-  if (!isOwner && streamerTermsPending && !streamerArchived) return <RestrictedPortal portal="streamer" href="/streamer" />;
+  if (ownerTermsPending && (!streamer.linked || streamerTermsPending)) return <RestrictedPortal portal="owner" href="/proprietario/termos" menu={false} />;
+  if (!isOwner && streamerTermsPending && !streamerArchived) return <RestrictedPortal portal="streamer" href="/streamer" menu={false} />;
   return (
     <div className="stack">
       <PageHeader title={isOwner || isStreamer ? 'Configurações de recebimento' : 'Recebimentos'} subtitle="Situação do seu cadastro para receber repasses.">

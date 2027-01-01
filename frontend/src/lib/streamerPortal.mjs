@@ -68,6 +68,32 @@ export function portalMenuItems(profile) {
   ];
 }
 
+/**
+ * Card 667: item de menu do termo de cada papel que a pessoa tem.
+ * @param {{ owner?: boolean, streamer?: boolean, pending?: { owner?: boolean, streamer?: boolean } }} input
+ * @returns {{ id: 'termo-streamer' | 'termo-proprietario', label: string, role: 'owner' | 'streamer', pending: boolean }[]}
+ */
+export function termMenuItems({ owner = false, streamer = false, pending = {} }) {
+  /** @type {ReturnType<typeof termMenuItems>} */
+  const items = [];
+  if (streamer) items.push({ id: 'termo-streamer', label: 'Termo do Streamer', role: 'streamer', pending: !!pending.streamer });
+  if (owner) items.push({ id: 'termo-proprietario', label: 'Termo do Proprietário', role: 'owner', pending: !!pending.owner });
+  return items;
+}
+
+/**
+ * Card 667: aba que a tela mostra. Termo de papel que a pessoa não tem e "Valor retido" sem o recurso caem no Resumo.
+ * @template {string} T
+ * @param {T} tab
+ * @param {{ id: string }[]} termItems
+ * @param {boolean} hasRetained
+ * @returns {T | 'dashboard'}
+ */
+export function shownTab(tab, termItems, hasRetained) {
+  const missingTerm = tab.startsWith('termo-') && !termItems.some((item) => item.id === tab);
+  return missingTerm || (tab === 'retido' && !hasRetained) ? 'dashboard' : tab;
+}
+
 /** Card 656: a API antiga não tem a rota; só vale a resposta completa. */
 export function isRetainedData(data) {
   return Boolean(data && data.totais && Array.isArray(data.itens));

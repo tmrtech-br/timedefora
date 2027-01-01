@@ -37,6 +37,14 @@ export declare function resolvePortalProfile(input: {
 
 export declare function portalMenuItems(profile: 'owner' | 'streamer' | 'dual'): { id: PortalTabId; label: string }[];
 
+export declare function termMenuItems(input: {
+  owner?: boolean;
+  streamer?: boolean;
+  pending?: { owner?: boolean; streamer?: boolean };
+}): { id: 'termo-streamer' | 'termo-proprietario'; label: string; role: 'owner' | 'streamer'; pending: boolean }[];
+
+export declare function shownTab<T extends string>(tab: T, termItems: { id: string }[], hasRetained: boolean): T | 'dashboard';
+
 export declare function isRetainedData(data: unknown): boolean;
 
 export declare function visibleMenuItems<T extends { id: string }>(items: T[], hasRetained: boolean): T[];

@@ -4,10 +4,11 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import RequireAuth from '@/components/RequireAuth';
 import OwnerInventory from '@/components/OwnerInventory';
-import { Alert } from '@/components/ui';
+import { Alert, Skeleton } from '@/components/ui';
 import { get, setViewOwner } from '@/lib/api';
 import OwnerEnrollment, { ProgramTermsState, useProgramTerms } from '@/components/owner/OwnerEnrollment';
 import RestrictedPortal from '@/components/RestrictedPortal';
+import StreamerPortal from '@/components/streamer/StreamerPortal';
 import { Field } from '@/components/ui';
 import { isStaff, useAuth } from '@/lib/auth';
 import { useStreamerAccess } from '@/lib/useStreamerAccess';
@@ -59,6 +60,15 @@ function OwnerPortal() {
   if (superadmin) return <SuperadminOwnerView />;
   if (staff) return <Alert inline kind="error">Contas da equipe não participam do programa de aluguel. Use uma conta pessoal.</Alert>;
   const isDual = Boolean(terms.data?.is_owner && isStreamer);
+  // Card 667: a pendência de um papel bloqueia só a parte dele; quem é também streamer segue com os cupons.
+  const ownerPending = Boolean(terms.data?.is_owner && !terms.data.accepted_at);
+  if (ownerPending && shouldProbeStreamer && streamer.loading && !streamer.data) return <Skeleton h={320} />;
+  if (ownerPending && streamer.linked?.terms.accepted_at) return (
+    <section aria-labelledby="owner-title">
+      <h1 id="owner-title">Meu portal</h1>
+      <StreamerPortal access={streamer.linked} onReloadAccess={() => { void streamer.reload(); }} />
+    </section>
+  );
   // Card 655: proprietário sem o aceite vigente não usa o portal (vendas feitas e repasses seguem no servidor).
   if (terms.data?.is_owner && !terms.data.accepted_at) return <RestrictedPortal portal="owner" href="/proprietario/termos" />;
   return (

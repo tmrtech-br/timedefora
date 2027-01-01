@@ -3,7 +3,7 @@
 import { KeyRound } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import RequireAuth from '@/components/RequireAuth';
 import RestrictedPortal from '@/components/RestrictedPortal';
 import RestrictedRights from '@/components/RestrictedRights';
@@ -122,6 +122,13 @@ function StreamerAccess() {
   const state = useStreamerAccess(!staff);
   // Card 655: portal fechado até o aceite; quem acabou de inserir o código vai direto aos termos.
   const [accepting, setAccepting] = useState(false);
+  // Card 667: "Ler e aceitar" da página do termo chega por #aceitar.
+  useEffect(() => {
+    const fromHash = () => { if (window.location.hash === '#aceitar') setAccepting(true); };
+    fromHash();
+    window.addEventListener('hashchange', fromHash);
+    return () => window.removeEventListener('hashchange', fromHash);
+  }, []);
   if (staff) {
     return (
       <div className="stack">

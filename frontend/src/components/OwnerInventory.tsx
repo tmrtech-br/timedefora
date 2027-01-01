@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState, useRef } from 'react';
-import { BarChart3, CircleHelp, Headphones, Hourglass, Landmark, LifeBuoy, MonitorSmartphone } from 'lucide-react';
+import { BarChart3, CircleHelp, Headphones, Hourglass, Landmark, LifeBuoy, MonitorSmartphone, ScrollText } from 'lucide-react';
 import { Alert } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
@@ -17,6 +17,8 @@ import { PayoutSetup } from '@/components/StripeOnboarding';
 import SupportPanel from '@/components/SupportPanel';
 import type { OwnerConsole, PsnAccount } from '@/components/owner/shared';
 import { portalMenuItems, visibleMenuItems } from '@/lib/streamerPortal.mjs';
+import RoleTerm from '@/components/RoleTerm';
+import { shownTab, termMenuItems } from '@/lib/streamerPortal.mjs';
 import type { PortalTabId } from '@/lib/streamerPortalTypes';
 import { type LinkedStreamerAccess } from '@/lib/useStreamerAccess';
 
@@ -28,7 +30,7 @@ const MENU_ICONS: Record<PortalTabId, typeof BarChart3> = {
   suporte: Headphones,
   ajuda: CircleHelp,
 };
-type Tab = PortalTabId;
+type Tab = PortalTabId | ReturnType<typeof termMenuItems>[number]['id'];
 type SummaryView = 'console' | 'cupons';
 
 /** Visão da equipe sobre o portal de outra pessoa: consultar pode, alterar ou enviar não. */
@@ -66,6 +68,9 @@ export default function OwnerInventory({
     ...item,
     icon: MENU_ICONS[item.id],
   }));
+  // Card 667: a visão da equipe não abre termos de outra pessoa.
+  const termItems = readOnly ? [] : termMenuItems({ owner: true, streamer: isDual,
+    pending: { owner: ownerTermsPending, streamer: Boolean(streamerAccess && !streamerAccess.terms?.accepted_at) } });
   const openSupport = () => setSupportOpen(true);
   const hasSubmitted = !!consoles.data?.some((c) => c.review_status === 'submitted');
   const reloadConsoles = consoles.reload;
@@ -91,8 +96,9 @@ export default function OwnerInventory({
         setTab('dashboard');
         setSummaryView('cupons');
       } else {
-        const valid = ['dashboard', 'cadastro', 'retido', 'recebimento', 'suporte', 'ajuda'] as const;
-        setTab(valid.includes(h as Tab) ? (h as Tab) : 'dashboard');
+        const valid = ['dashboard', 'cadastro', 'retido', 'recebimento', 'suporte', 'ajuda', 'termo-proprietario',
+          ...(isDual ? ['termo-streamer'] : [])];
+        setTab(valid.includes(h) ? (h as Tab) : 'dashboard');
       }
     };
     fromHash();
@@ -101,8 +107,9 @@ export default function OwnerInventory({
   }, [isDual]);
   const go = (id: Tab) => { setTab(id); try { window.history.replaceState(null, '', `#${id}`); } catch { /* */ } };
   // O link do e-mail (#retido) espera a resposta; sem o recurso, fica no Resumo.
-  const shown: Tab = tab === 'retido' && !retained.length ? 'dashboard' : tab;
+  const shown: Tab = shownTab(tab, termItems, retained.length > 0);
   const title = menuItems.find((m) => m.id === shown)?.label;
+  const term = termItems.find((item) => item.id === shown);
   // Card 503 (O11): no celular as abas ficam numa linha só; a aberta aparece sem precisar rolar.
   const menu = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -128,9 +135,12 @@ export default function OwnerInventory({
     <nav ref={menu} className="admin-nav" aria-label={isDual ? 'Menu do portal' : 'Menu do proprietário'}>
       {menuItems.map((m) => <a key={m.id} href={`#${m.id}`} className={shown === m.id ? 'on' : ''} aria-current={shown === m.id ? 'page' : undefined}
         onClick={(e) => { e.preventDefault(); go(m.id); }}><m.icon size={16} aria-hidden />{m.label}</a>)}
+      {termItems.map((m) => <a key={m.id} href={`#${m.id}`} className={shown === m.id ? 'on' : ''} aria-current={shown === m.id ? 'page' : undefined}
+        onClick={(e) => { e.preventDefault(); go(m.id); }}><ScrollText size={16} aria-hidden />{m.label}{m.pending && <span className="pill amber">aceitar</span>}</a>)}
     </nav>
     <div className="stack">
-      {shown !== 'dashboard' && <h2 className="owner-title">{title}</h2>}
+      {shown !== 'dashboard' && !term && <h2 className="owner-title">{title}</h2>}
+      {term && <RoleTerm key={term.role} role={term.role} />}
       {consoles.error && <Alert inline kind="error">{consoles.error.message}</Alert>}
       {showStreamerCheckError && (
         <Alert inline kind="warn">
