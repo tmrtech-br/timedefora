@@ -182,14 +182,15 @@ def streamer_commission_reviews(p: Principal = Depends(ADMIN)):
 
 class PlatformDelayIn(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
-    reason: str = Field(min_length=5, max_length=500)
+    reason: str = Field(min_length=5, max_length=200, description='Descreva o atraso sem nomes, contatos ou outros dados pessoais.')
+    idempotency_key: str = Field(min_length=8, max_length=128)
 
 
 @router.post('/streamers/commissions/{commission_id}/platform-delay')
 def record_streamer_platform_delay(commission_id: uuid.UUID, body: PlatformDelayIn, p: Principal = Depends(ADMIN)):
     with tx(p.user_id) as conn:
         return jsonable(streamer_commissions.record_platform_delay(
-            conn, commission_id, actor_user_id=p.user_id, reason=body.reason))
+            conn, commission_id, actor_user_id=p.user_id, reason=body.reason, idempotency_key=body.idempotency_key))
 
 
 def _decide(commission_id, action: str, body: CommissionDecisionIn, p: Principal):

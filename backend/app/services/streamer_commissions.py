@@ -295,14 +295,25 @@ def decide(conn, commission_id, *, action: str, actor_user_id: str, reason: str,
     return {'ok': True, 'idempotent': False, 'commission': updated}
 
 
-def record_platform_delay(conn, commission_id, *, actor_user_id: str, reason: str) -> dict:
+def record_platform_delay(conn, commission_id, *, actor_user_id: str, reason: str, idempotency_key: str) -> dict:
     """Registra uma atribuição manual, sem liberar a comissão nem presumir atraso."""
     reason = (reason or '').strip()
-    if not 5 <= len(reason) <= 500:
-        raise unprocessable('reason_required', 'Informe o motivo com 5 a 500 caracteres.')
+    if not 5 <= len(reason) <= 200:
+        raise unprocessable('reason_required', 'Informe o motivo com 5 a 200 caracteres, sem dados pessoais.')
+    key = (idempotency_key or '').strip()
+    if not 8 <= len(key) <= 128:
+        raise unprocessable('idempotency_key_required', 'Informe uma chave de idempotência válida.')
     commission = one(conn, 'select id, status from streamer_commissions where id=%s for update', (commission_id,))
     if not commission:
         raise not_found('Comissão não encontrada.')
+    existing = one(conn, '''select e.id, e.actor_user_id, e.reason from streamer_review_history e
+                            join streamer_review_holds h on h.id=e.hold_id
+                            where h.commission_id=%s and e.event='platform_delay' and e.idempotency_key=%s
+                            order by e.occurred_at desc limit 1''', (commission_id, key))
+    if existing:
+        if str(existing['actor_user_id']) != str(actor_user_id) or existing['reason'] != reason:
+            raise conflict('idempotency_conflict', 'Esta chave já foi utilizada com outros dados.')
+        return {'ok': True, 'event_id': existing['id']}
     if commission['status'] != 'held':
         raise conflict('commission_not_held', 'Somente comissões retidas podem receber este registro.')
     hold = one(conn, 'select id from streamer_review_holds where commission_id=%s and ended_at is null for update',
@@ -310,7 +321,7 @@ def record_platform_delay(conn, commission_id, *, actor_user_id: str, reason: st
     if not hold:
         raise conflict('review_hold_missing', 'A retenção não possui histórico de análise.')
     event = insert(conn, 'streamer_review_history', {'hold_id': hold['id'], 'event': 'platform_delay',
-                   'reason': reason, 'status': 'held', 'actor_user_id': actor_user_id})
+                   'reason': reason, 'status': 'held', 'actor_user_id': actor_user_id, 'idempotency_key': key})
     audit_event(conn, 'streamer.commission_platform_delay', 'streamer_commissions', commission_id,
                 reason=reason, details={'review_hold_id': str(hold['id']), 'event_id': str(event['id'])})
     return {'ok': True, 'event_id': event['id']}
