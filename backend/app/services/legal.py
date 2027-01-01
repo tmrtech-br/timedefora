@@ -12,6 +12,7 @@ from .settings_store import get_settings
 CONNECTION_POLICY_VERSION = 'MEL-0015-v1-minuta'
 REVISED_CONNECTION_POLICY_VERSION = 'MEL-0015-v2'
 UNRESOLVED_MARKERS = ('[PREENCHER', '[COMPLETAR', '[VALIDAR', 'MINUTA')
+_PLACEHOLDER_RE = re.compile(r'\{[^\W\d]\w*\}')
 _EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
 _NOREPLY_RE = re.compile(r'^(?:nao[-_.]?responda|no[-_.]?reply|noreply)(?:\+.*)?@', re.I)
 _LTDA_SUFFIX_RE = re.compile(r'[\s,]+ltda\.?$', re.I)
@@ -23,6 +24,14 @@ def unresolved_markers(text: str | None) -> list[str]:
     """Identifica lacunas ou marcações de minuta que impedem publicação/ativação."""
     upper = str(text or '').upper()
     return [m for m in UNRESOLVED_MARKERS if m in upper]
+
+
+def unknown_placeholders(st: dict, title: str | None, body: str | None) -> list[str]:
+    """Card 669: {nomes} que o jogador veria entre chaves. O título nunca é renderizado."""
+    known = variables_from_settings(st)
+    found = _PLACEHOLDER_RE.findall(str(title or '')) + [
+        p for p in _PLACEHOLDER_RE.findall(str(body or '')) if p not in known]
+    return list(dict.fromkeys(found))
 
 
 def is_connection_policy_version(version: str | None) -> bool:
@@ -40,6 +49,9 @@ def policy_activation_blockers(st: dict, doc: dict, *, require_connection_versio
     if markers:
         uniq = ', '.join(dict.fromkeys(markers))
         reasons.append(f'O texto ainda contém lacunas ou marcação de minuta não resolvidas ({uniq}).')
+    unknown = unknown_placeholders(st, doc.get('title'), doc.get('body'))
+    if unknown:
+        reasons.append(f"O texto contém campos sem substituição ({', '.join(unknown)}). Corrija o nome ou remova as chaves.")
     readiness = supplier_readiness(st)
     if not readiness['ready']:
         reasons.append('Dados obrigatórios do fornecedor incompletos nos Parâmetros: ' + ', '.join(readiness['missing']) + '.')
@@ -222,6 +234,7 @@ def variables_from_settings(st: dict, *, ai_retention_days: int = 5) -> dict[str
     doc = str(st.get('company_document') or '').strip()
     kind = document_kind(doc)
     address = str(st.get('company_address') or '').strip()
+    retention = min(100, max(0, int(st.get('cancel_late_retention_pct') or 0)))   # mesmo limite de refund_policy
     minutes = int(PAYOUT_DELAY.total_seconds() // 60)
     support_email = str(st.get('support_email') or '').strip()
     privacy_email = str(st.get('privacy_email') or '').strip() or support_email
@@ -248,6 +261,8 @@ def variables_from_settings(st: dict, *, ai_retention_days: int = 5) -> dict[str
         '{parcela_plataforma}': _pct(10000 - share),
         '{prazo_repasse}': f'{minutes // 60} horas' if minutes and minutes % 60 == 0 else f'{minutes} minutos',
         '{prazo_repasse_operacional}': str(st.get('owner_payout_sla_text') or 'em até 2 dias úteis após o encerramento da sessão, por transferência Pix manual da equipe').strip(),
+        '{percentual_retido}': _pct(retention * 100),
+        '{percentual_devolvido_atraso}': _pct((100 - retention) * 100),
         '{antecedencia_reembolso}': str(st.get('cancel_full_refund_min_minutes_before')),
         '{tempo_pagamento}': str(st.get('hold_minutes')),
         '{min_download_mbps}': str(st.get('min_download_mbps')),
