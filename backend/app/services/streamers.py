@@ -546,7 +546,8 @@ def release_account(conn, user_id, email: str, *, email_verified: bool) -> None:
         from streamer_review_history e join streamer_review_holds h on h.id=e.hold_id
         join streamer_commissions c on c.id=h.commission_id
         where d.user_id is null and c.streamer_id=any(%(mine)s)
-          and d.dedupe_key='streamer_review:'||e.id::text||':email'
+          and d.dedupe_key in ('streamer_review:'||e.id::text||':email',
+                               'streamer_review:'||e.id::text||':external:email')
           and d.event_code in ('streamer_review_held','streamer_review_released',
                                'streamer_review_rejected','streamer_review_cancelled')""", params)
     # Cupons antes do streamer: mesma ordem de travas de `_lock`.

@@ -25,7 +25,7 @@ from .services.console_reconnect import ConsoleStatusWorker, defer_time_up, lock
 from .services.title_catalog import schedule_weekly_sync
 from .services.account_deletion import process_cleanup
 from .services import psapp_cleanup, psapp_inventory, worker_isolation
-from .services import streamer_review_notices
+from .services import streamer_review_auto, streamer_review_notices
 
 log = logging.getLogger('locaplay.worker')
 LOCK_KEY = 815_2026
@@ -601,6 +601,7 @@ def tick() -> dict:
     _step(out, 'payout_rule_notice', _payout_rule_notice)
     _step(out, 'streamer_terms_notice', streamer_retention.announce_adult_terms)
     _step(out, 'streamer_review_notices', streamer_review_notices.run)
+    _step(out, 'streamer_review_auto', streamer_review_auto.run)
     # Card 656: avisos de valor retido aos 30, 180 e 335 dias (no máximo uma vez por hora).
     _step(out, 'retained_values', retained_values.run_due)
     # Card 601: apaga candidaturas vencidas (sem confirmação, sem decisão, aprovadas, recusadas e duplicadas).

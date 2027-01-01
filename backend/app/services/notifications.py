@@ -466,10 +466,16 @@ def process_deliveries(limit: int = 50, only_id: str | None = None) -> dict:
                             join streamer_review_holds h on h.id=e.hold_id
                             join streamer_commissions c on c.id=h.commission_id
                             where e.id=%s and h.ended_at is not null""", (event_id,)).fetchone()
-                        latest = conn.execute("""select c.hold_reason from streamer_review_history e
+                        latest = conn.execute(f"""select c.hold_reason,
+                            case when b.basis='bank_dispute' or {streamer_review_notices.streamer_commissions.external_facts_sql('c')}
+                                 then 'bank_dispute' else h.original_basis end original_basis,
+                            h.original_days,h.original_external_days,h.original_day_type,h.original_external_day_type
+                            from streamer_review_history e
                             join streamer_review_holds h on h.id=e.hold_id
-                            join streamer_commissions c on c.id=h.commission_id where e.id=%s""", (event_id,)).fetchone()
-                        if closed or not latest or streamer_review_notices._category(latest['hold_reason']) != current['payload'].get('motivo'):
+                            join streamer_commissions c on c.id=h.commission_id
+                            left join streamer_review_basis b on b.hold_id=h.id where e.id=%s""", (event_id,)).fetchone()
+                        if (closed or not latest or streamer_review_notices._category(latest['hold_reason']) != current['payload'].get('motivo')
+                                or streamer_review_notices._deadline(latest) != current['payload'].get('prazo')):
                             conn.execute("update notification_deliveries set status='skipped' where id=%s", (r['id'],))
                             continue
                     t = _template(conn, r['template_code'], 'email')

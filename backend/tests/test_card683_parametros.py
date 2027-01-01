@@ -2,11 +2,13 @@
 import pytest
 import psycopg
 from pathlib import Path
+from datetime import timedelta
 
 from conftest import Api, admin_api, login, make_user
 from app.core.db import all_, insert, one, tx
 from psycopg.types.json import Jsonb
 from app.services import payments
+from app.core import timeutil
 from test_card499_streamers import _buy, _commission, _payment, _play, _setup
 
 
@@ -16,6 +18,7 @@ from test_card499_streamers import _buy, _commission, _payment, _play, _setup
     ('streamer_review_day_type', 'business'),
     ('streamer_review_external_day_type', 'calendar'),
     ('streamer_review_holidays', ['2027-01-01']),
+    ('streamer_review_auto_release_enabled', False),
 ])
 def test_apenas_superadmin_altera(world, key, value):
     admin, _ = admin_api('admin683', role='admin')
@@ -38,6 +41,27 @@ def test_apenas_superadmin_altera(world, key, value):
 def test_valores_invalidos(world, key, value):
     superadmin, _ = admin_api('super683invalid')
     assert superadmin.put(f'/admin/settings/{key}', json={'value': value, 'reason': 'Teste válido'}).status_code == 422
+
+
+def test_interruptor_exige_superadmin_com_mfa_recente_e_audita_valor_anterior(world):
+    staff, _ = admin_api('admin683gate', role='admin')
+    boss, user = admin_api('super683gate')
+    url = '/admin/settings/streamer_review_auto_release_enabled'
+    body = {'value': True, 'reason': 'Alteração autorizada'}
+    assert staff.put(url, json=body).status_code == 403
+    with tx() as conn:
+        conn.execute('update auth_sessions set mfa_verified_at=%s where user_id=%s',
+                     (timeutil.now() - timedelta(minutes=11), user['id']))
+    assert boss.put(url, json=body).status_code == 403
+    with tx() as conn:
+        conn.execute('update auth_sessions set mfa_verified_at=%s where user_id=%s', (timeutil.now(), user['id']))
+    assert boss.put(url, json=body).status_code == 200
+    with tx() as conn:
+        row = one(conn, "select details from audit_logs where action='settings.changed' and record_id='streamer_review_auto_release_enabled' order by id desc limit 1")
+    assert row['details']['previous_value'] is False and row['details']['value'] is True
+    with tx() as conn:
+        insert(conn, 'user_permissions', {'user_id': user['id'], 'overrides': Jsonb({'level:superadmin': False})})
+    assert boss.put(url, json={'value': False, 'reason': 'Alteração autorizada'}).status_code == 403
 
 
 def test_historico_mantem_inicio_e_prazo_e_registra_atribuicao(world, freeze):

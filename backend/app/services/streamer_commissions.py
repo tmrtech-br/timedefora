@@ -26,6 +26,21 @@ CAUSE_MESSAGES = {
 # Liberados pela revisão, estes dois deixam o pagamento fora do estado 'approved' e ainda assim devido.
 _REVERSAL_CAUSES = ('chargeback', 'provider_reversal')
 
+
+def external_facts_sql(alias: str) -> str:
+    """Expressão de leitura; o alias é escolhido apenas pelo código do servidor."""
+    if alias not in ('c', 'st'):
+        raise ValueError('Alias inválido.')
+    return f"""(exists (select 1 from payments ep where ep.reservation_id={alias}.reservation_id
+        and not ep.is_duplicate and (ep.status in ('charged_back','refunded') or exists
+          (select 1 from refunds erf where erf.payment_id=ep.id and erf.status='failed'
+            and not (('failed_refund:'||erf.id::text)=any({alias}.released_causes)))))
+        or exists (select 1 from streamer_review_holds eh join streamer_review_history ee on ee.hold_id=eh.id
+          where eh.commission_id={alias}.id and eh.ended_at is null and (ee.event='external_evidence' or
+          (ee.event='reason_changed' and ee.reason in ('Pagamento contestado (chargeback).',
+              'Pagamento estornado no provedor; confira antes de liberar ou rejeitar.',
+              'Estorno recusado pelo provedor: o valor pode não ter voltado ao jogador.')))))"""
+
 # Alias `st` = streamer_commissions, o mesmo usado pelas condições de origem do repasse do proprietário.
 PAYABLE = f"""(({owner_payouts.REAL_PAYABLE_SETTLEMENT})
     or (st.released_causes && array['chargeback','provider_reversal']::text[] and {owner_payouts.REAL_SETTLEMENT}))"""
@@ -303,7 +318,7 @@ def record_platform_delay(conn, commission_id, *, actor_user_id: str, reason: st
     key = (idempotency_key or '').strip()
     if not 8 <= len(key) <= 128:
         raise unprocessable('idempotency_key_required', 'Informe uma chave de idempotência válida.')
-    commission = one(conn, 'select id, status from streamer_commissions where id=%s for update', (commission_id,))
+    commission = one(conn, 'select id, status, hold_reason from streamer_commissions where id=%s for update', (commission_id,))
     if not commission:
         raise not_found('Comissão não encontrada.')
     existing = one(conn, '''select e.id, e.actor_user_id, e.reason from streamer_review_history e
@@ -320,22 +335,124 @@ def record_platform_delay(conn, commission_id, *, actor_user_id: str, reason: st
                (commission_id,))
     if not hold:
         raise conflict('review_hold_missing', 'A retenção não possui histórico de análise.')
+    cause = current_review_cause(conn, hold['id'], commission['hold_reason'])
+    if not cause:
+        raise conflict('review_cause_ambiguous', 'A causa atual precisa de revisão manual.')
     event = insert(conn, 'streamer_review_history', {'hold_id': hold['id'], 'event': 'platform_delay',
-                   'reason': reason, 'status': 'held', 'actor_user_id': actor_user_id, 'idempotency_key': key})
+                   'reason': reason, 'status': 'held', 'actor_user_id': actor_user_id, 'idempotency_key': key,
+                   'linked_event_id': cause['id']})
     audit_event(conn, 'streamer.commission_platform_delay', 'streamer_commissions', commission_id,
                 reason=reason, details={'review_hold_id': str(hold['id']), 'event_id': str(event['id'])})
     return {'ok': True, 'event_id': event['id']}
 
 
+def current_review_cause(conn, hold_id, current_reason):
+    changes = all_(conn, '''select id,reason,occurred_at from streamer_review_history
+                            where hold_id=%s and event='reason_changed'
+                            order by occurred_at desc,id desc limit 2''', (hold_id,))
+    if changes:
+        if len(changes) > 1 and changes[0]['occurred_at'] == changes[1]['occurred_at']:
+            return None
+        return changes[0] if changes[0]['reason'] == current_reason else None
+    initial = one(conn, "select id,reason,occurred_at from streamer_review_history where hold_id=%s and event='held'", (hold_id,))
+    return initial if initial and initial['reason'] == current_reason else None
+
+
+def revoke_platform_delay(conn, commission_id, event_id, *, actor_user_id, reason, idempotency_key):
+    reason, key = (reason or '').strip(), (idempotency_key or '').strip()
+    if not 5 <= len(reason) <= 200 or not 8 <= len(key) <= 128:
+        raise unprocessable('validation_error', 'Informe motivo e chave de idempotência válidos.')
+    commission = one(conn, 'select id,status from streamer_commissions where id=%s for update', (commission_id,))
+    if not commission:
+        raise not_found('Comissão não encontrada.')
+    hold = one(conn, 'select id from streamer_review_holds where commission_id=%s and ended_at is null for update', (commission_id,))
+    if not hold or commission['status'] != 'held':
+        raise conflict('commission_not_held', 'Somente retenções abertas podem ser revisadas.')
+    original = one(conn, "select id from streamer_review_history where id=%s and hold_id=%s and event='platform_delay'", (event_id, hold['id']))
+    if not original:
+        raise not_found('Registro de atraso não encontrado.')
+    previous = one(conn, "select * from streamer_review_history where hold_id=%s and event='platform_delay_revoked' and idempotency_key=%s", (hold['id'], key))
+    if previous:
+        if str(previous['actor_user_id']) != str(actor_user_id) or previous['reason'] != reason or str(previous['linked_event_id']) != str(event_id):
+            raise conflict('idempotency_conflict', 'Esta chave já foi usada com outros dados.')
+        return {'ok': True, 'event_id': previous['id']}
+    event = insert(conn, 'streamer_review_history', {'hold_id': hold['id'], 'event': 'platform_delay_revoked',
+        'reason': reason, 'status': 'held', 'actor_user_id': actor_user_id, 'idempotency_key': key, 'linked_event_id': event_id})
+    audit_event(conn, 'streamer.commission_platform_delay_revoked', 'streamer_commissions', commission_id,
+                reason=reason, details={'delay_event_id': str(event_id), 'event_id': str(event['id'])})
+    return {'ok': True, 'event_id': event['id']}
+
+
 def review_queue(conn) -> list[dict]:
-    return all_(conn, '''
+    from .streamer_review_auto import _calendar
+    from .streamer_review_deadline import checked_deadline
+    rows = all_(conn, f'''
         select st.id, st.streamer_id, sm.name streamer_name, st.reservation_id, r.code reservation_code,
                g.title game, st.base_cents, st.amount_cents, st.status, st.hold_reason, st.version,
-               s.ended_at session_ended_at, st.updated_at
+               s.ended_at session_ended_at, st.updated_at, b.basis review_basis,
+               h.held_at review_held_at, h.original_days, h.original_external_days, h.original_day_type,
+               {external_facts_sql('st')} review_external_now,
+               exists(select 1 from streamer_review_history late where late.hold_id=h.id
+                      and late.event='external_evidence') review_external_late,
+               coalesce(cal.holidays,h.original_holidays) review_holidays
         from streamer_commissions st
         join streamers sm on sm.id=st.streamer_id
         join reservations r on r.id=st.reservation_id
         join games g on g.id=r.game_id
         join game_sessions s on s.id=st.session_id
+        left join streamer_review_holds h on h.commission_id=st.id and h.ended_at is null
+        left join streamer_review_basis b on b.hold_id=h.id
+        left join lateral (select holidays from streamer_review_calendar_corrections
+                           where hold_id=h.id order by created_at desc,id desc limit 1) cal on true
         where st.status='held'
         order by st.updated_at desc, st.id limit 300''')
+    for row in rows:
+        external = row['review_basis'] == 'bank_dispute' or row['review_external_now']
+        row['review_deadline_type'] = 'calendar' if external else row['original_day_type']
+        raw_days = row['original_external_days'] if external else row['original_days']
+        row['review_deadline_days'] = max(30, raw_days) if external and type(raw_days) is int else raw_days
+        if row['review_basis'] not in ('general', 'bank_dispute'):
+            row['review_auto_status'] = 'evidencia_insuficiente'
+        elif row['review_external_late'] or (row['review_external_now'] and row['review_basis'] != 'bank_dispute'):
+            row['review_auto_status'] = 'revisao_bancaria_posterior'
+        elif row['hold_reason'] == CAUSE_MESSAGES['missing_payment']:
+            row['review_auto_status'] = 'pagamento_nao_identificado'
+        else:
+            calendar = _calendar(row['review_holidays'])
+            try:
+                due = checked_deadline(row['review_held_at'], row['review_deadline_days'],
+                                       'calendar' if external else row['original_day_type'], calendar) if calendar is not None else None
+            except (ValueError, TypeError):
+                due = None
+            row['review_auto_status'] = 'calendario_valido' if due else 'calendario_incompleto'
+        for key in ('review_held_at', 'original_days', 'original_external_days', 'original_day_type', 'review_holidays'):
+            row.pop(key, None)
+    return rows
+
+
+def correct_review_calendar(conn, commission_id, *, holidays: list[str], reason: str, actor_user_id: str) -> dict:
+    from datetime import date
+    from psycopg.types.json import Jsonb
+    reason = (reason or '').strip()
+    if not 5 <= len(reason) <= 200:
+        raise unprocessable('reason_required', 'Informe motivo com 5 a 200 caracteres, sem dados pessoais.')
+    if not isinstance(holidays, list) or not 1 <= len(holidays) <= 1000:
+        raise unprocessable('invalid_calendar', 'Informe uma lista não vazia de feriados.')
+    try:
+        if any(not isinstance(v, str) or date.fromisoformat(v).isoformat() != v for v in holidays):
+            raise ValueError
+    except ValueError:
+        raise unprocessable('invalid_calendar', 'Informe datas válidas no formato AAAA-MM-DD.') from None
+    if len(set(holidays)) != len(holidays):
+        raise unprocessable('invalid_calendar', 'Não repita datas.')
+    commission = one(conn, 'select id,status from streamer_commissions where id=%s for update', (commission_id,))
+    if not commission:
+        raise not_found('Comissão não encontrada.')
+    hold = one(conn, 'select id from streamer_review_holds where commission_id=%s and ended_at is null for update', (commission_id,))
+    if commission['status'] != 'held' or not hold:
+        raise conflict('commission_not_held', 'Somente retenções abertas podem ser corrigidas.')
+    correction = insert(conn, 'streamer_review_calendar_corrections', {'hold_id': hold['id'],
+                        'holidays': Jsonb(sorted(holidays)), 'actor_user_id': actor_user_id, 'reason': reason})
+    audit_event(conn, 'streamer.commission_calendar_corrected', 'streamer_review_holds', hold['id'],
+                reason=reason, details={'correction_id': str(correction['id']), 'holidays_count': len(holidays)})
+    return {'ok': True, 'correction_id': correction['id']}
