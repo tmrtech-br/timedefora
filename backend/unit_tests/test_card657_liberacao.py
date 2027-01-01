@@ -18,6 +18,8 @@ def test_liberar_ausencia_nova_retida_preserva_metade(monkeypatch):
             return row
         if 'from streamer_commission_decisions' in sql:
             return None
+        if 'from session_events where' in sql:   # card 660: marco dos termos já gravado
+            return {'details': {'applies': True}}
         if 'from game_sessions' in sql:
             return {'id': 'sessao', 'reservation_id': 'venda', 'end_reason': 'no_show',
                     'absence_policy_657': 'absence_policy_657' in sql}

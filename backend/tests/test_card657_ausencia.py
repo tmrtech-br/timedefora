@@ -4,12 +4,13 @@ from threading import Barrier
 from app import worker
 from app.core.db import one, tx
 from app.services import owner_settlements, payments
-from conftest import at
+from conftest import at, publish_absence_terms
 from test_card499_streamers import _buy, _commission, _payment, _setup
 
 
 def test_ausencia_real_apura_uma_vez_e_resiste_a_recalculos_concorrentes(world, freeze):
     _setup(world, freeze, owned=True)
+    publish_absence_terms(at(1, 12, 0))
     _, rid, _ = _buy(world, freeze)
     worker.tick()
     freeze(at(2, 8, 20))
@@ -91,6 +92,7 @@ def test_ausencia_antiga_nao_muda_regra_ao_recalcular_e_estornar(world, freeze):
 
 def test_primeira_apuracao_de_ausencia_concorrente_e_unica(world, freeze):
     _setup(world, freeze, owned=True)
+    publish_absence_terms(at(1, 12, 0))
     _, rid, _ = _buy(world, freeze)
     worker.tick()
     freeze(at(2, 8, 20))
@@ -127,6 +129,7 @@ def test_ausencia_antiga_rejeitada_permanece_rejeitada(world, freeze):
 
 def test_liberar_comissao_de_ausencia_nova_retida_preserva_metade(world, freeze):
     admin, _ = _setup(world, freeze, owned=True)
+    publish_absence_terms(at(1, 12, 0))
     _, rid, _ = _buy(world, freeze)
     worker.tick()
     freeze(at(2, 8, 20))
@@ -145,6 +148,7 @@ def test_liberar_comissao_de_ausencia_nova_retida_preserva_metade(world, freeze)
 def test_incidente_antigo_de_outro_atendimento_nao_transforma_ausencia_em_falha(world, freeze):
     from app.services import sessions
     _setup(world, freeze, owned=True)
+    publish_absence_terms(at(1, 12, 0))
     _, rid, _ = _buy(world, freeze)
     worker.tick()
     freeze(at(2, 8, 20))
@@ -164,6 +168,7 @@ def test_incidente_antigo_de_outro_atendimento_nao_transforma_ausencia_em_falha(
 def test_indisponibilidade_pontual_apos_inicio_nao_causa_estorno_integral(world, freeze):
     from app.services import sessions
     _setup(world, freeze, owned=True)
+    publish_absence_terms(at(1, 12, 0))
     _, rid, _ = _buy(world, freeze)
     worker.tick()
     freeze(at(2, 8, 20))
@@ -183,6 +188,7 @@ def test_indisponibilidade_pontual_apos_inicio_nao_causa_estorno_integral(world,
 def test_indisponibilidade_ambigua_nao_estorna_e_retem_para_analise(world, freeze):
     from app.services import sessions
     _setup(world, freeze, owned=True)
+    publish_absence_terms(at(1, 12, 0))
     _, rid, _ = _buy(world, freeze)
     worker.tick()
     freeze(at(2, 8, 20))

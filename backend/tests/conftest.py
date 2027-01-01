@@ -62,6 +62,18 @@ def at(day: int, hour: int, minute: int = 0, month: int = 12, year: int = 2026) 
     return datetime(year, month, day, hour, minute, tzinfo=FORTALEZA)
 
 
+def publish_absence_terms(published_at: datetime, *, superseded_at=None, scheduled_for=None) -> None:
+    """Card 660: Termos do Streamer com a regra da comissão no não comparecimento, só como marco (não vigente)."""
+    with tx() as conn:
+        conn.execute('''insert into policy_documents(kind, version, title, body, is_current, published_at,
+                superseded_at, scheduled_for, announced_at, replaces_id)
+            values ('streamer_terms', 'teste-660', 'Termos de teste', %s, false, %s, %s, %s, %s,
+                (select id from policy_documents where kind='streamer_terms' and is_current))''',
+                     ('2.1. Você recebe 50% da comissão que receberia se a sessão tivesse ocorrido. '
+                      'A regra se aplica a ausências encerradas após sua publicação.',
+                      published_at, superseded_at, scheduled_for, published_at if scheduled_for else None))
+
+
 @pytest.fixture(scope='session', autouse=True)
 def database():
     create_worker_database(BASE_TEST_DB, TEST_DB)
@@ -134,6 +146,7 @@ def clean(database, monkeypatch):
         c.execute('truncate ' + ', '.join(BUSINESS_TABLES) + ', audit_logs restart identity cascade')
         c.execute('alter table audit_logs enable trigger audit_logs_no_update')
     with tx() as conn:
+        conn.execute("delete from policy_documents where kind='streamer_terms' and version='teste-660'")
         seed.base(conn)
         conn.execute('insert into payment_provider_config(id) values (1) on conflict do nothing')
     from app.gamebridge.registry import _ADAPTERS

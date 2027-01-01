@@ -103,6 +103,7 @@ def _release(commission_id):
         session = streamer_commissions._evaluated_session(conn, chain)
         if not session:
             return False
+        session = streamer_commissions._apply_absence_terms(conn, session)
         released = set(row['released_causes'])
         failed = owner_settlements._uncovered_failed_refunds(conn, root, released)
         _, status, cause = streamer_commissions._outcome(reservation, session, facts, row['share_bps'], released, bool(failed))
