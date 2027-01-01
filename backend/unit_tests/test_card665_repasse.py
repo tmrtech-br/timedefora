@@ -64,3 +64,23 @@ def test_prazo_conta_dias_corridos_na_virada_de_mes():
     payment = {'approved_at': approved}
     assert _mature_roles(payment, approved + timedelta(days=7, seconds=-1), 7) == set()
     assert _mature_roles(payment, approved + timedelta(days=7), 7) == {'owner', 'streamer'}
+
+
+def test_rota_revisao_exige_mfa_verificada(monkeypatch):
+    from types import SimpleNamespace
+    from fastapi import Request
+    from app.core.deps import Principal, settings
+    from app.core.errors import AppError
+    from app.routers import admin
+
+    monkeypatch.setattr(settings, 'require_admin_mfa', True)
+    principal = Principal(user_id='u', session_id='s', username='u', full_name='u',
+                          email='u@example.test', status='active', email_verified=True,
+                          roles={'superadmin'}, mfa_enabled=True, mfa_verified=False)
+    scope = {'type': 'http', 'method': 'POST', 'path': '/admin/payouts/missing-approval/1',
+             'headers': [], 'route': SimpleNamespace(path='/admin/payouts/missing-approval/{payment_id}')}
+    with pytest.raises(AppError) as error:
+        admin.SUPER(Request(scope), principal)
+    assert error.value.status == 403 and error.value.code == 'mfa_required'
+    principal.mfa_verified = True
+    assert admin.SUPER(Request(scope), principal) is principal
