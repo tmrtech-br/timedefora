@@ -154,6 +154,23 @@ def _paragraph_notice(subject: str, paragraphs: list[str], label: str, *, text_p
 
 
 def _template(conn, code: str, channel: str) -> dict | None:
+    if code == 'streamer_review_held' and channel in ('email', 'in_app'):
+        return _paragraph_notice('Comissão retida para análise', [
+            'Uma comissão da reserva {codigo} está retida para análise. Motivo: {motivo}.',
+            'Prazo de análise: até {prazo}, contado desde a retenção. Avisaremos o resultado.',
+            'Após o prazo, a liberação pode aguardar enquanto houver incidente, cancelamento ou remarcação em aberto.'], 'Acessar o site')
+    if code == 'streamer_review_released' and channel in ('email', 'in_app'):
+        return _paragraph_notice('Análise de comissão concluída', [
+            'A análise da comissão da reserva {codigo} terminou: o valor foi liberado.',
+            'O recebimento continua sujeito às condições do repasse.'], 'Acessar o site')
+    if code == 'streamer_review_rejected' and channel in ('email', 'in_app'):
+        return _paragraph_notice('Análise de comissão concluída', [
+            'A análise da comissão da reserva {codigo} terminou: a comissão foi rejeitada.',
+            'Fundamento: {motivo}.'], 'Acessar o site')
+    if code == 'streamer_review_cancelled' and channel in ('email', 'in_app'):
+        return _paragraph_notice('Análise de comissão concluída', [
+            'A análise da comissão da reserva {codigo} terminou: a comissão foi cancelada.',
+            'Motivo da análise: {motivo}. Se precisar de esclarecimentos, procure o suporte.'], 'Acessar o site')
     if code == 'multiplayer_preparation_failed' and channel in ('email', 'in_app'):
         return _paragraph_notice('Reserva multiplayer indisponível', [
             'O console da reserva {codigo} não ficou pronto. Seu tempo não foi consumido.',
@@ -439,6 +456,22 @@ def process_deliveries(limit: int = 50, only_id: str | None = None) -> dict:
                 if not current:
                     continue
                 if accepted_at is None and pid is None:
+                    if current.get('event_code') == 'streamer_review_held':
+                        from . import streamer_review_notices
+                        try:
+                            event_id = __import__('uuid').UUID(current['dedupe_key'].split(':')[1])
+                        except (ValueError, IndexError, AttributeError):
+                            raise EmailSendError('Identificador do aviso inválido') from None
+                        closed = conn.execute("""select 1 from streamer_review_history e
+                            join streamer_review_holds h on h.id=e.hold_id
+                            join streamer_commissions c on c.id=h.commission_id
+                            where e.id=%s and h.ended_at is not null""", (event_id,)).fetchone()
+                        latest = conn.execute("""select c.hold_reason from streamer_review_history e
+                            join streamer_review_holds h on h.id=e.hold_id
+                            join streamer_commissions c on c.id=h.commission_id where e.id=%s""", (event_id,)).fetchone()
+                        if closed or not latest or streamer_review_notices._category(latest['hold_reason']) != current['payload'].get('motivo'):
+                            conn.execute("update notification_deliveries set status='skipped' where id=%s", (r['id'],))
+                            continue
                     t = _template(conn, r['template_code'], 'email')
                     if not t:
                         raise EmailSendError('Template ausente')
