@@ -193,16 +193,17 @@ def test_runtime_serves_124_documents_and_allows_owner_enrollment(world):
         assert one(conn, "select version from policy_documents where kind='privacy' and is_current")['version'] == '1.3'
 
     pub = TestClient(app)
+    user = make_user('dono_v23_card478')
+    api = login(user)
     for kind, expected_ver in (('terms', '2.0'), ('cancellation', '2.0'), ('owner_terms', '2.3'), ('privacy', '1.3')):
-        res = pub.get(f'/policies/{kind}')
+        # Card 667: o termo do proprietário não tem rota pública; vem da rota logada de adesão.
+        res = api.get('/owner/program-terms') if kind == 'owner_terms' else pub.get(f'/policies/{kind}')
         assert res.status_code == 200, res.text
         payload = res.json()
         assert payload['version'] == expected_ver
         assert 'com endereço em Rua Ficticia, 10, Fortaleza/CE' in payload['body']
         assert 'com sede em' not in payload['body']
 
-    user = make_user('dono_v23_card478')
-    api = login(user)
     terms = api.get('/owner/program-terms').json()
     assert terms['version'] == '2.3'
     assert 'preço cheio cadastrado' in terms['body']

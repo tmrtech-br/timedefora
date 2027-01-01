@@ -24,8 +24,10 @@ def _set_supplier():
 def test_public_policy_pages_have_no_cpf_nor_ltda(world):
     _set_supplier()
     pub = TestClient(app)
+    api = login(make_user('leitor_cpf667'))
     for kind in ('terms', 'privacy', 'cancellation', 'owner_terms'):
-        res = pub.get(f'/policies/{kind}')
+        # Card 667: o termo do proprietário não tem rota pública; vem da rota logada de adesão.
+        res = api.get('/owner/program-terms') if kind == 'owner_terms' else pub.get(f'/policies/{kind}')
         assert res.status_code == 200, res.text
         body = res.json()['body']
         assert not CPF_RE.search(body), kind
