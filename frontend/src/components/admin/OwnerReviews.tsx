@@ -16,6 +16,7 @@ import { GameSummary, type Game } from './Games';
 import LaunchScripts from '@/components/LaunchScripts';
 import { CalendarClock, Check, CircleDashed, Gamepad2, Gavel, LayoutGrid, Network, Radio, UserRound } from 'lucide-react';
 import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
+import { recommendedAgents } from '@/lib/agentCapacity';
 
 type Window = { id: string; game_id: string; status: string; starts_at: string; ends_at: string; title: string; game_status: string; slug: string;
   cover_url: string | null; banner_url: string | null; short_description: string; age_rating: string | null; min_minutes: number; max_minutes: number };
@@ -166,8 +167,7 @@ function ReviewCard({ r, agents, onDone, superadmin, initialTab = 'summary' }: {
   const projections = useApi<AgentProjection[]>(tab === 'decision' ? `/admin/owner-reviews/${r.id}/agent-capacity` : null);
   const selected = projections.data?.find(item => item.id === agent);
   const allFull = projections.data?.length && projections.data.every(item => item.worst_free !== null && item.worst_free <= 0);
-  const maxHours = Math.max(0, ...(projections.data ?? []).map(item => item.worst_free ?? 0));
-  const maxConsole = Math.max(0, ...(projections.data ?? []).map(item => item.max_simultaneous_consoles - item.linked_consoles));
+  const recommendations = recommendedAgents(projections.data ?? []);
   const draftGames = r.windows.filter((w) => w.game_status !== 'published');
   const psnPending = ['PS4', 'PS5'].includes(r.platform_code) && r.psn_status !== 'linked';
   const checks = reviewChecks({ ...r, agent_id: agent || r.agent_id, agent_name: agents.find((a) => a.id === agent)?.name ?? r.agent_name }, seesMoney);
@@ -264,26 +264,29 @@ function ReviewCard({ r, agents, onDone, superadmin, initialTab = 'summary' }: {
       {tab === 'decision' && <div className="rv-panel" id={`${uid}-panel-decision`} role="tabpanel" aria-labelledby={`${uid}-tab-decision`}><div className="rv-decision" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: 16, alignItems: 'start', minWidth: 0 }}>
           <section aria-label="Vínculo do agente" style={DECISION_CARD_STYLE}>
-            <fieldset style={{ border: 0, padding: 0, margin: 0 }}><legend>Agente que vai controlar o console</legend>
+            <fieldset style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}><legend>Agente que vai controlar o console</legend>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 12 }}>
               {projections.data?.map(item => {
                 const free = item.worst_free;
                 const consoleFree = item.max_simultaneous_consoles - item.linked_consoles;
+                const badges = recommendations.find(recommendation => recommendation.id === item.id);
                 const noOffer = item.candidate_bands.length > 0 && item.candidate_bands.every(band => band.offered === 0);
                 const state = free === null ? 'Sem horários' : noOffer ? 'Sem oferta' : free < 0 ? 'Excesso' : free === 0 ? 'Lotado' : 'Com vaga';
-                return <label key={item.id} style={{ ...DECISION_CARD_STYLE, marginTop: 8, cursor: 'pointer' }}>
-                  <span className="spread"><span><input type="radio" name={`${uid}-agent`} checked={agent === item.id} onChange={() => setAgent(item.id)} disabled={!superadmin} /> <b>{item.name}</b></span><span className="pill">{state}</span></span>
-                  <span className="row">{maxHours > 0 && free === maxHours && <span className="pill purple">Melhor nos horários</span>}{maxConsole > 0 && consoleFree === maxConsole && <span className="pill cyan">Mais vaga de console</span>}</span>
+                return <label key={item.id} style={{ ...DECISION_CARD_STYLE, cursor: 'pointer', borderColor: agent === item.id ? 'var(--purple)' : 'var(--line)' }}>
+                  <span className="spread"><span><input type="radio" name={`${uid}-agent`} checked={agent === item.id} onChange={() => setAgent(item.id)} disabled={!superadmin} /> <b>{item.name}</b></span><span className={`pill ${noOffer || free === null ? '' : free < 0 ? 'red' : free === 0 ? 'amber' : 'green'}`}>{state}</span></span>
+                  <span className="row">{badges?.bestHours && <span className="pill purple">Melhor nos horários</span>}{badges?.mostConsoleSpace && <span className="pill cyan">Mais vaga de console</span>}</span>
                   <span>Nos horários deste console, no pior momento: <b>{free === null ? 'sem oferta do console' : free < 0 ? `excesso de ${-free}` : `${free} vaga(s)`}</b></span>
-                  <span className="row" aria-label={`Vagas nos horários de ${r.name}`}>{item.candidate_bands.map(band => {
+                  <span aria-label={`Vagas nos horários de ${r.name}`} style={{ display: 'flex', gap: 2, overflowX: 'auto', borderRadius: 8 }}>{item.candidate_bands.map(band => {
                     const left = item.max_simultaneous_consoles - band.offered;
                     const label = band.offered === 0 ? `${left} ociosa(s)` : left < 0 ? `excesso de ${-left}` : left === 0 ? 'lotado' : `${left} vaga(s)`;
-                    return <span key={`${band.starts_at}-${band.ends_at}`} className={`pill ${band.offered === 0 ? '' : left < 0 ? 'red' : left === 0 ? 'amber' : 'green'}`}>
+                    const color = band.offered === 0 ? '#3b3b48' : left < 0 ? '#c8303f' : left === 0 ? '#e2a52e' : '#1f9d58';
+                    return <span key={`${band.starts_at}-${band.ends_at}`} style={{ flex: `${Math.max(1, Date.parse(band.ends_at) - Date.parse(band.starts_at))} 1 0`, minWidth: 92, padding: 6, background: color, color: left === 0 && band.offered > 0 ? '#1d1402' : '#fff', fontSize: 11, textAlign: 'center' }}>
                       {dateTime(band.starts_at)} – {dateTime(band.ends_at)}: {label}
                     </span>;
                   })}</span>
                   <span>Vaga de console: <b>{Math.max(0, consoleFree)}</b>{consoleFree < 0 && ` (${ -consoleFree } além da capacidade)`}</span>
                 </label>;
-              })}
+              })}</div>
             </fieldset>
             {projections.loading && !projections.error && <Loading label="Carregando capacidade dos agentes…" />}
             {!projections.loading && !projections.error && projections.data?.length === 0 && <p className="small muted" role="status" style={{ margin: 0 }}>Nenhum agente cadastrado.</p>}
