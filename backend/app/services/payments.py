@@ -415,7 +415,7 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
 
 
 def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident_id=None, intent_id=None, cancellation_request_id=None,
-                    claimant_id=None):
+                    claimant_id=None, obligation_id=None, obligation_due_cents=None):
     # A inserção do estorno também referencia a reserva por chave estrangeira.
     _lock_payment_reservation(conn, payment_id)
     p = conn.execute('select * from payments where id=%s for update', (payment_id,)).fetchone()
@@ -435,26 +435,34 @@ def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident
         if not request or p['is_duplicate']:
             raise conflict('invalid_cancellation_refund', 'Pedido de cancelamento incompatível com o pagamento.')
     if intent_id is not None:
-        intended = conn.execute('select * from refunds where payment_id=%s and intent_id=%s', (payment_id, intent_id)).fetchone()
+        intended = conn.execute('''select rf.*, coalesce(rf.incident_id, ob.incident_id) effective_incident_id
+            from refunds rf left join refund_obligations ob on ob.id=rf.obligation_id
+            where rf.payment_id=%s and rf.intent_id=%s''', (payment_id, intent_id)).fetchone()
         if intended:
             if (intended['amount_cents'] != amount_cents or intended['reason'] != reason
                     or str(intended['requested_by']) != str(by_user)
-                    or str(intended['incident_id']) != str(incident_id)
-                    or str(intended.get('cancellation_request_id')) != str(cancellation_request_id)):
+                    or str(intended.get('effective_incident_id', intended['incident_id'])) != str(incident_id)
+                    or str(intended.get('cancellation_request_id')) != str(cancellation_request_id)
+                    or (obligation_id is not None and str(intended.get('obligation_id')) != str(obligation_id))):
                 raise conflict('refund_intent_changed', 'A intenção de estorno já foi usada com outros dados.')
             return intended
     existing = conn.execute("""select * from refunds where payment_id=%s and amount_cents=%s and reason=%s
                                and requested_by is not distinct from %s::uuid
-                               and incident_id is not distinct from %s::uuid
+                               and coalesce(incident_id, (select ob.incident_id from refund_obligations ob where ob.id=refunds.obligation_id)) is not distinct from %s::uuid
                                and cancellation_request_id is not distinct from %s::uuid
-                               and (status in ('requested','processing') or (incident_id is not null and status='completed'))
-                               order by created_at limit 1""", (payment_id, amount_cents, reason, by_user, incident_id, cancellation_request_id)).fetchone()
+                               and (%s::uuid is null or obligation_id=%s::uuid)
+                               and (status in ('requested','processing') or (coalesce(incident_id, (select ob.incident_id from refund_obligations ob where ob.id=refunds.obligation_id)) is not null and status='completed' and %s::uuid is null))
+                               order by created_at limit 1""", (payment_id, amount_cents, reason, by_user, incident_id, cancellation_request_id, obligation_id, obligation_id, obligation_id)).fetchone()
     if existing:
         if intent_id is not None:
             raise conflict('refund_in_progress', 'Já existe um estorno equivalente em processamento. Aguarde a confirmação.')
         return existing
     if not p or p['status'] != 'approved':
         raise conflict('not_refundable', 'Somente pagamentos aprovados podem ser reembolsados.')
+    if incident_id is None and obligation_id is None and conn.execute('''select 1 from refunds rf
+        left join refund_obligation_resolutions rs on rs.obligation_id=rf.obligation_id
+        where rf.payment_id=%s and rf.status='failed' and rs.id is null limit 1''', (payment_id,)).fetchone():
+        raise conflict('refund_obligation_ambiguous', 'O reembolso está em análise pela equipe.')
     allocated = conn.execute("""with recursive replacements as (
         select id, status, resolution_notes from reservations where rescheduled_from=%s
         union all
@@ -473,9 +481,18 @@ def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident
     reservation = conn.execute('select multiplayer_resolution_required from reservations where id=%s', (p['reservation_id'],)).fetchone()
     if reservation and reservation['multiplayer_resolution_required'] and amount_cents != p['amount_cents'] - done:
         raise conflict('multiplayer_full_refund_required', 'Esta reserva exige estorno integral do valor restante.')
+    from . import refund_obligations
+    obligation = refund_obligations.for_new_attempt(
+        conn, p, amount_cents, incident_id=incident_id, claimant_id=claimant_id,
+        obligation_id=obligation_id, due_amount=obligation_due_cents, available_amount=p['amount_cents'] - done)
+    # A referência histórica só pode aparecer em um estorno não falho por incidente.
+    direct_incident = incident_id
+    if incident_id and conn.execute("select 1 from refunds where incident_id=%s and status<>'failed'",
+                                    (incident_id,)).fetchone():
+        direct_incident = None
     rf = insert(conn, 'refunds', {'payment_id': p['id'], 'reservation_id': p['reservation_id'], 'amount_cents': amount_cents,
                                   'reason': reason, 'status': 'requested', 'requested_by': by_user,
-                                  'incident_id': incident_id, 'intent_id': intent_id,
+                                  'incident_id': direct_incident, 'obligation_id': obligation['id'], 'legacy_uncertain': False, 'intent_id': intent_id,
                                   'cancellation_request_id': cancellation_request_id})
     owner_settlements.refresh(conn, p['reservation_id'])
     if not p['is_duplicate']:
@@ -484,9 +501,10 @@ def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident
 
 
 def create_refund(conn, payment_id, amount_cents: int, reason: str, by_user, *, incident_id=None, intent_id=None, cancellation_request_id=None,
-                  claimant_id=None) -> dict:
+                  claimant_id=None, obligation_id=None, obligation_due_cents=None) -> dict:
     refund = _request_refund(conn, payment_id, amount_cents, reason, by_user, incident_id=incident_id, intent_id=intent_id,
-                             cancellation_request_id=cancellation_request_id, claimant_id=claimant_id)
+                             cancellation_request_id=cancellation_request_id, claimant_id=claimant_id,
+                             obligation_id=obligation_id, obligation_due_cents=obligation_due_cents)
     if refund['status'] in ('completed', 'failed'):
         return refund
     return refund_after_commit(conn, refund)
@@ -514,6 +532,18 @@ def _finish_refund(conn, reservation, p, rf, pid):
     amount_cents = rf['amount_cents']
     by_user = rf['requested_by']
     reason = rf['reason']
+    if pid and conn.execute("""select 1 from refund_obligation_resolutions
+        where payment_id=%s and provider_evidence=%s and obligation_id is distinct from %s::uuid
+        union all select 1 from refunds where payment_id=%s and provider_refund_id=%s and id<>%s
+        and status='completed' limit 1""",
+        (p['id'], pid, rf.get('obligation_id'), p['id'], pid, rf['id'])).fetchone():
+        conn.execute("""update refunds set status='processing', attempt_until=null,
+            error='Confirmação financeira exige conciliação.' where id=%s""", (rf['id'],))
+        audit_event(conn, 'refund.reconciliation_required', 'refunds', rf['id'], reason='Comprovante já vinculado.')
+        preparation.notify_staff(conn, 'staff_incident', {'incidente': 'Confirmação financeira em análise',
+            'detalhe': f"Reserva {reservation['code']}: confira a confirmação financeira."},
+            dedupe=f"refund-evidence-conflict:{rf['id']}", link='/admin/financeiro')
+        return {**rf, 'status': 'processing'}
     done = conn.execute("select coalesce(sum(amount_cents),0) s from refunds where payment_id=%s and status='completed'",
                         (p['id'],)).fetchone()['s']
     conn.execute("update refunds set status='completed', provider_refund_id=%s, completed_at=%s, attempt_until=null, error=null where id=%s",
@@ -529,8 +559,12 @@ def _finish_refund(conn, reservation, p, rf, pid):
             and amount_cents + done == p['amount_cents'] and not p['is_duplicate']):
         current = conn.execute('select * from reservations where id=%s', (reservation['id'],)).fetchone()
         _close_reversed_reservation(conn, current, 'refunded', 'Estorno total do pagamento')
-    if rf.get('incident_id') and not p['is_duplicate']:
-        _close_refunded_replacement(conn, rf['incident_id'])
+    incident = rf.get('incident_id')
+    if not incident and rf.get('obligation_id'):
+        linked = conn.execute('select incident_id from refund_obligations where id=%s', (rf['obligation_id'],)).fetchone()
+        incident = linked['incident_id'] if linked else None
+    if incident and not p['is_duplicate']:
+        _close_refunded_replacement(conn, incident)
     if not p.get('is_duplicate'):
         forced_end.sync(conn, reservation['id'], 'refund_completed', by_user)   # rede de segurança; não reinicia o prazo
     owner_settlements.refresh(conn, reservation['id'])
@@ -816,8 +850,8 @@ def _complete_dispatched_refund(payment_id, rf, pid):
         if p['status'] != 'approved':
             _hold_reversed_refund(conn, p, current, sent=True, pid=pid)
             return False
-        _finish_refund(conn, reservation, p, current, pid)
-    return True
+        finished = _finish_refund(conn, reservation, p, current, pid)
+    return finished['status'] == 'completed'
 
 
 def record_webhook(conn, provider: str, dedupe_key: str, payload: dict, signature_valid: bool, topic: str | None,

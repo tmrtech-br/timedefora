@@ -23,6 +23,7 @@ SESSION_EVENTS = ('checkout.session.completed', 'checkout.session.async_payment_
                   'checkout.session.async_payment_failed', 'checkout.session.expired')
 INTENT_EVENTS = ('payment_intent.succeeded', 'payment_intent.payment_failed')
 ACCOUNT_EVENTS = ('account.updated',)
+DISPUTE_EVENTS = ('charge.dispute.created', 'charge.dispute.updated', 'charge.dispute.closed')
 RECONCILE_KEY = '_stripe_reconciled_at'
 _OBJECT_ID = re.compile(r'^[A-Za-z0-9_]{1,200}$')
 _background = threading.Lock()
@@ -114,6 +115,8 @@ def handle_event(event: dict, timestamp: int) -> str:
                 status = apply_intent(object_id, 'webhook')
             elif kind in ACCOUNT_EVENTS:
                 status = stripe_accounts.sync_account(object_id)
+            elif kind in DISPUTE_EVENTS:
+                status = _flag_dispute(object_id)
     except Exception as exc:   # qualquer falha precisa liberar o evento para a reentrega
         error = exc.message if isinstance(exc, AppError) else f'falha inesperada ({type(exc).__name__})'
         log.warning('Webhook do Stripe não concluído: %s', error)
@@ -224,11 +227,42 @@ def _compare(intent: dict, payment_id: str) -> str | None:
 
 def _alert(payment_id: str, kind: str) -> None:
     with tx() as conn:
+        if kind in ('estorno_divergente', 'contestacao_incerta'):
+            from . import payments
+            payments._lock_payment_reservation(conn, payment_id)
+            conn.execute('select id from payments where id=%s for update', (payment_id,))
+            conn.execute('''insert into refund_external_uncertainties(payment_id, detected_at, cleared_at)
+                values (%s, %s, null) on conflict (payment_id) do update
+                set detected_at=excluded.detected_at, cleared_at=null''', (payment_id, timeutil.now()))
         audit_event(conn, 'payment.stripe_divergence', 'payments', payment_id, details={'kind': kind})
         preparation.notify_staff(conn, 'staff_incident', {
             'incidente': 'Divergência na conciliação do Stripe (teste)',
             'detalhe': f'Pagamento {payment_id}: {kind.replace("_", " ")}. Compare o painel do Stripe com o financeiro.'},
             dedupe=f'stripe-divergence:{payment_id}:{kind}', link='/admin/financeiro')
+
+
+def _flag_dispute(dispute_id: str) -> str:
+    """Registra incerteza; nunca infere o resultado financeiro pelo corpo do webhook."""
+    provider = StripeProvider()
+    dispute = provider.request('GET', f'/disputes/{dispute_id}')
+    charge_id = dispute.get('charge')
+    if not isinstance(charge_id, str) or not _OBJECT_ID.fullmatch(charge_id):
+        raise AppError(502, 'stripe_unreachable', 'Contestação sem cobrança identificável.')
+    charge = provider.request('GET', f'/charges/{charge_id}')
+    intent_id = charge.get('payment_intent')
+    if not isinstance(intent_id, str) or not _OBJECT_ID.fullmatch(intent_id):
+        raise AppError(502, 'stripe_unreachable', 'Cobrança sem pagamento identificável.')
+    info = provider.get_payment(intent_id)
+    payment_id = _uuid(info.external_reference) if info else None
+    if not payment_id:
+        return 'ignored'
+    with tx() as conn:
+        match = one(conn, "select 1 from payments where id=%s and provider='stripe' and provider_payment_id=%s",
+                    (payment_id, intent_id))
+    if not match:
+        return 'ignored'
+    _alert(payment_id, 'contestacao_incerta')
+    return 'processed'
 
 
 def reconcile_daily() -> int | None:

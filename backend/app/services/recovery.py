@@ -221,6 +221,9 @@ def reschedule(conn, user, r: dict, game_id=None, console_id=None, expected_star
 
     owner_terms.lock(conn)
     maintenance.require_booking_open(conn)
+    from . import refund_obligations
+    if refund_obligations.chain_blocked(conn, r['id'], include_original=True):
+        raise conflict('replacement_under_review', 'Sua reserva está em análise. Fale com o suporte.')
     r = lock_reservation(conn, r)
     if r.get('player_count', 1) == 2:
         raise conflict('multiplayer_reschedule_unavailable', 'Remarcação multiplayer ainda não está disponível. Solicite o estorno integral.')

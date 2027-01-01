@@ -42,7 +42,7 @@ def deadline(requested_at) -> date:
 
 
 _RECEIPTS = """
-    select rf.id, rf.status, rf.amount_cents, rf.reason, rf.incident_id, rf.provider_refund_id,
+    select rf.id, rf.status, rf.amount_cents, rf.reason, coalesce(rf.incident_id, ob.incident_id) incident_id, rf.provider_refund_id,
            rf.created_at, rf.completed_at,
            pm.amount_cents paid_cents, pm.method, pm.provider, pm.provider_environment, pm.approved_at,
            pm.is_duplicate, cr.id cancellation_id, cr.decision_notes,
@@ -60,13 +60,14 @@ _RECEIPTS = """
     from refunds rf
     join payments pm on pm.id=rf.payment_id
     left join cancellation_requests cr on cr.id=rf.cancellation_request_id
-    left join service_incidents i on i.id=rf.incident_id
+    left join refund_obligations ob on ob.id=rf.obligation_id
+    left join service_incidents i on i.id=coalesce(rf.incident_id, ob.incident_id)
     -- O estorno fica na venda original; o comprovante é da reserva remarcada que o motivou.
     left join lateral (
         with recursive chain as (
             select x.id, x.created_at from reservations x where x.rescheduled_from=rf.reservation_id
             union select x.id, x.created_at from reservations x join chain c on x.rescheduled_from=c.id
-        ) select c.id from chain c where rf.cancellation_request_id is null and rf.incident_id is null
+        ) select c.id from chain c where rf.cancellation_request_id is null and coalesce(rf.incident_id, ob.incident_id) is null
             and rf.reason like %s and c.created_at<=rf.created_at
           order by c.created_at desc limit 1) leaf on true
     join reservations r on r.id=coalesce(cr.reservation_id, i.reservation_id, leaf.id, rf.reservation_id)
@@ -183,8 +184,8 @@ _SALES = """
     left join lateral (select
             sum(rf.amount_cents) filter (where rf.status<>'failed') refund_cents,
             bool_or(rf.status in ('requested','processing')) pending,
-            bool_or(rf.status<>'failed' and (rf.incident_id is not null or rf.reason like %s)) platform_failure
-        from refunds rf where rf.payment_id=s.payment_id) m on true
+            bool_or(rf.status<>'failed' and (coalesce(rf.incident_id, ob.incident_id) is not null or rf.reason like %s)) platform_failure
+        from refunds rf left join refund_obligations ob on ob.id=rf.obligation_id where rf.payment_id=s.payment_id) m on true
     where not f.no_show and (cr.id is not null or coalesce(m.refund_cents,0)>0)
     order by s.starts_at desc, s.id limit 50"""
 
