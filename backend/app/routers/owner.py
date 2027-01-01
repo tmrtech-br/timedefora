@@ -1532,11 +1532,7 @@ def apply_hours(conn, console_id, hours: list[dict]) -> None:
 def preview_hours(console_id: UUID, body: HoursIn, p: Principal = Depends(enrolled_owner)):
     hours = _valid_hours(body.hours)
     with tx() as conn:
-        row = owned_console(conn, console_id, p.user_id)
-        if row['owner_approved_at'] is not None:
-            agent = agent_capacity.for_console(conn, console_id)
-            previous = agent_capacity.snapshot(conn, agent)
-            agent_capacity.validate(conn, agent, candidate=console_id, candidate_hours=hours, previous=previous)
+        owned_console(conn, console_id, p.user_id)
     return {'ok': True}
 
 
@@ -1549,9 +1545,6 @@ def put_hours(console_id: UUID, body: HoursIn, p: Principal = Depends(enrolled_o
             conn.execute('''update consoles set owner_review_status='changes_pending',
                             owner_pending = owner_pending || jsonb_build_object('hours', %s::jsonb, 'availability_saved', true) where id=%s''',
                          (json.dumps(hours), console_id))
-            agent = agent_capacity.for_console(conn, console_id)
-            previous = agent_capacity.snapshot(conn, agent)
-            agent_capacity.validate(conn, agent, candidate=console_id, previous=previous)
             return {'hours': hours, 'pending': True}
         apply_hours(conn, console_id, hours)
         conn.execute("update consoles set owner_pending=owner_pending || '{\"availability_saved\":true}'::jsonb where id=%s", (console_id,))

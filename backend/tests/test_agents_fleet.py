@@ -12,9 +12,12 @@ def _auth(token):
 
 def test_fleet_lista_agentes_sem_segredos_e_marca_o_proprio():
     api, _ = admin_api('chefefleeta')
-    a = api.post('/admin/agents', json={'name': 'pc-fleet-a', 'host_name': 'PC-A'}).json()
+    a = api.post('/admin/agents', json={'name': 'pc-fleet-a', 'host_name': 'PC-A',
+                                        'max_simultaneous_consoles': 7}).json()
     b = api.post('/admin/agents', json={'name': 'pc-fleet-b', 'host_name': 'PC-B'}).json()
-    assert api.post('/agents/heartbeat', json={'agent_version': '0.2.0'}, headers=_auth(a['agent_token'])).status_code == 200
+    beat = api.post('/agents/heartbeat', json={'agent_version': '0.2.0'}, headers=_auth(a['agent_token']))
+    assert beat.status_code == 200
+    assert beat.json()['max_simultaneous_consoles'] == 7
 
     r = api.get('/agents/fleet', headers=_auth(b['agent_token']))
     assert r.status_code == 200, r.text

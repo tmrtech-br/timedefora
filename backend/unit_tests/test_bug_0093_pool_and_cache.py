@@ -194,7 +194,7 @@ def test_heartbeat_uses_reserved_pool(monkeypatch):
 
     monkeypatch.setattr(db, 'get_heartbeat_pool', lambda: Pool(), raising=False)
     monkeypatch.setattr(db, 'get_pool', lambda: (_ for _ in ()).throw(AssertionError('site pool exhausted')))
-    monkeypatch.setattr(play, 'one', lambda *a: {'id': 'agent'})
+    monkeypatch.setattr(play, 'one', lambda *a: {'id': 'agent', 'max_simultaneous_consoles': 4})
     assert play.agent_heartbeat(play.HeartbeatIn(), 'Bearer synthetic')['ok'] is True
     assert pools == ['heartbeat']
 
@@ -304,6 +304,7 @@ def test_db_tx_logs_pool_wait_and_failure(monkeypatch, caplog):
 
 def test_availability_cache_isolation_and_expiration(monkeypatch):
     scheduling.clear_availability_cache()
+    monkeypatch.setattr(scheduling.agent_capacity, 'runtime_busy', lambda *args: [])
     base = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)
     now = [base]
     mono = [100.0]
@@ -334,12 +335,15 @@ def test_availability_cache_isolation_and_expiration(monkeypatch):
         'owner_username': None,
     }])
     busy_calls = []
-    monkeypatch.setattr(scheduling, '_busy', lambda conn, cid, a, b: busy_calls.append(cid) or [])
+    monkeypatch.setattr(scheduling, '_busy', lambda conn, cid, a, b, **kwargs: busy_calls.append(cid) or [])
     monkeypatch.setattr(scheduling, 'resolve_package', lambda *a, **kw: {'id': uuid.uuid4(), 'price_cents': 5000})
 
     class FakeResult:
         def __init__(self, rows):
             self._rows = rows
+
+        def fetchone(self):
+            return self._rows[0] if self._rows else None
 
         def fetchall(self):
             return self._rows

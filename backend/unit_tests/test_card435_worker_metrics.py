@@ -43,7 +43,7 @@ def _stub_worker_tick(monkeypatch, *, order=None):
                         record('profile_deadlines', {'expired': 0, 'failed': 0}))
     monkeypatch.setattr(worker.scheduling, 'expire_stale_holds', record('expire_stale_holds', 0))
     monkeypatch.setattr(worker, '_resolve_maintenance_reservations', record('resolve_maintenance_reservations', None))
-    monkeypatch.setattr(worker, '_end_expired_sessions', record('end_expired_sessions', 0))
+    monkeypatch.setattr(worker, '_end_expired_sessions_isolated', record('end_expired_sessions', 0))
     monkeypatch.setattr(worker.sessions, 'dispatch_agent_cleanup', record('dispatch_agent_cleanup', None))
     monkeypatch.setattr(worker.turn, 'refresh_measurement', record('turn_measurement', None))
     monkeypatch.setattr(worker.turn, 'check_budget_alerts', record('turn_budget_alerts', None))

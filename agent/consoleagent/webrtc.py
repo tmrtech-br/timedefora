@@ -784,6 +784,9 @@ async def n12_control(track, sender, context):
     estimator_state = state
     estimator_cap = False
     while track.readyState == 'live':
+        capacity = NVENC_SLOTS.capacity
+        limits = replace(limits, nvenc_30_sessions=capacity, nvenc_60_sessions=capacity // 2)
+        estimator_limits = replace(estimator_limits, nvenc_30_sessions=capacity, nvenc_60_sessions=capacity // 2)
         now = time.monotonic()
         try:
             if now - gpu_at >= 5:
@@ -822,7 +825,7 @@ async def n12_control(track, sender, context):
                     log.info('event=n12.decisao modo=%s motivo=%s', actual_mode, reason)
                 fps = context['fps']
                 used = NVENC_SLOTS.used()
-                sessions = used if fps == 30 else (used + 1) // 2
+                sessions = used if fps == 30 else (used + 1 - capacity % 2) // 2
                 sample = Sample(now, True, fps, sessions, None, bad,
                                 gpu.get('nvenc_pct') if isinstance(gpu, dict) else None)
                 proposed, reason = decide(state, sample, limits)
@@ -1016,11 +1019,12 @@ class WebRtcHub:
             slot, output = entry.get('n12_slot'), entry.get('fps_output')
             if slot is None or slot.released or slot.cost < 2:
                 continue
+            if not slot.resize(30):
+                continue
             if output is not None:  # sem saída ainda: a negociação em curso confere o ponto no fim
                 output['track'].frame_rate = 30
                 if output.get('n12') is not None:
                     output['n12']['fps'] = 30
-            slot.resize(30)
             log.info('event=fps.adapt fps=30 motivo=lotacao')
             return True
         return False

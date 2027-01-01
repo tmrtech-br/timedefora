@@ -1727,7 +1727,7 @@ def agent_heartbeat(body: HeartbeatIn, authorization: str = Header(default='')):
         ag = one(conn, """update console_agents
                              set last_heartbeat_at=%s, status='online', agent_version=coalesce(%s, agent_version)
                            where credential_hash=%s
-                           returning id,
+                           returning id, max_simultaneous_consoles,
                                      exists (
                                          select 1
                                          from service_incidents i
@@ -1781,4 +1781,5 @@ def agent_heartbeat(body: HeartbeatIn, authorization: str = Header(default='')):
                 agent_metrics.record(conn, ag['id'], values, n)
         except Exception as error:  # noqa: BLE001
             logging.getLogger(__name__).warning('Métricas do agente não gravadas (%s).', type(error).__name__)
-    return {'ok': True, 'server_time': n.isoformat()}
+    return {'ok': True, 'server_time': n.isoformat(),
+            'max_simultaneous_consoles': ag['max_simultaneous_consoles']}

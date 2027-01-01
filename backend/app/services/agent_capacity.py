@@ -69,13 +69,15 @@ def for_console(conn, console_id):
     return row['agent_id'] if row else None
 
 
-def report(conn, agent_id, capacity, *, candidate=None, candidate_hours=None, from_time=None, to_time=None):
+def report(conn, agent_id, capacity, *, candidate=None, candidate_hours=None, from_time=None, to_time=None, offers_only=False):
     from .scheduling import join_bonus
 
     now = from_time or timeutil.now()
     settings = get_settings(conn)
     prep = maintenance.preparation_margin(settings)
     tail = timedelta(minutes=int(settings['setup_minutes'])) + join_bonus(settings)
+    if offers_only:
+        prep = tail = timedelta(0)
     rows = all_(conn, """
         select c.id, c.code, c.name, c.operating_starts_at, c.operating_ends_at,
                (not c.agent_capacity_released and c.status <> 'disabled' and
@@ -119,7 +121,7 @@ def report(conn, agent_id, capacity, *, candidate=None, candidate_hours=None, fr
                     blocked_until = closes + tail
                     spans[row['code']].append((max(now, opens - prep),
                                                min(blocked_until, to_time) if to_time else blocked_until))
-    if from_time is None:
+    if from_time is None and not offers_only:
         commitments = all_(conn, '''
             select c.code, r.starts_at, r.blocked_until from reservations r
             join consoles c on c.id=r.console_id
@@ -134,7 +136,10 @@ def report(conn, agent_id, capacity, *, candidate=None, candidate_hours=None, fr
             spans[row['code']].append((max(now, row['starts_at'] - prep), row['blocked_until']))
     intervals = occupancy(spans)
     peak = max((len(row['consoles']) for row in intervals), default=0)
-    return {'capacity': capacity, 'peak': peak, 'consoles': consoles, 'intervals': intervals}
+    result = {'capacity': capacity, 'peak': peak, 'consoles': consoles, 'intervals': intervals}
+    if offers_only:
+        result['observed_from'] = now
+    return result
 
 
 def added_conflicts(result, previous=None):
@@ -158,27 +163,40 @@ def added_conflicts(result, previous=None):
             yield {**row, 'starts_at': cursor}
 
 
+def candidate_offer_bands(result, code):
+    """Ocupação dos demais consoles somente durante a oferta do candidato."""
+    return [{**band, 'offered': len(band['consoles']) - 1}
+            for band in result['intervals'] if code in band['consoles']]
+
+
 def validate(conn, agent_id, *, candidate=None, capacity=None, previous=None, candidate_hours=None):
-    if agent_id is None:
+    """Ofertas não reservam vagas; a redução protege compromissos já existentes."""
+    if agent_id is None or (capacity is None and candidate is None):
         return
     current_capacity = lock_agent(conn, agent_id)
-    if candidate is not None and previous is None:
-        previous = report(conn, agent_id, current_capacity)
-    result = report(conn, agent_id, current_capacity if capacity is None else capacity,
-                    candidate=candidate, candidate_hours=candidate_hours)
-    conflicts = [
-        {**row, 'starts_at': row['starts_at'].isoformat(), 'ends_at': row['ends_at'].isoformat()}
-        for row in added_conflicts(result, previous)
-    ]
+    capacity = current_capacity if capacity is None else capacity
+    now = timeutil.now()
+    prep = maintenance.preparation_margin(get_settings(conn))
+    rows = all_(conn, f"""
+        select c.id as console_id, c.code, r.starts_at, r.blocked_until from reservations r
+        join consoles c on c.id=r.console_id
+        left join console_connection_configs cfg on cfg.console_id=c.id
+        where ({AGENT_OF_CONSOLE}=%s or c.id=%s)
+          and r.blocked_until>%s
+          and (r.status in ('confirmed','active') or
+               (r.status='pending_payment' and r.hold_expires_at>%s))
+    """, (agent_id, candidate, now, now))
+    spans = defaultdict(list)
+    for row in rows:
+        spans[row['code']].append((max(now, row['starts_at'] - prep), row['blocked_until']))
+    candidate_codes = {row['code'] for row in rows if candidate is not None and row['console_id'] == candidate}
+    conflicts = [row for row in occupancy(spans) if len(row['consoles']) > capacity
+                 and (candidate is None or candidate_codes.intersection(row['consoles']))]
     if conflicts:
-        now = timeutil.now()
-        baseline = previous or report(conn, agent_id, result['capacity'])
-        suggestions = free_bands(baseline, now, now + timedelta(days=7))[:5]
-        raise conflict('agent_capacity', 'O agente não tem vagas suficientes nas faixas solicitadas.',
-                       agent_id=str(agent_id), console_id=str(candidate) if candidate else None,
-                       capacity=result['capacity'], conflicts=conflicts,
-                       suggestions=[{key: value.isoformat() for key, value in band.items()} for band in suggestions])
-    return result
+        raise conflict('agent_capacity', 'A capacidade é inferior às reservas já realizadas.',
+                       agent_id=str(agent_id), capacity=capacity,
+                       conflicts=[{**row, 'starts_at': row['starts_at'].isoformat(),
+                                   'ends_at': row['ends_at'].isoformat()} for row in conflicts])
 
 
 def snapshot(conn, agent_id):
@@ -259,33 +277,8 @@ def _runtime_conflicts(conn, console_id, agent_id, capacity, start, ends, prep, 
 
 
 def require_diagnostic_slot(conn, console_id):
-    agent_id = for_console(conn, console_id)
-    if agent_id is None:
-        return
-    capacity = lock_agent(conn, agent_id)
     now = timeutil.now()
-    deadline = now + timedelta(minutes=20)
-    guaranteed = report(conn, agent_id, capacity)
-    running = all_(conn, '''
-        select c.code, j.started_at from console_diagnostic_runs j
-        join consoles c on c.id=j.console_id
-        left join console_connection_configs cfg on cfg.console_id=c.id
-        where coalesce(cfg.agent_id,c.owner_onboarding_agent_id,c.agent_id)=%s
-        and j.status in ('running','cancelling') and j.console_id<>%s
-    ''', (agent_id, console_id))
-    spans = defaultdict(list)
-    for band in guaranteed['intervals']:
-        for code in band['consoles']:
-            spans[code].append((max(now, band['starts_at']), min(deadline, band['ends_at'])))
-    for run in running:
-        spans[run['code']].append((now, deadline))
-    target = one(conn, 'select code from consoles where id=%s', (console_id,))
-    spans[target['code']].append((now, deadline))
-    require_runtime_slot(conn, console_id, now, deadline)
-    if any(len(band['consoles']) > capacity for band in occupancy(spans)):
-        raise conflict('agent_capacity', 'Aguarde uma faixa com capacidade livre para iniciar o diagnóstico.',
-                       agent_id=str(agent_id), console_id=str(console_id))
-
+    require_runtime_slot(conn, console_id, now, now + timedelta(minutes=20))
 
 
 def recent_usage(conn, agent_id, capacity):

@@ -15,7 +15,7 @@ TZ = ZoneInfo('America/Fortaleza')
 def _load_engine(now: datetime, hours: list[dict], busy: list[tuple[datetime, datetime]],
                  *, rate_cents_per_minute: int = 10):
     source = Path(__file__).parents[1] / 'app/services/scheduling.py'
-    names = {'Slot', 'join_bonus', '_ceil_minute', '_within_hours', '_next_opening', '_clip_to_hours',
+    names = {'Slot', 'join_bonus', '_ceil_minute', '_within_hours', '_next_opening', '_clip_to_hours', '_subtract_intervals',
              '_first_free_start', 'earliest_in_window', '_today_bounds', 'find_slots', '_longest_free',
              'availability_summary', '_longest_free_from_data', '_materialize_availability', 'clear_availability_cache',
              '_now_status'}
@@ -37,6 +37,7 @@ def _load_engine(now: datetime, hours: list[dict], busy: list[tuple[datetime, da
     )
     ns = dict(
         copy=copy, threading=threading, time=_time,
+        agent_capacity=SimpleNamespace(runtime_busy=lambda *args: []),
         game_offerings=SimpleNamespace(offer_cache_key=lambda conn, game_id: ()),
         date=date, datetime=datetime, timedelta=timedelta, dataclass=dataclass,
         MAX_PRICE_CENTS=2_147_483_647, MINIMUM_BOOKING_MINUTES=10,
@@ -49,7 +50,7 @@ def _load_engine(now: datetime, hours: list[dict], busy: list[tuple[datetime, da
         ),
         get_settings=lambda conn: settings,
         _hours=lambda conn, cid: hours,
-        _busy=lambda conn, cid, a, b, exclude_reservation=None: busy,
+        _busy=lambda conn, cid, a, b, exclude_reservation=None, **kwargs: busy,
         eligible_consoles=lambda conn, gid, cid=None, lock=False: [console],
         offered_minutes=lambda conn, game: [],
         console_owner_label=lambda c: 'Time de Fora',
@@ -156,3 +157,25 @@ def test_horizon_search_still_finds_next_day_when_today_closed():
     slots = ns['find_slots'](_conn(window, console, hours), 'game', 30, 'queue', consoles=[console])
     assert len(slots) == 1
     assert slots[0].start == datetime(2026, 12, 3, 18, tzinfo=TZ)
+
+
+def test_faixas_marcadas_reutilizam_consulta_de_capacidade_e_separam_bloqueio_local():
+    now = datetime(2026, 12, 2, 21, tzinfo=TZ)
+    window = dict(id='assignment', starts_at=now, ends_at=now + timedelta(hours=1))
+    ns, console = _load_engine(now, [], [])
+    calls = []
+    agent_span = (now + timedelta(minutes=40), now + timedelta(minutes=50))
+    local_span = (now + timedelta(minutes=20), now + timedelta(minutes=30))
+    def busy(conn, cid, a, b, exclude_reservation=None, *, agent_intervals=None):
+        calls.append((a, b))
+        if agent_intervals is not None:
+            agent_intervals.append(agent_span)
+        return [local_span, agent_span]
+    ns['_busy'] = busy
+    summary = ns['availability_summary'](_conn(window, console), dict(id='game', title='Jogo', min_minutes=1, max_minutes=120), offers=[])
+    bands = summary['consoles'][0]['scheduled_windows']
+    assert len(calls) == 1
+    assert bands == [
+        {'starts_at': (now + timedelta(minutes=15)).isoformat(), 'ends_at': (now + timedelta(minutes=40)).isoformat()},
+        {'starts_at': (now + timedelta(minutes=50)).isoformat(), 'ends_at': (now + timedelta(minutes=60)).isoformat()},
+    ]

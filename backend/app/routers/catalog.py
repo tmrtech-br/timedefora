@@ -349,7 +349,11 @@ def quote(slug: str, minutes: int = Query(ge=1, le=scheduling.MAX_RESERVATION_MI
             return {'available': False, 'message': 'Reservas neste modo estão temporariamente indisponíveis.', 'timezone': str(timeutil.TZ)}
         if duration_limit and mode == 'scheduled':
             # A duração é contínua até a primeira reserva, bloqueio ou fechamento (cálculo direto: era lento).
-            return {'start_at': start_at, 'max_minutes': scheduling.max_scheduled_minutes(conn, g['id'], s), 'timezone': str(timeutil.TZ)}
+            maximum = scheduling.max_scheduled_minutes(conn, g['id'], s)
+            result = {'start_at': start_at, 'max_minutes': maximum, 'timezone': str(timeutil.TZ)}
+            if maximum < scheduling.MINIMUM_BOOKING_MINUTES:
+                result['message'] = scheduling.explain_unavailable(conn, g['id'], scheduling.MINIMUM_BOOKING_MINUTES, mode, s)
+            return result
         scheduling.validate_booking_minutes(minutes)
         slots = scheduling.find_slots(conn, g['id'], minutes, mode, s, target_date=date, daily=(mode == 'queue'))
         if not slots:

@@ -16,6 +16,7 @@ import { GameSummary, type Game } from './Games';
 import LaunchScripts from '@/components/LaunchScripts';
 import { CalendarClock, Check, CircleDashed, Gamepad2, Gavel, LayoutGrid, Network, Radio, UserRound } from 'lucide-react';
 import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
+import { dailyOfferTimeline, recommendedAgents } from '@/lib/agentCapacity';
 
 type Window = { id: string; game_id: string; status: string; starts_at: string; ends_at: string; title: string; game_status: string; slug: string;
   cover_url: string | null; banner_url: string | null; short_description: string; age_rating: string | null; min_minutes: number; max_minutes: number };
@@ -112,6 +113,9 @@ type AgentProjection = {
   projected_peak: number;
   suggestions: { starts_at: string; ends_at: string }[];
   conflicts: { starts_at: string; ends_at: string; consoles: string[] }[];
+  candidate_bands: { starts_at: string; ends_at: string; offered: number }[];
+  worst_free: number | null;
+  linked_consoles: number;
 };
 
 const WRAP_BTN_STYLE: React.CSSProperties = {
@@ -136,6 +140,8 @@ const DECISION_CARD_STYLE: React.CSSProperties = {
   border: '1px solid var(--line)',
   background: 'rgba(255, 255, 255, .02)',
 };
+
+const hourLabel = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 
 function ReviewCard({ r, agents, onDone, superadmin, initialTab = 'summary' }: { r: Review; agents: { id: string; name: string }[]; onDone: () => void; superadmin: boolean; initialTab?: 'summary' | 'games' }) {
   const seesMoney = useSeesMoney();
@@ -162,7 +168,8 @@ function ReviewCard({ r, agents, onDone, superadmin, initialTab = 'summary' }: {
   }, [busy, aiBusy]);
   const projections = useApi<AgentProjection[]>(tab === 'decision' ? `/admin/owner-reviews/${r.id}/agent-capacity` : null);
   const selected = projections.data?.find(item => item.id === agent);
-  const allFull = projections.data?.length && projections.data.every(item => item.conflicts.length);
+  const allFull = projections.data?.length && projections.data.every(item => item.worst_free !== null && item.worst_free <= 0);
+  const recommendations = recommendedAgents(projections.data ?? []);
   const draftGames = r.windows.filter((w) => w.game_status !== 'published');
   const psnPending = ['PS4', 'PS5'].includes(r.platform_code) && r.psn_status !== 'linked';
   const checks = reviewChecks({ ...r, agent_id: agent || r.agent_id, agent_name: agents.find((a) => a.id === agent)?.name ?? r.agent_name }, seesMoney);
@@ -259,19 +266,38 @@ function ReviewCard({ r, agents, onDone, superadmin, initialTab = 'summary' }: {
       {tab === 'decision' && <div className="rv-panel" id={`${uid}-panel-decision`} role="tabpanel" aria-labelledby={`${uid}-tab-decision`}><div className="rv-decision" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: 16, alignItems: 'start', minWidth: 0 }}>
           <section aria-label="Vínculo do agente" style={DECISION_CARD_STYLE}>
-            <Field label="Agente que vai controlar o console" hint="A aprovação vincula o console e a conta PSN a este agente."><select style={{ width: '100%', maxWidth: '100%', minWidth: 0 }} value={agent} onChange={(e) => setAgent(e.target.value)} disabled={!superadmin}>
-              <option value="">Selecione</option>{projections.data?.map(item => {
-                const first = item.conflicts[0];
-                const capacity = item.max_simultaneous_consoles;
-                return <option key={item.id} value={item.id} disabled={!!first}>
-                  {item.name} · {first ? `lotado de ${dateTime(first.starts_at)} a ${dateTime(first.ends_at)} (${capacity}/${capacity})`
-                      : `pico ${item.peak}/${capacity}, passará a ${item.projected_peak}/${capacity}`}
-                </option>;
-              })}</select></Field>
+            <fieldset style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}><legend>Agente que vai controlar o console</legend>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 12 }}>
+              {projections.data?.map(item => {
+                const free = item.worst_free;
+                const consoleFree = item.max_simultaneous_consoles - item.linked_consoles;
+                const badges = recommendations.find(recommendation => recommendation.id === item.id);
+                const noOffer = item.candidate_bands.length > 0 && item.candidate_bands.every(band => band.offered === 0);
+                const daily = dailyOfferTimeline(item.candidate_bands);
+                const state = free === null ? 'Sem horários' : noOffer ? 'Sem oferta' : free < 0 ? 'Excesso' : free === 0 ? 'Lotado' : 'Com vaga';
+                return <label key={item.id} style={{ ...DECISION_CARD_STYLE, cursor: 'pointer', borderColor: agent === item.id ? 'var(--purple)' : 'var(--line)' }}>
+                  <span className="spread"><span><input type="radio" name={`${uid}-agent`} checked={agent === item.id} onChange={() => setAgent(item.id)} disabled={!superadmin} /> <b>{item.name}</b></span><span className={`pill ${noOffer || free === null ? '' : free < 0 ? 'red' : free === 0 ? 'amber' : 'green'}`}>{state}</span></span>
+                  <span className="row">{badges?.bestHours && <span className="pill purple">Melhor nos horários</span>}{badges?.mostConsoleSpace && <span className="pill cyan">Mais vaga de console</span>}</span>
+                  <span>Nos horários deste console, no pior momento: <b>{free === null ? 'sem oferta do console' : free < 0 ? `excesso de ${-free}` : `${free} vaga(s)`}</b></span>
+                  <span aria-label={`Vagas nos horários de ${r.name}, considerando o pior dia`} style={{ display: 'flex', gap: 2, overflowX: 'auto', borderRadius: 8 }}>{daily.map(band => {
+                    const left = item.max_simultaneous_consoles - band.offered;
+                    const label = band.offered === 0 ? `${left} ociosa(s)` : left < 0 ? `excesso de ${-left}` : left === 0 ? 'lotado' : `${left} vaga(s)`;
+                    const color = band.offered === 0 ? '#3b3b48' : left < 0 ? '#c8303f' : left === 0 ? '#e2a52e' : '#1f9d58';
+                    return <span key={`${band.start}-${band.end}`} style={{ flex: `${band.end - band.start} 1 0`, minWidth: 92, padding: 6, background: color, color: left === 0 && band.offered > 0 ? '#1d1402' : '#fff', fontSize: 12, textAlign: 'center' }}>
+                      {hourLabel(band.start)} – {hourLabel(band.end)}: {label}
+                    </span>;
+                  })}</span>
+                  <span>Vaga de console: <b>{Math.max(0, consoleFree)}</b>{consoleFree < 0 && ` (${ -consoleFree } além da capacidade)`}</span>
+                </label>;
+              })}</div>
+            </fieldset>
             {projections.loading && !projections.error && <Loading label="Carregando capacidade dos agentes…" />}
             {!projections.loading && !projections.error && projections.data?.length === 0 && <p className="small muted" role="status" style={{ margin: 0 }}>Nenhum agente cadastrado.</p>}
             {projections.error && <Alert inline kind="error">{projections.error.message}</Alert>}
-            {!!allFull && <Alert inline kind="warn">Nenhum agente tem vaga em todas as faixas. Solicite ajustes nos horários e reavalie o cadastro.</Alert>}
+            {!!allFull && <Alert inline kind="warn">Nenhum agente tem vaga em todas as faixas deste console.</Alert>}
+            {selected && selected.worst_free !== null && (selected.worst_free <= 1
+              ? <Alert inline kind="warn">Com este console: {dailyOfferTimeline(selected.candidate_bands).filter(b => b.offered + 1 >= selected.max_simultaneous_consoles).map(b => `${hourLabel(b.start)}–${hourLabel(b.end)}: ${b.offered + 1 > selected.max_simultaneous_consoles ? `excesso (${b.offered + 1} consoles para ${selected.max_simultaneous_consoles} vagas)` : 'lotado'}`).join('; ')}. A escolha não impede a aprovação.</Alert>
+              : <Alert inline kind="ok">Com este console, o agente continua com vaga em todos os horários dele.</Alert>)}
             {projections.data?.filter(item => item.conflicts.length).map(item => <details key={item.id}
               style={{ minWidth: 0, overflowWrap: 'anywhere', padding: '8px 10px', borderRadius: 9, border: '1px solid var(--line)', background: 'rgba(15, 12, 32, .55)' }}>
               <summary style={{ cursor: 'pointer', fontWeight: 500 }}>{item.name} · Faixas sem capacidade</summary>
@@ -324,7 +350,7 @@ function ReviewCard({ r, agents, onDone, superadmin, initialTab = 'summary' }: {
 
         <div className="row" style={{ alignItems: 'stretch', gap: 10 }}>
           <button type="button" className="btn primary" style={WRAP_BTN_STYLE}
-            disabled={busy || !superadmin || r.status !== 'submitted' || !selected || !!selected.conflicts.length || !!draftGames.length || !r.windows.length || psnPending}
+            disabled={busy || !superadmin || r.status !== 'submitted' || !selected || !!draftGames.length || !r.windows.length || psnPending}
             onClick={() => run(async () => {
               setLinking(true);
               try { await post(`/admin/owner-reviews/${r.id}/approve`, { agent_id: agent || null, notes }); onDone(); } finally { setLinking(false); }
