@@ -166,3 +166,10 @@ def test_cancelamento_nao_vincula_obrigacao_ambigua():
     assert retry_for_cancellation(Conn([{'id': 'one'}]), 'p', 'r', 500) == 'one'
     assert retry_for_cancellation(Conn([{'id': 'one'}, {'id': 'two'}]), 'p', 'r', 500) is None
     assert retry_for_cancellation(Conn([]), 'p', 'r', 500) is None
+
+
+def test_rota_admin_tem_gateway_de_conciliacao_disponivel():
+    from app.routers import admin
+    from app.services import stripe_gateway
+    assert admin.stripe_gateway is stripe_gateway
+    assert callable(admin.stripe_gateway.confirm_no_active_reversal)

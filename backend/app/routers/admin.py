@@ -37,7 +37,7 @@ from .common import DeleteIn, Number, SupportMessageIn, jsonable
 from . import psn_accounts
 from ..services import psapp_cleanup, psapp_flow, ps5_cloud, title_catalog, diagnostics
 from ..services import catalog as catalog_service
-from ..services import payment_config, stripe_accounts, stripe_reconciliation, stripe_payouts, stripe_provider, stripe_splits, auth as auth_service
+from ..services import payment_config, stripe_accounts, stripe_gateway, stripe_reconciliation, stripe_payouts, stripe_provider, stripe_splits, auth as auth_service
 
 router = APIRouter(prefix='/admin', tags=['admin'])
 OPERATOR = require_role('operator')
