@@ -9,6 +9,7 @@ from . import notifications, streamer_commissions
 
 log = logging.getLogger('locaplay.streamer_review_notices')
 _CATEGORIES = {
+    'fraud_review': 'análise de segurança da venda',
     'open_incident': 'incidente técnico em análise',
     'pending_cancellation': 'cancelamento ou estorno em análise',
     'chargeback': 'contestação ou estorno do pagamento em análise',
@@ -21,6 +22,7 @@ _CATEGORIES = {
     'no_retained_value': 'análise operacional do pagamento',
 }
 _RESULTS = {
+    'fraud_review': 'análise de segurança da venda',
     'open_incident': 'incidente técnico na sessão',
     'pending_cancellation': 'cancelamento ou estorno do pagamento',
     'chargeback': 'pagamento contestado ou estornado',
