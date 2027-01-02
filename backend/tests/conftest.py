@@ -136,14 +136,19 @@ BUSINESS_TABLES += ['stripe_debt_offsets', 'stripe_recoveries', 'stripe_divergen
 _BACKGROUND_THREAD_NAMES = ('stripe-reconcile', 'psapp-inventory-renew')
 
 
-class _NoBackgroundStripeGateway:
-    """Card 679: delega ao modulo real, mas impede worker.tick() de abrir thread daemon nos testes."""
+class _SyncWorkerStripeGateway:
+    """Card 679: delega ao modulo real, mas aguarda stripe-reconcile terminar dentro de worker.tick()."""
 
     def __init__(self, module):
         self._module = module
 
     def reconcile_in_background(self):
-        return None
+        thread = self._module.reconcile_in_background()
+        if thread is not None:
+            thread.join(timeout=10.0)
+            if thread.is_alive():
+                raise RuntimeError('Thread stripe-reconcile ainda ativa apos 10.0s')
+        return thread
 
     def __getattr__(self, name):
         return getattr(self._module, name)
@@ -179,7 +184,7 @@ def clean(database, monkeypatch):
     from app import worker
     from app.services import stripe_gateway
 
-    monkeypatch.setattr(worker, 'stripe_gateway', _NoBackgroundStripeGateway(stripe_gateway))
+    monkeypatch.setattr(worker, 'stripe_gateway', _SyncWorkerStripeGateway(stripe_gateway))
     original_set_now = timeutil.set_now
 
     def set_now(value):
