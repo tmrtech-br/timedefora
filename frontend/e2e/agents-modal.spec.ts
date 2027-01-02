@@ -71,10 +71,10 @@ for (const viewport of [{ width: 1400, height: 900 }, { width: 390, height: 844 
     test('sete dias cheios, abas por teclado, relatório sob demanda e ações', async ({ page }, info) => {
       const { dialog, requests } = await open(page);
       expect(requests()).toBe(0);
-      const weekly = dialog.getByRole('tab', { name: 'Ocupação semanal', exact: true });
+      const weekly = dialog.getByRole('tab', { name: 'Vagas por horário', exact: true });
       const recent = dialog.getByRole('tab', { name: 'Uso recente', exact: true });
       await expect(weekly).toHaveAttribute('aria-selected', 'true');
-      const weekPanel = dialog.getByRole('tabpanel', { name: 'Ocupação semanal', exact: true });
+      const weekPanel = dialog.getByRole('tabpanel', { name: 'Vagas por horário', exact: true });
       await expect(weekPanel.getByText(/fuso de Fortaleza/)).toHaveCount(1);
       await expect(weekPanel.getByText('Cheia', { exact: true })).toHaveCount(42);
       expect(await rightGap(weekPanel.getByRole('listitem').first())).toBeLessThanOrEqual(2);
@@ -140,7 +140,7 @@ for (const viewport of [{ width: 1400, height: 900 }, { width: 390, height: 844 
       const { dialog } = await open(page, false, true);
       await dialog.getByRole('tab', { name: 'Uso recente', exact: true }).click();
       await expect(dialog.getByText('Relatório indisponível.')).toBeVisible();
-      await dialog.getByRole('tab', { name: 'Ocupação semanal', exact: true }).click();
+      await dialog.getByRole('tab', { name: 'Vagas por horário', exact: true }).click();
       await expect(dialog.getByText('Cheia', { exact: true })).toHaveCount(42);
       await fits(dialog);
     });
