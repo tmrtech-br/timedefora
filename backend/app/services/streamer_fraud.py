@@ -65,6 +65,9 @@ def open_hold(conn, streamer_id, reservation_id, *, actor, reason: str, key: str
     return hold
 
 
+CONFIRMED_REASON = 'Fraude confirmada na análise da venda.'
+
+
 def decide(conn, hold_id, *, actor, decision: str, reason: str, key: str) -> dict:
     """`release` devolve a venda à apuração normal; `confirm` rejeita a comissão de forma definitiva."""
     if decision not in ('release', 'confirm'):
@@ -91,7 +94,8 @@ def decide(conn, hold_id, *, actor, decision: str, reason: str, key: str) -> dic
             conn.execute("update streamer_commissions set status='rejected', version=version+1 where id=%s",
                          (row['id'],))
             insert(conn, 'streamer_commission_decisions', {
-                'commission_id': row['id'], 'action': 'reject', 'reason': reason, 'actor_user_id': actor,
+                # O motivo digitado fica só na retenção (superadmin); a decisão vai para a auditoria geral.
+                'commission_id': row['id'], 'action': 'reject', 'reason': CONFIRMED_REASON, 'actor_user_id': actor,
                 'idempotency_key': key, 'expected_version': row['version'], 'decided_cause': 'fraud_review',
                 'amount_cents': row['amount_cents'], 'status_after': 'rejected', 'created_at': timeutil.now()})
     audit_event(conn, f'streamer.fraud_hold_{status}', 'streamer_fraud_holds', hold_id,

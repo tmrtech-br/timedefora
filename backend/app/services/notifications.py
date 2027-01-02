@@ -154,6 +154,9 @@ def _paragraph_notice(subject: str, paragraphs: list[str], label: str, *, text_p
 
 
 def _template(conn, code: str, channel: str) -> dict | None:
+    if code.startswith('streamer_partnership_') and channel in ('email', 'in_app'):   # card 666
+        from . import streamer_partnership_notices
+        return streamer_partnership_notices.template(code, channel)
     if code == 'streamer_review_held' and channel in ('email', 'in_app'):
         return _paragraph_notice('Comissão retida para análise', [
             'Uma comissão da reserva {codigo} está retida para análise. Motivo: {motivo}.',
@@ -478,6 +481,13 @@ def process_deliveries(limit: int = 50, only_id: str | None = None) -> dict:
                                 or streamer_review_notices._deadline(latest) != current['payload'].get('prazo')):
                             conn.execute("update notification_deliveries set status='skipped' where id=%s", (r['id'],))
                             continue
+                    if current.get('event_code') == 'streamer_partnership_end_notice':
+                        from . import streamer_partnership_notices
+                        payload = streamer_partnership_notices.refresh_email(conn, current)
+                        if payload is None:
+                            conn.execute("update notification_deliveries set status='skipped' where id=%s", (r['id'],))
+                            continue
+                        r = {**r, 'payload': payload}
                     t = _template(conn, r['template_code'], 'email')
                     if not t:
                         raise EmailSendError('Template ausente')

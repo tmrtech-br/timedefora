@@ -378,7 +378,7 @@ def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: 
             exists (select 1 from streamer_commissions where streamer_id=%(id)s)
             or exists (select 1 from streamer_payouts where streamer_id=%(id)s)
             or exists (select 1 from streamer_partnership_events where streamer_id=%(id)s)''', {'id': before['id']}):
-        raise conflict('recipient_has_history', 'Este cadastro já tem comissões ou repasses: o e-mail e a conta '
+        raise conflict('recipient_has_history', 'Este cadastro já tem comissões, repasses ou histórico de parceria: o e-mail e a conta '
                        'vinculada não podem ser trocados. Arquive-o e crie um cadastro novo.')
     if email_changed:           # endereço novo ainda não recebeu as boas-vindas; o envio antigo fica na auditoria
         changed.update(email_sent_at=None, email_sent_by=None)

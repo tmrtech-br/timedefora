@@ -1,0 +1,14 @@
+.amber { border-color: #ffbf3c; }
+.red { border-color: #ff5d73; }
+.head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.head h2 { display: flex; align-items: center; gap: 8px; margin: 0; }
+.head h2 svg { flex: none; }
+.bar { height: 8px; border-radius: 99px; background: var(--line2); overflow: hidden; }
+.bar i { display: block; height: 100%; background: #ffbf3c; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.block { border: 1px solid var(--line2); border-radius: 12px; padding: 12px 14px; }
+.block > b { display: flex; gap: 8px; align-items: center; }
+.block ul { margin: 8px 0 0; padding-left: 18px; }
+.block li { margin: 4px 0; }
+.changes > b svg { color: #ffbf3c; }
+.keeps > b svg { color: #2fe07c; }
