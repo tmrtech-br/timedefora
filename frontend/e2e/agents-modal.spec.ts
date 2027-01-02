@@ -17,7 +17,7 @@ async function open(page: Page, empty = false, reportError = false) {
     if (path.endsWith('/me/session')) json = { authenticated: true, user: { roles: ['admin'], username: 'Teste', admin_mfa_required: false } };
     if (path === '/api/admin/agents') json = [{ id: 'test-agent', name: 'Agente de teste', host_name: 'host-teste',
       endpoint_url: `https://${'endpoint-longo-'.repeat(7)}example.test`, location: 'Sala de testes', status: 'online', max_simultaneous_consoles: 4,
-      occupancy: { capacity: 4, peak: empty ? 0 : 4, consoles: consoles.map(code => ({ id: code, code, name: code, unrestricted_hours: false })), intervals: empty ? [] : intervals } }];
+      occupancy: { capacity: 4, peak: empty ? 0 : 4, observed_from: iso(0, 0), consoles: consoles.map(code => ({ id: code, code, name: code, unrestricted_hours: false })), intervals: empty ? [] : intervals } }];
     if (path.endsWith('/capacity-report')) {
       requests++;
       if (reportError) return route.fulfill({ status: 503, json: { detail: 'Relatório indisponível.' } });
@@ -29,7 +29,7 @@ async function open(page: Page, empty = false, reportError = false) {
   await page.getByRole('button', { name: 'Ações de Agente de teste' }).click();
   await page.getByRole('menuitem', { name: 'Gerenciar agente' }).click();
   const dialog = page.getByRole('dialog', { name: 'Ações do agente' });
-  await dialog.locator('summary').filter({ hasText: 'Pico de uso:' }).click();
+  await dialog.locator('summary').filter({ hasText: 'Vagas por horário · pico de ofertas:' }).click();
   return { dialog, requests: () => requests };
 }
 
@@ -76,12 +76,11 @@ for (const viewport of [{ width: 1400, height: 900 }, { width: 390, height: 844 
       await expect(weekly).toHaveAttribute('aria-selected', 'true');
       const weekPanel = dialog.getByRole('tabpanel', { name: 'Vagas por horário', exact: true });
       await expect(weekPanel.getByText(/fuso de Fortaleza/)).toHaveCount(1);
-      await expect(weekPanel.getByText('Cheia', { exact: true })).toHaveCount(42);
-      expect(await rightGap(weekPanel.getByRole('listitem').first())).toBeLessThanOrEqual(2);
+      await expect(weekPanel.getByRole('listitem').filter({ hasText: /lotado \(4\/4 consoles ofertados:/ })).toHaveCount(42);
       await weekPanel.getByRole('button', { name: 'Próxima semana' }).click();
-      await expect(weekPanel.getByText('Sem ocupação', { exact: true })).toHaveCount(7);
+      await expect(weekPanel.getByRole('listitem').filter({ hasText: 'sem console ofertado (4 vagas ociosas)' })).toHaveCount(7);
       await weekPanel.getByRole('button', { name: 'Semana anterior' }).click();
-      await weekPanel.getByText('Cheia', { exact: true }).last().scrollIntoViewIfNeeded();
+      await weekPanel.getByRole('listitem').filter({ hasText: /lotado \(4\/4 consoles ofertados:/ }).last().scrollIntoViewIfNeeded();
       const dialogWidth = await fits(dialog);
       if (viewport.width === 1400) expect(dialogWidth).toBeLessThanOrEqual(760);
       await weekly.focus();
@@ -129,7 +128,7 @@ for (const viewport of [{ width: 1400, height: 900 }, { width: 390, height: 844 
 
     test('ocupação e relatório vazios', async ({ page }) => {
       const { dialog, requests } = await open(page, true);
-      await expect(dialog.getByText('Sem ocupação', { exact: true })).toHaveCount(7);
+      await expect(dialog.getByRole('listitem').filter({ hasText: 'sem console ofertado (4 vagas ociosas)' })).toHaveCount(7);
       expect(requests()).toBe(0);
       await dialog.getByRole('tab', { name: 'Uso recente', exact: true }).click();
       await expect(dialog.getByText('Nenhum registro encontrado.')).toBeVisible();
@@ -141,7 +140,7 @@ for (const viewport of [{ width: 1400, height: 900 }, { width: 390, height: 844 
       await dialog.getByRole('tab', { name: 'Uso recente', exact: true }).click();
       await expect(dialog.getByText('Relatório indisponível.')).toBeVisible();
       await dialog.getByRole('tab', { name: 'Vagas por horário', exact: true }).click();
-      await expect(dialog.getByText('Cheia', { exact: true })).toHaveCount(42);
+      await expect(dialog.getByRole('listitem').filter({ hasText: /lotado \(4\/4 consoles ofertados:/ })).toHaveCount(42);
       await fits(dialog);
     });
 

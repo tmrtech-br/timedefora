@@ -130,47 +130,73 @@ for (const vp of [{ name: '1440', width: 1440, height: 900 }, { name: '390', wid
     const cards = list.locator('article');
     await expect(cards).toHaveCount(7);
 
-    // 1) Todos os cards iniciam retraídos
+    // 1) Todos os cards iniciam retraídos (sem aria-controls pendente)
     for (let i = 0; i < 7; i++) {
       await expect(cards.nth(i)).toHaveAttribute('data-expanded', 'false');
     }
+    await expect(page.getByRole('button', { name: 'Expandir ConsoleAgent Principal' })).not.toHaveAttribute('aria-controls', /.+/);
     await expect(page.getByText('Ocupação semanal')).toHaveCount(0);
 
-    // 2) Lista com > 5 agentes exibe rolagem interna e no máximo 5 cards visíveis
-    const scrollInfo = await list.evaluate((el) => {
+    const measureList = () => list.evaluate((el) => {
       const box = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
       const visible = Array.from(el.querySelectorAll('article')).filter((card) => {
         const r = card.getBoundingClientRect();
         const overlap = Math.min(r.bottom, box.bottom) - Math.max(r.top, box.top);
-        return overlap > r.height * 0.5;
+        return overlap > 24;
       }).length;
       return {
+        height: Math.round(box.height),
         scrollHeight: el.scrollHeight,
         clientHeight: el.clientHeight,
-        overflowY: getComputedStyle(el).overflowY,
+        overflowY: cs.overflowY,
+        overscrollY: cs.overscrollBehaviorY,
         visible,
       };
     });
-    expect(scrollInfo.overflowY).toBe('auto');
-    expect(scrollInfo.scrollHeight).toBeGreaterThan(scrollInfo.clientHeight);
-    expect(scrollInfo.visible).toBeLessThanOrEqual(5);
-    expect(scrollInfo.visible).toBeGreaterThanOrEqual(4);
+
+    // 2) Lista com > 5 agentes exibe rolagem interna, altura fixa (< viewport) e no máximo 5 cards visíveis
+    const collapsedInfo = await measureList();
+    expect(collapsedInfo.overflowY).toBe('auto');
+    expect(collapsedInfo.overscrollY).not.toBe('contain');
+    expect(collapsedInfo.scrollHeight).toBeGreaterThan(collapsedInfo.clientHeight);
+    expect(collapsedInfo.visible).toBeLessThanOrEqual(5);
+    expect(collapsedInfo.visible).toBeGreaterThanOrEqual(4);
+    expect(collapsedInfo.height).toBeLessThan(vp.height * 0.75);
 
     // Sem rolagem horizontal
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
 
-    // Captura tela completa retraída (inclui KPIs, tabela, lista retraída com 5 visíveis + Capturadoras + Adaptadores)
+    // Captura tela completa retraída (inclui KPIs, tabela, lista retraída + Capturadoras + Adaptadores)
     await page.evaluate(() => window.scrollTo(0, 0));
     await saveShot(page, `depois-retraido-completo-${vp.name}.png`, { fullPage: true });
 
-    // Rola até o bloco da lista retraída e captura enquadramento focado (cards retraídos + restante da tela)
+    // Enquadramento focado na lista retraída
     await list.evaluate((el) => { el.scrollIntoView({ block: 'center' }); });
     await saveShot(page, `depois-lista-retraida-${vp.name}.png`);
 
-    // 3) Expandir o primeiro card revela Sessões ativas agora e Vagas por horário completo
-    await page.getByRole('button', { name: 'Expandir ConsoleAgent Principal' }).click();
+    // 3) Expandir o último card (7º) não pode crescer a caixa nem expor >5 cards no topo
+    await page.getByRole('button', { name: 'Expandir ConsoleAgent Backup 07' }).click();
+    await list.evaluate((el) => { el.scrollTop = 0; });
+    const lastExpandedInfo = await measureList();
+    expect(Math.abs(lastExpandedInfo.height - collapsedInfo.height)).toBeLessThanOrEqual(2);
+    expect(lastExpandedInfo.visible).toBeLessThanOrEqual(5);
+    await page.getByRole('button', { name: 'Retrair ConsoleAgent Backup 07' }).click();
+
+    // 4) Expandir o primeiro card mantém altura fixa da lista, revela Sessões ativas agora e Vagas por horário
+    await list.evaluate((el) => { el.scrollTop = 0; });
+    const expandFirst = page.getByRole('button', { name: 'Expandir ConsoleAgent Principal' });
+    await expandFirst.click();
     await expect(cards.first()).toHaveAttribute('data-expanded', 'true');
-    await expect(page.getByRole('button', { name: 'Retrair ConsoleAgent Principal' })).toBeVisible();
+    const retractFirst = page.getByRole('button', { name: 'Retrair ConsoleAgent Principal' });
+    await expect(retractFirst).toBeVisible();
+    await expect(retractFirst).toHaveAttribute('aria-controls', /.+/);
+
+    const expandedInfo = await measureList();
+    expect(Math.abs(expandedInfo.height - collapsedInfo.height)).toBeLessThanOrEqual(2);
+    expect(expandedInfo.visible).toBeLessThanOrEqual(5);
+    expect(expandedInfo.scrollHeight).toBeGreaterThan(expandedInfo.clientHeight);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
 
     const firstCard = cards.first();
     await expect(firstCard.getByText('Sessões ativas agora')).toBeVisible();
@@ -184,24 +210,41 @@ for (const vp of [{ name: '1440', width: 1440, height: 900 }, { name: '390', wid
     await expect(firstCard.getByText(/sem console ofertado \(4 vagas ociosas\)/).first()).toBeVisible();
     await expect(firstCard.getByText(/não são reservas confirmadas/)).toBeVisible();
 
-    // Lista continua com rolagem interna mesmo com 1 card expandido e sem overflow horizontal
-    const expandedScroll = await list.evaluate((el) => ({ scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }));
-    expect(expandedScroll.scrollHeight).toBeGreaterThan(expandedScroll.clientHeight);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
-
-    // Captura tela completa com 1 card expandido + Vagas por horário completo + blocos restantes (Capturadoras/Adaptadores)
+    // Captura tela completa com 7 agentes e 1 card expandido dentro da lista de altura fixa
+    await list.evaluate((el) => { el.scrollTop = 0; });
     await page.evaluate(() => window.scrollTo(0, 0));
     await saveShot(page, `depois-card-expandido-completo-${vp.name}.png`, { fullPage: true });
 
-    // Captura enquadramento direto do bloco Vagas por horário aberto
-    await firstCard.getByRole('heading', { name: 'Vagas por horário' }).evaluate((el) => {
-      const y = el.getBoundingClientRect().top + window.scrollY - 96;
-      window.scrollTo(0, Math.max(0, y));
+    // Captura focada da lista de altura fixa com 1 card expandido e demais seções visíveis ao redor
+    await list.evaluate((el) => { el.scrollIntoView({ block: 'center' }); });
+    await saveShot(page, `depois-lista-expandida-${vp.name}.png`);
+
+    // Rola dentro da lista até o bloco Vagas por horário do card expandido e captura enquadramento direto
+    await list.evaluate((el) => {
+      const heading = el.querySelector('h4');
+      if (heading) {
+        const delta = heading.getBoundingClientRect().top - el.getBoundingClientRect().top;
+        el.scrollTop = Math.max(0, el.scrollTop + delta - 12);
+      }
     });
     await saveShot(page, `depois-vagas-horario-${vp.name}.png`);
 
-    // 4) Retrair novamente volta ao estado compacto
-    await page.getByRole('button', { name: 'Retrair ConsoleAgent Principal' }).click();
+    // 5) No celular (390x844), rolar até o fim da lista repassa a rolagem para a página sem prender a janela
+    if (vp.width <= 390) {
+      await list.evaluate((el) => {
+        el.scrollIntoView({ block: 'center' });
+        el.scrollTop = el.scrollHeight;
+      });
+      const box = (await list.boundingBox())!;
+      const beforeScrollY = await page.evaluate(() => window.scrollY);
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.wheel(0, 600);
+      await expect.poll(async () => page.evaluate(() => window.scrollY)).toBeGreaterThan(beforeScrollY);
+    }
+
+    // 6) Retrair novamente volta ao estado compacto
+    await list.evaluate((el) => { el.scrollTop = 0; });
+    await retractFirst.click();
     await expect(cards.first()).toHaveAttribute('data-expanded', 'false');
   });
 }

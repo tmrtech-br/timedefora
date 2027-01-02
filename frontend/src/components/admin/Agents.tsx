@@ -660,7 +660,7 @@ function AgentCard({ agent, expanded, onToggle, onManage }: {
             type="button"
             className={`btn sm ${styles.agentToggleBtn}`}
             aria-expanded={expanded}
-            aria-controls={bodyId}
+            aria-controls={expanded ? bodyId : undefined}
             aria-label={`${expanded ? 'Retrair' : 'Expandir'} ${name}`}
             onClick={onToggle}
           >
@@ -707,7 +707,6 @@ export default function Agents() {
   const { isActing, act } = useActing();
   const deletion = useDelete();
   const agentOpts = agents.data?.filter((x) => !x.is_simulated).map((x) => <option key={String(x.id)} value={String(x.id)}>{String(x.name)}</option>);
-  const hasExpandedAgent = Boolean(agents.data?.some((agent) => expandedAgents[String(agent.id)]));
 
   function saveCredentials(id: string, value: AgentTokens | null) {
     setCredentialsByAgent((current) => {
@@ -798,7 +797,6 @@ export default function Agents() {
               className={[
                 styles.agentCardsList,
                 agents.data.length > MAX_VISIBLE_AGENT_CARDS ? styles.agentCardsScrollable : '',
-                hasExpandedAgent ? styles.agentCardsHasExpanded : '',
               ].filter(Boolean).join(' ')}
               data-testid="agent-cards-list"
               role="region"

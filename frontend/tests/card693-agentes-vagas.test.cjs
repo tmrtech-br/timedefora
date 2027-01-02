@@ -60,15 +60,21 @@ test('formatOfferBand cobre singular, lotado e excesso com linguagem clara', () 
   assert.equal(oneIdle.detail, 'sem console ofertado (1 vaga ociosa)');
 });
 
-test('Agents.tsx inicia cards retraídos, limita 5 visíveis com rolagem e usa Vagas por horário', () => {
+test('Agents.tsx inicia cards retraídos, limita 5 visíveis com rolagem fixa e usa Vagas por horário', () => {
   assert.match(agentsSrc, /MAX_VISIBLE_AGENT_CARDS\s*=\s*5/);
   assert.match(agentsSrc, /useState<Record<string,\s*boolean>>\(\{\}\)/);
   assert.match(agentsSrc, /aria-expanded=\{expanded\}/);
+  assert.match(agentsSrc, /aria-controls=\{expanded \? bodyId : undefined\}/);
   assert.match(agentsSrc, /expanded\s*\?\s*'Retrair'\s*:\s*'Expandir'/);
   assert.match(agentsSrc, /Sessões ativas agora/);
   assert.doesNotMatch(agentsSrc, /Ocupação semanal/);
+  assert.doesNotMatch(agentsSrc, /agentCardsHasExpanded/);
   assert.match(agentsSrc, /<h4>Vagas por horário<\/h4>/);
   assert.match(agentsSrc, /Vagas livres/);
   assert.match(agentsSrc, /Sem console ofertado/);
   assert.match(agentsCss, /\.agentCardsScrollable\s*\{[\s\S]*overflow-y:\s*auto/);
+  assert.doesNotMatch(agentsCss, /agentCardsHasExpanded/);
+  const scrollRule = agentsCss.match(/\.agentCardsScrollable\s*\{[^}]*\}/);
+  assert.ok(scrollRule, 'regra .agentCardsScrollable deve existir');
+  assert.doesNotMatch(scrollRule[0], /overscroll-behavior:\s*contain/);
 });

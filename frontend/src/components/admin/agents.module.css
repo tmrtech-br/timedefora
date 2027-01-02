@@ -369,15 +369,10 @@
 }
 
 .agentCardsScrollable {
-  max-height: 384px;
+  max-height: min(384px, 70dvh);
   overflow-y: auto;
-  overscroll-behavior: contain;
   scrollbar-gutter: stable;
   padding: 2px 6px 2px 0;
-}
-
-.agentCardsScrollable.agentCardsHasExpanded {
-  max-height: 920px;
 }
 
 .agentCard {
@@ -465,8 +460,7 @@
   .timelineFacts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
-  .agentCardsScrollable { max-height: 670px; }
-  .agentCardsScrollable.agentCardsHasExpanded { max-height: 1580px; }
+  .agentCardsScrollable { max-height: min(670px, 70dvh); }
   .agentCardHeader { align-items: flex-start; }
   .agentCardActions { width: 100%; }
   .timelineTrack span { padding-inline: 3px; }
