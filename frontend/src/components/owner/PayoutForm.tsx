@@ -30,10 +30,12 @@ function pixKeyValue(type: PixType, raw: string) {
   return type === 'phone' && !key.startsWith('+') ? `+55${key.replace(/\D/g, '')}` : key;
 }
 
-export function PayoutForm({ onSaved, onBusy, onError, suppressSuccessNotice = false }: {
+export function PayoutForm({ onSaved, onBusy, onError, onCancel, actionsClassName, suppressSuccessNotice = false }: {
   onSaved: () => void;
   onError?: () => void;
   onBusy?: (busy: boolean) => void;
+  onCancel?: () => void;
+  actionsClassName?: string;
   suppressSuccessNotice?: boolean;
 }) {
   const { me } = useAuth();
@@ -89,6 +91,9 @@ export function PayoutForm({ onSaved, onBusy, onError, suppressSuccessNotice = f
     </div>
     {!showPassword && identityField}
     <p className="small muted" style={{ margin: 0 }}>Você receberá um aviso por e-mail quando a chave Pix for alterada.</p>
-    <div><BusyButton busy={saving} busyLabel="Salvando…" type="submit" className="btn primary" disabled={working}>Salvar chave Pix</BusyButton></div>
+    <div className={actionsClassName ?? (onCancel ? 'row' : undefined)}>
+      <BusyButton busy={saving} busyLabel="Salvando…" type="submit" className="btn primary" disabled={working}>Salvar chave Pix</BusyButton>
+      {onCancel && <button type="button" className="btn" disabled={working} onClick={onCancel}>Cancelar</button>}
+    </div>
   </form>;
 }

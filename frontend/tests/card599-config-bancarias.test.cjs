@@ -513,12 +513,61 @@ test('Card 599: renderização de PayoutSetup para proprietário puro, duplo (di
   assert.doesNotMatch(semContaHtml, /Atualizar situação/);
 
   const ativaHtml = streamer617('active', { ...account, status: 'active' });
-  assert.match(ativaHtml, /Tudo pronto/);
+  assert.doesNotMatch(ativaHtml, /Tudo pronto/);
+  assert.match(ativaHtml, /<span class="pill green">Ativa<\/span>/);
   assert.equal((ativaHtml.match(/<details class="acc">/g) || []).length, 1, 'ativa não tem Requisitos');
   assert.doesNotMatch(ativaHtml, /Completar cadastro no Stripe/);
   assert.ok(
     ativaHtml.indexOf('destinos independentes') > ativaHtml.indexOf('Extrato Stripe de teste'),
     'aviso de destinos independentes fica no fim da tela',
+  );
+
+  // Card 689: layout único de Pix (proprietário puro, duplo e streamer) + mensagens limpas.
+  assert.doesNotMatch(dualDiffHtml, /Tudo pronto: chave Pix ativa/);
+  assert.doesNotMatch(dualDiffHtml, /Para publicar, mantenha uma chave Pix válida/);
+  assert.doesNotMatch(dualDiffHtml, /Seus repasses ficam no fim do/);
+  assert.doesNotMatch(dualDiffHtml, /Ir para o Resumo/);
+  assert.doesNotMatch(dualDiffHtml, /pixMeta/);
+  assert.ok(
+    dualDiffHtml.indexOf('Você usa destinos diferentes') > dualDiffHtml.indexOf('Extrato Stripe de teste'),
+    'aviso de destinos diferentes no perfil duplo deve ficar no fim da tela, depois dos cards',
+  );
+  assert.equal(
+    (dualDiffHtml.match(/Segurança da chave Pix/g) || []).length,
+    2,
+    'aluguel e cupons devem compartilhar o mesmo layout de card Pix no perfil duplo',
+  );
+  assert.equal(
+    (dualDiffHtml.match(/Alterar chave Pix/g) || []).length,
+    2,
+    'aluguel e cupons com chave cadastrada devem mostrar o botão Alterar chave Pix com formulário recolhido',
+  );
+  assert.equal(
+    (dualDiffHtml.match(/box details detailsWide/g) || []).length,
+    2,
+    'aluguel e cupons devem usar o mesmo bloco de metadados com ícones',
+  );
+
+  // Proprietário puro com Pix + Stripe ativo: mesmo layout do card Pix de cupons, sem mensagens removidas e aviso no fim.
+  const ownerActiveHtml = renderPayoutSetup({
+    props: { showPix: true, profile: 'owner' },
+    me: baseMe,
+    ownerDest: { kind: 'pix', masked: '••••33', updated_at: '2026-12-20T12:00:00Z' },
+    stripe: { enabled: true, status: 'active' },
+  });
+  assert.doesNotMatch(ownerActiveHtml, /Tudo pronto: chave Pix ativa/);
+  assert.doesNotMatch(ownerActiveHtml, /Para publicar, mantenha uma chave Pix válida/);
+  assert.doesNotMatch(ownerActiveHtml, /Seus repasses ficam no fim do/);
+  assert.match(ownerActiveHtml, /box details detailsWide/);
+  assert.match(ownerActiveHtml, /Segurança da chave Pix/);
+  assert.match(ownerActiveHtml, /Repasse por Pix/);
+  assert.match(ownerActiveHtml, /aria-label="Regra de repasse"/);
+  assert.match(ownerActiveHtml, /Chave Pix sempre obrigatória/);
+  assert.match(ownerActiveHtml, /Alterar chave Pix/);
+  assert.match(ownerActiveHtml, /20\/12\/2026/);
+  assert.ok(
+    ownerActiveHtml.indexOf('destinos independentes') > ownerActiveHtml.indexOf('Extrato Stripe de teste'),
+    'aviso de destinos independentes no proprietário puro deve ficar no fim da tela, depois dos cards',
   );
 
   // 5) Dados do cadastro no Stripe aberto (via renew/returned ou Stripe aberto): 7 linhas próprias com ícone em cada linha.
@@ -539,12 +588,15 @@ test('Card 599: renderização de PayoutSetup para proprietário puro, duplo (di
       stripe_failed: false,
     },
   });
+  const stripeDetailsMatch = stripeOpenHtml.match(/<dl aria-label="Dados do cadastro no Stripe">[\s\S]*?<\/dl>/);
+  assert.ok(stripeDetailsMatch, 'deve renderizar a lista Dados do cadastro no Stripe');
+  const stripeDetailsHtml = stripeDetailsMatch[0];
   for (const label of ['Nome', 'E-mail', 'Situação', 'Conta criada em', 'Conta ativa desde', 'Banco', 'Próximo repasse previsto']) {
-    assert.ok(stripeOpenHtml.includes(label), `deve exibir linha ${label}`);
+    assert.ok(stripeDetailsHtml.includes(label), `deve exibir linha ${label}`);
   }
-  const detailRows = stripeOpenHtml.match(/class="detailRow"/g) || [];
+  const detailRows = stripeDetailsHtml.match(/class="detailRow"/g) || [];
   assert.equal(detailRows.length, 7, 'os 7 dados do Stripe devem aparecer em 7 linhas próprias');
-  const detailIcons = stripeOpenHtml.match(/data-icon="(?:User|Mail|BadgeCheck|CalendarPlus|CalendarCheck|Landmark|Clock)"/g) || [];
+  const detailIcons = stripeDetailsHtml.match(/data-icon="(?:User|Mail|BadgeCheck|CalendarPlus|CalendarCheck|Landmark|Clock)"/g) || [];
   assert.equal(detailIcons.length, 7, 'cada um dos 7 dados do Stripe deve ter um ícone na frente');
 });
 
