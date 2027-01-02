@@ -33,20 +33,28 @@ test('cadastro de console do proprietario aceita apenas PS5 e mantem PS4 existen
     const url = new URL(req.url());
     const path = url.pathname.replace(/^\/api/, '');
 
+    if (path === '/maintenance') {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ state: 'off' }) });
+      return;
+    }
+
     if (path === '/me/session') {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
           authenticated: true,
-          user_id: '00000000-0000-0000-0000-000000000001',
-          username: 'locador',
-          full_name: 'Locador Teste',
-          email: 'locador@teste.com',
-          email_verified: true,
-          roles: ['client', 'owner'],
-          mfa_enabled: false,
-          mfa_verified: false,
+          user: {
+            id: '00000000-0000-0000-0000-000000000001',
+            username: 'locador',
+            full_name: 'Locador Teste',
+            email: 'locador@teste.com',
+            email_verified: true,
+            roles: ['client', 'owner'],
+            mfa_enabled: false,
+            mfa_verified: false,
+            admin_mfa_required: false,
+          },
         }),
       });
       return;
@@ -84,6 +92,11 @@ test('cadastro de console do proprietario aceita apenas PS5 e mantem PS4 existen
 
     if (path === '/owner/payout-destination') {
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ kind: 'pix' }) });
+      return;
+    }
+
+    if (path === '/me/stripe-account') {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ enabled: false, status: null }) });
       return;
     }
 
