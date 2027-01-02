@@ -58,7 +58,8 @@ def _facts_sql() -> str:
                        else {real_payable} end) then 'liberada'
                   else 'retida' end as situacao,
              case when st.status='eligible' and {streamers._MISSING_APPROVAL} then 'Pagamento sem data de aprovação; em análise.'
-                  when st.status='eligible' and (case when st.origin='late_cancel' then st.reference_at else s.ended_at end) > %(cutoff)s then 'Aguardando prazo de 24 horas.'
+                  when st.status='eligible' and (case when st.origin='late_cancel' then st.reference_at else s.ended_at end) > %(cutoff)s
+                    then case when st.origin='late_cancel' then 'Aguardando prazo de 24 horas.' else 'Aguardando 24 horas após a sessão.' end
                   when st.status='eligible' and {streamers._RECENT_PAYMENT}
                     and not {streamers._REFUND_IN_FLIGHT}
                     and not exists (select 1 from payments pp join stripe_splits sp on sp.payment_id=pp.id
