@@ -410,10 +410,10 @@ test('Proprietário puro: Resumo aluguel com Meus repasses do aluguel no fim e C
   }
   await page.setViewportSize({ width: 1280, height: 900 });
 
-  // Configurações de recebimento sem Meus repasses e com aviso.
+  // Configurações de recebimento sem Meus repasses e sem o aviso redundante.
   await nav.getByRole('link', { name: 'Configurações de recebimento' }).click();
   await expect(page.getByRole('heading', { name: 'Meus repasses do aluguel' })).toHaveCount(0);
-  await expect(page.getByText(/Seus repasses ficam no fim do Resumo, na grade Meus repasses do aluguel/)).toBeVisible();
+  await expect(page.getByText(/Seus repasses ficam no fim do Resumo/)).toHaveCount(0);
   await maybeShot(page, 'proprietario-banco-1280.png');
 });
 
@@ -521,9 +521,9 @@ test('Proprietário + streamer: Meu portal, UM Resumo com alternador Console/Cup
   }
   await page.setViewportSize({ width: 1280, height: 900 });
 
-  // Configurações de recebimento no perfil duplo sem grade e com aviso das duas grades.
+  // Configurações de recebimento no perfil duplo sem grade e sem o aviso redundante.
   await nav.getByRole('link', { name: 'Configurações de recebimento' }).click();
-  await expect(page.getByText(/uma grade para o aluguel e outra para os cupons/)).toBeVisible();
+  await expect(page.getByText(/Seus repasses ficam no fim do Resumo/)).toHaveCount(0);
   await expect(page.getByRole('heading', { name: /^Meus repasses/ })).toHaveCount(0);
   await maybeShot(page, 'dual-banco-1280.png');
 

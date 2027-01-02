@@ -20,7 +20,7 @@ import { BusyButton } from '@/components/busy/Busy';
 import DigitCodeField from '@/components/DigitCodeField';
 import { PayoutForm } from '@/components/owner/PayoutForm';
 import SamePixDialog from '@/components/SamePixDialog';
-import StreamerPixPanel from '@/components/streamer/StreamerPixCard';
+import StreamerPixPanel, { PixDetailsBox, PixSecurityBox, type PixMetaRow } from '@/components/streamer/StreamerPixCard';
 import { toast } from '@/components/Toaster';
 import { Alert, BlockError, ModalShell, Skeleton } from '@/components/ui';
 import { api as request, ApiError, post } from '@/lib/api';
@@ -43,6 +43,7 @@ import { dateTime } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import {
   computeStreamerOnlySummary,
+  formatStreamerPixDate,
   resolveStreamerPixState,
   type StreamerPixResponse,
 } from '@/lib/streamerPix.mjs';
@@ -52,7 +53,6 @@ import {
   openStripeRedirect,
   RESEND_COOLDOWN_SECONDS,
   shouldShowPayoutSkeleton,
-  shouldToastPixSaved,
   stripeToastForError,
   stripeToastForSync,
 } from '@/lib/stripeOnboarding.mjs';
@@ -570,7 +570,6 @@ export function PayoutSetup({
   streamerTermsPending = false,
   streamerArchived = false,
   onGoSupport,
-  onGoSummary,
 }: PayoutSetupProps) {
   const { me } = useAuth();
   const isStreamerOnly = profile === 'streamer' && !showPix;
@@ -765,21 +764,42 @@ export function PayoutSetup({
       })
     : null;
 
-  const showPixForm = !pixError && (!hasPix || editingPix || !stripeEnabled || stripeStatus === 'active');
-  const willCollapsePixForm = shouldToastPixSaved({ stripeEnabled, stripeStatus });
+  const showPixForm = !readOnly && !pixError && (!hasPix || editingPix);
+  // Após salvar a chave Pix do aluguel o formulário recolhe no padrão do card de cupons,
+  // então o aviso de sucesso é sempre emitido pelo toast sem duplicação.
+  const willCollapsePixForm = true;
   const stripeCard = stripeError || stripeEnabled;
-  const canToggle = stripeEnabled && stripeStatus !== 'active';
   const pixPill = pixError ? { tone: 'red', label: 'Indisponível' } : hasPix ? { tone: 'green', label: 'Cadastrada' } : { tone: 'amber', label: 'Não cadastrada' };
   const activeSummary = streamerSummary ?? summary;
-  const showPayoutsMovedNotice = !isStreamerOnly && Boolean(showPix || profile);
   const showTermsBanner = termsRequired && (!isStreamerOnly || streamerPixState?.status !== 'terms_required');
   const showStreamerPixRequiredBanner = Boolean(
     !readOnly && stripeApi.data?.streamer_pix_required && !streamerPixState?.hasPix,
   );
-  // Card 617: o streamer puro já vê a situação nos selos; a faixa do "Passo 1 concluído" sai.
+  // Cada cartão já mostra seu próprio status; oculta "Tudo pronto: chave Pix ativa ... e cadastro concluído no Stripe de teste"
+  // e, no streamer puro, também a faixa do "Passo 1 concluído".
   const hideStepBanner = Boolean(
     isStreamerOnly && stripeEnabled && stripeStatus !== 'active' && streamerPixState?.status === 'ready' && streamerPixState.hasPix,
   );
+  const hideAllReadyBanner = Boolean(
+    stripeEnabled
+    && stripeStatus === 'active'
+    && !pixError
+    && !stripeError
+    && ((showPix && hasPix) || (isStreamerOnly && streamerPixState?.status === 'ready' && streamerPixState.hasPix)),
+  );
+  const hideSummaryBanner = hideStepBanner || hideAllReadyBanner;
+  const ownerUpdatedDateLabel = hasPix ? formatStreamerPixDate(destination?.updated_at) : null;
+  const ownerPixMetaRows: PixMetaRow[] = [
+    {
+      label: 'Chave',
+      Icon: Landmark,
+      value: hasPix && destination ? destination.masked : 'Ainda não cadastrada',
+    },
+    ...(hasPix && ownerUpdatedDateLabel
+      ? [{ label: 'Última atualização', Icon: CalendarCheck, value: ownerUpdatedDateLabel }]
+      : []),
+    { label: 'Situação', Icon: BadgeCheck, value: 'Obrigatória para receber' },
+  ];
   const handleStreamerPixUpdated = (next: StreamerPixResponse) => {
     streamerPixApi.setData(next);
     if (!readOnly) void stripeApi.reload();
@@ -832,7 +852,7 @@ export function PayoutSetup({
     <div className={`${styles.layout} ${isStreamerOnly ? styles.compact : ''}`}>
       {announcer}
       {/* Durante a confirmação o resumo ainda traria a situação antiga. */}
-      {!(stripeEnabled && verification === 'checking') && !hideStepBanner && (
+      {!(stripeEnabled && verification === 'checking') && !hideSummaryBanner && (
         <Alert inline kind={activeSummary.kind}>
           <span>
             {activeSummary.text}
@@ -842,7 +862,6 @@ export function PayoutSetup({
           </span>
         </Alert>
       )}
-      {!isStreamerOnly && destinationsAlert}
       {showTermsBanner && <Alert inline kind="warn"><span>Aceite os termos do streamer para cadastrar o recebimento. <Link className="link-purple" href="/streamer">Ler e aceitar os termos</Link></span></Alert>}
       {showStreamerPixRequiredBanner && (
         <Alert inline kind="warn">
@@ -853,7 +872,6 @@ export function PayoutSetup({
           </span>
         </Alert>
       )}
-      {stripeEnabled && showPix && <p>Para publicar, mantenha uma chave Pix válida. Quando a exigência Stripe estiver ativa, conclua também o cadastro Stripe; contas restritas impedem novas reservas.</p>}
       {stripeEnabled && isStreamerOnly && <p>Mantenha sua chave Pix em dia e conclua o cadastro Stripe quando disponível para receber seus repasses de cupons sem retenção.</p>}
 
       {canShowSamePixSection && ownerTermsPending && (
@@ -912,64 +930,47 @@ export function PayoutSetup({
               open={openCard === 'pix'}
               onToggle={() => toggleCard('pix')}
             >
+              {destinationApi.error ? (
+                <BlockError what="a chave Pix" error={destinationApi.error} onRetry={() => void destinationApi.reload()} />
+              ) : (
+                <>
+                  <p className={`small muted ${styles.intro}`}>
+                    {isDual
+                      ? 'Chave Pix usada exclusivamente para o aluguel dos seus consoles (separada da chave Pix das comissões de cupons).'
+                      : 'Os repasses do aluguel dos seus consoles são feitos para a chave Pix cadastrada abaixo.'}
+                  </p>
 
-              <p className={`small ${styles.intro}`}>
-                {!pixError && hasPix && destination
-                  ? <span className={styles.pixMasked}>Atual: <b>Pix · {destination.masked}</b> (desde {dateTime(destination.updated_at)})</span>
-                  : <span className="muted">Os repasses são feitos para a chave Pix cadastrada em seu nome.</span>}
-                {isDual && <span className="muted"> Vale para o aluguel dos seus consoles.</span>}
-              </p>
+                  <PixDetailsBox rows={ownerPixMetaRows} />
 
-              <div className={styles.rules}>
-                {destinationApi.error && (
-                  <BlockError what="a chave Pix" error={destinationApi.error} onRetry={() => void destinationApi.reload()} />
-                )}
-                {!pixError && (
-                  <div className={styles.box}>
-                    <h3><Info size={16} aria-hidden="true" />Repasse por Pix</h3>
-                    <ul className="owner-payout-rules" aria-label="Regra de repasse">
-                      <li><b>Quando:</b> o prazo vigente após a aprovação vale para repasses pendentes, inclusive de vendas anteriores; a sessão deve ter terminado sem incidente há pelo menos 24 horas.</li>
-                      <li><b>Como:</b> apenas por Pix. Sua parte de cada sessão é apurada conforme o percentual vigente registrado na data da venda.</li>
-                      <li><b>O que trava:</b> só conta sessão concluída sem problemas. Sem chave Pix cadastrada em seu nome, os valores permanecem identificados e disponíveis para regularização, e o console não pode ser publicado (a chave é obrigatória).</li>
-                    </ul>
-                  </div>
-                )}
-              </div>
+                  <PixSecurityBox />
 
-              <div className={styles.extra}>
-                {stripeEnabled && (
-                  <div className={styles.box}>
-                    <h3><Info size={16} aria-hidden="true" />Chave Pix sempre obrigatória</h3>
-                    <p>A conta Stripe é adicional e nunca substitui o Pix, mesmo depois de ativa. Sem chave Pix em seu nome, o console não pode ser publicado.</p>
-                  </div>
-                )}
-              </div>
+                  {showPixForm && (
+                    <fieldset disabled={readOnly} className="owner-readonly-fieldset">
+                      <PayoutForm
+                        actionsClassName={styles.actions}
+                        suppressSuccessNotice={willCollapsePixForm}
+                        onCancel={hasPix ? () => setEditingPix(false) : undefined}
+                        onError={() => setOpenCard('pix')}
+                        onSaved={() => {
+                          setEditingPix(false);
+                          if (willCollapsePixForm) toast('ok', 'Chave Pix salva.', 'pix-saved');
+                          void destinationApi.reload();
+                          if (shouldFetchStreamerPix) void streamerPixApi.reload();
+                          if (isDual) notifyStreamerAccessChanged();
+                        }}
+                      />
+                    </fieldset>
+                  )}
 
-              {showPixForm && !pixError && (
-                <fieldset disabled={readOnly} className="owner-readonly-fieldset">
-                  <PayoutForm
-                    suppressSuccessNotice={willCollapsePixForm}
-                    onError={() => setOpenCard('pix')}
-                    onSaved={() => {
-                      setEditingPix(false);
-                      if (willCollapsePixForm) toast('ok', 'Chave Pix salva.', 'pix-saved');
-                      void destinationApi.reload();
-                      if (shouldFetchStreamerPix) void streamerPixApi.reload();
-                      if (isDual) notifyStreamerAccessChanged();
-                    }}
-                  />
-                </fieldset>
+                  {!readOnly && hasPix && !editingPix && (
+                    <div className={styles.actions}>
+                      <button type="button" className="btn" onClick={() => setEditingPix(true)}>
+                        Alterar chave Pix
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
-
-              <div className={styles.footer}>
-                {!pixError && hasPix && canToggle && (
-                  <div className={`${styles.actions} ${styles.actionsCentered}`}>
-                    <button type="button" className="btn" aria-expanded={editingPix} onClick={() => setEditingPix((v) => !v)}>
-                      {editingPix ? 'Fechar edição' : 'Alterar chave Pix'}
-                    </button>
-                  </div>
-                )}
-              </div>
             </AccordionCard>
           )}
 
@@ -1034,20 +1035,7 @@ export function PayoutSetup({
         </div>
       )}
 
-      {isStreamerOnly && destinationsAlert}
-
-      {showPayoutsMovedNotice && (
-        <Alert inline kind="info">
-          <span>
-            Seus repasses ficam no fim do <b>Resumo</b>, na grade{' '}
-            <b>{isDual ? 'Meus repasses' : 'Meus repasses do aluguel'}</b>
-            {isDual ? ' (uma grade para o aluguel e outra para os cupons).' : '.'}{' '}
-            {onGoSummary && (
-              <button type="button" className={styles.inlineAction} onClick={onGoSummary}>Ir para o Resumo</button>
-            )}
-          </span>
-        </Alert>
-      )}
+      {destinationsAlert}
 
       {keepSamePixDialogMounted && streamerPixState && (
         <SamePixDialog

@@ -2,7 +2,7 @@
 
 import { BadgeCheck, CalendarCheck, Info, Landmark } from 'lucide-react';
 import Link from 'next/link';
-import { Fragment, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BusyButton } from '@/components/busy/Busy';
 import { useActing } from '@/components/busy/useActing';
 import MfaDialog from '@/components/mfa/MfaDialog';
@@ -21,6 +21,43 @@ import {
 } from '@/lib/streamerPix.mjs';
 import { formatCountdown, RESEND_COOLDOWN_SECONDS } from '@/lib/stripeOnboarding.mjs';
 import { notifyStreamerAccessChanged } from '@/lib/useStreamerAccess';
+
+export type PixMetaRow = {
+  label: string;
+  Icon: typeof Landmark;
+  value: string;
+};
+
+/** Bloco visual padrão dos metadados da chave Pix (proprietário, streamer e perfil duplo). */
+export function PixDetailsBox({ rows }: { rows: PixMetaRow[] }) {
+  return (
+    <div className={`${styles.box} ${styles.details} ${styles.detailsWide}`}>
+      <dl>
+        {rows.map(({ label, value, Icon }) => (
+          <div key={label} className={styles.detailRow}>
+            <dt className={styles.detailTerm}>
+              <Icon size={15} className={styles.detailIcon} aria-hidden="true" />
+              <span>{label}</span>
+            </dt>
+            <dd className={styles.detailValue}>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+/** Aviso padrão de segurança da chave Pix (compartilhado entre aluguel e cupons). */
+export function PixSecurityBox() {
+  return (
+    <div className={styles.box}>
+      <h3><Info size={16} aria-hidden="true" />Segurança da chave Pix</h3>
+      <p>
+        Por segurança, depois de salva exibimos apenas a chave mascarada. O aviso de troca vai por e-mail para sua conta; se não reconhecer uma alteração, fale com o Suporte.
+      </p>
+    </div>
+  );
+}
 
 type StreamerPixPanelProps = {
   pixState: StreamerPixState;
@@ -240,7 +277,7 @@ export default function StreamerPixPanel({
     livePixProblem && pixKey.length >= selectedTypeMeta.placeholder.length ? livePixProblem : undefined
   );
   const returnPath = isDual ? '/proprietario#recebimento' : '/streamer#recebimento';
-  const metaRows = [
+  const metaRows: PixMetaRow[] = [
     {
       label: 'Chave',
       Icon: Landmark,
@@ -262,38 +299,9 @@ export default function StreamerPixPanel({
           : 'Os repasses das comissões dos seus cupons são feitos para a chave Pix cadastrada abaixo.'}
       </p>
 
-      {isDual ? (
-        <dl className={styles.pixMeta}>
-          {metaRows.map(({ label, value }) => (
-            <Fragment key={label}>
-              <dt>{label}</dt>
-              <dd className={label === 'Chave' ? styles.pixMasked : undefined}>{value}</dd>
-            </Fragment>
-          ))}
-        </dl>
-      ) : (
-        // Card 617: no portal do streamer, mesmas linhas com ícone dos dados do Stripe.
-        <div className={`${styles.box} ${styles.details} ${styles.detailsWide}`}>
-          <dl>
-            {metaRows.map(({ label, value, Icon }) => (
-              <div key={label} className={styles.detailRow}>
-                <dt className={styles.detailTerm}>
-                  <Icon size={15} className={styles.detailIcon} aria-hidden="true" />
-                  <span>{label}</span>
-                </dt>
-                <dd className={styles.detailValue}>{value}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      )}
+      <PixDetailsBox rows={metaRows} />
 
-      <div className={styles.box}>
-        <h3><Info size={16} aria-hidden="true" />Segurança da chave Pix</h3>
-        <p>
-          Por segurança, depois de salva exibimos apenas a chave mascarada. O aviso de troca vai por e-mail para sua conta; se não reconhecer uma alteração, fale com o Suporte.
-        </p>
-      </div>
+      <PixSecurityBox />
 
       {!readOnly && pixState.mfaState !== 'ready' && (
         <div className="stack">

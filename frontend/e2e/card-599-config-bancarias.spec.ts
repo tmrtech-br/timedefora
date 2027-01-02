@@ -174,11 +174,35 @@ test('Card 599: dual (chaves diferentes, aviso informativo, mesma chave respeita
   await expect(ownerBtn).toContainText('Chave: ••••09');
   await expect(streamerBtn).toContainText('Chave: ••••45 (CPF)');
   await expect(streamerBtn).not.toContainText('Mesma chave do aluguel');
-  await expect(page.getByText(/Você usa destinos diferentes: Pix do aluguel \(••••09\), Pix de cupons \(••••45\)/)).toBeVisible();
+  await expect(page.getByText(/Tudo pronto: chave Pix ativa/)).toHaveCount(0);
+  await expect(page.getByText(/Para publicar, mantenha uma chave Pix válida/)).toHaveCount(0);
+  await expect(page.getByText(/Seus repasses ficam no fim do Resumo/)).toHaveCount(0);
+  const diffNotice = page.getByText(/Você usa destinos diferentes: Pix do aluguel \(••••09\), Pix de cupons \(••••45\)/);
+  await expect(diffNotice).toBeVisible();
   await expect(page.getByText(/cada recebimento usa o seu próprio destino/i)).toBeVisible();
   await expect(sameBtn).toBeVisible();
-  const [sameBox, ownerBox] = [(await sameBtn.boundingBox())!, (await ownerBtn.boundingBox())!];
+  const extratoBtn = page.getByRole('button', { name: /^Extrato Stripe de teste/ });
+  const [sameBox, ownerBox, extratoBox, noticeBox] = [
+    (await sameBtn.boundingBox())!,
+    (await ownerBtn.boundingBox())!,
+    (await extratoBtn.boundingBox())!,
+    (await diffNotice.boundingBox())!,
+  ];
   expect(sameBox.y + sameBox.height).toBeLessThanOrEqual(ownerBox.y + 1);
+  expect(noticeBox.y).toBeGreaterThanOrEqual(extratoBox.y + extratoBox.height - 1);
+
+  // 1b) Os dois cartões Pix compartilham o mesmo layout (bloco de metadados com ícones + Segurança da chave Pix + Alterar chave Pix).
+  await ownerBtn.click();
+  const ownerPanel = page.locator('#pix-painel');
+  await expect(ownerPanel).toContainText('Segurança da chave Pix');
+  await expect(ownerPanel.locator('dt svg')).toHaveCount(3);
+  await expect(ownerPanel.getByRole('button', { name: 'Alterar chave Pix' })).toBeVisible();
+  await streamerBtn.click();
+  const streamerPanel = page.locator('#streamer-pix-painel');
+  await expect(streamerPanel).toContainText('Segurança da chave Pix');
+  await expect(streamerPanel.locator('dt svg')).toHaveCount(3);
+  await expect(streamerPanel.getByRole('button', { name: 'Alterar chave Pix' })).toBeVisible();
+  await streamerBtn.click();
 
   for (const [width, height] of [[1440, 900], [1280, 900], [390, 844]] as const) {
     await page.setViewportSize({ width, height });
