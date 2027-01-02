@@ -8,14 +8,17 @@ Ganchos dos pacotes seguintes: `register_portal_notice` (aviso visível no porta
 """
 from __future__ import annotations
 
+import logging
 from datetime import date, datetime
 
 from ..core import timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.errors import conflict, not_found, unprocessable
 from .payout_discount_rules import can_contest, contest_due, decision_due, next_status, plan
+from .streamer_review_deadline import BRASILIA
 from .settings_store import get_settings
 
+log = logging.getLogger('locaplay.payout_discounts')
 _BENEFICIARY = {'owner': 'owner_user_id', 'streamer': 'streamer_id'}
 _MINE = '''(d.owner_user_id=%(user)s
     or d.streamer_id in (select id from streamers where user_id=%(user)s))'''
@@ -70,28 +73,39 @@ def _blocked(conn, reservation_id) -> bool:
             or bool(facts['pending_cancel']) or facts['replacement'] in ('awaiting', 'undelivered'))
 
 
-def _status_now(conn, item: dict, now: datetime) -> str:
-    blocked = item['status'] == 'contested' and _blocked(conn, item['reservation_id'])
-    return next_status(item, now, blocked=blocked)
+def _advance(conn, item: dict, now: datetime) -> tuple[dict, list]:
+    """O que os prazos já determinam, sem gravar: item resultante e passos [(colunas, evento)].
+    É a única regra de transição: a prévia e o registro do repasse passam por ela."""
+    steps = []
 
+    def step(values, event=None):
+        nonlocal item
+        item = {**item, **values}
+        steps.append((values, event))
 
-def _refresh(conn, item: dict) -> dict:
-    """Aplica o que os prazos já determinam. Chamar com a pessoa travada e a linha bloqueada."""
-    now = timeutil.now()
-    if item['status'] == 'pending_notice':
+    if item['status'] == 'pending_notice' and item['portal_visible_at'] and item['email_sent_at']:
         due = contest_due(item['portal_visible_at'], item['email_sent_at'], _holidays(conn))
         if due:
-            item = _set(conn, item, status='open', contest_due=due)
-            _event(conn, item['id'], 'opened')
+            step({'status': 'open', 'contest_due': due}, 'opened')
     elif item['status'] == 'contested' and item['decision_due'] is None:
         due = decision_due(item['contested_at'], _holidays(conn))
         if due:
-            item = _set(conn, item, decision_due=due)
-    status = _status_now(conn, item, now)
+            step({'decision_due': due})
+    blocked = item['status'] == 'contested' and _blocked(conn, item['reservation_id'])
+    status = next_status(item, now, blocked=blocked)
     if status != item['status']:
-        item = _set(conn, item, status=status)
-        _event(conn, item['id'], status)
-    return item
+        step({'status': status}, status)
+    return item, steps
+
+
+def _refresh(conn, item: dict, now: datetime | None = None) -> dict:
+    """Grava as transições vencidas. Chamar com a pessoa travada e a linha bloqueada."""
+    result, steps = _advance(conn, item, now or timeutil.now())
+    for values, event in steps:
+        _set(conn, item, **values)
+        if event:
+            _event(conn, item['id'], event)
+    return result
 
 
 def _locked(conn, item_id) -> dict:
@@ -110,27 +124,52 @@ def _items(conn, kind: str, beneficiary_id, *, for_update: bool = False) -> list
                 (beneficiary_id,))
 
 
-def _source_belongs(conn, source_type: str, source_id, chain: list) -> bool:
+def _source(conn, source_type: str, source_id, chain: list) -> dict | None:
+    """Quando o fato aconteceu e a que pagamento ou incidente se refere. None: não é desta venda."""
     queries = {
-        'refund': '''select 1 from refunds rf join payments p on p.id=rf.payment_id
-            where rf.id=%s and rf.status='completed' and not p.is_duplicate and p.reservation_id=any(%s)''',
-        'payment_reversal': '''select 1 from payments p where p.id=%s and not p.is_duplicate
-            and p.status in ('refunded','charged_back') and p.reservation_id=any(%s)''',
-        'incident': 'select 1 from service_incidents i where i.id=%s and i.reservation_id=any(%s)',
+        'refund': """select rf.completed_at at, rf.payment_id, rf.incident_id from refunds rf
+            join payments p on p.id=rf.payment_id
+            where rf.id=%s and rf.status='completed' and not p.is_duplicate and p.reservation_id=any(%s)""",
+        'payment_reversal': """select (select min(e.created_at) from payment_events e where e.payment_id=p.id
+                and e.to_status in ('refunded','charged_back') and coalesce(e.details->>'ignored','')<>'true') at,
+              p.id payment_id, null::uuid incident_id
+            from payments p where p.id=%s and not p.is_duplicate
+              and p.status in ('refunded','charged_back') and p.reservation_id=any(%s)""",
+        'incident': """select i.resolved_at at, null::uuid payment_id, i.id incident_id
+            from service_incidents i where i.id=%s and i.reservation_id=any(%s)""",
     }
-    return source_type in queries and bool(one(conn, queries[source_type], (source_id, chain)))
+    found = one(conn, queries[source_type], (source_id, chain)) if source_type in queries else None
+    return found if found and found['at'] else None
 
 
-def _paid_cents(conn, kind: str, beneficiary_id, chain: list) -> int:
-    """Quanto a pessoa já recebeu por esta venda (bruto)."""
+def _same_fact(conn, column: str, beneficiary_id, source_type: str, source: dict) -> bool:
+    """O mesmo dinheiro por outro caminho: estorno x reversão do pagamento, ou estorno x incidente."""
+    return bool(one(conn, f"""select 1 from payout_discounts d where d.{column}=%(who)s and d.status<>'released'
+        and ((%(type)s='refund' and d.source_type='payment_reversal' and d.source_id=%(payment)s)
+          or (%(type)s='refund' and d.source_type='incident' and d.source_id=%(incident)s)
+          or (%(type)s='payment_reversal' and d.source_type='refund'
+              and d.source_id in (select id from refunds where payment_id=%(payment)s))
+          or (%(type)s='incident' and d.source_type='refund'
+              and d.source_id in (select id from refunds where incident_id=%(incident)s)))
+        limit 1""", {'who': beneficiary_id, 'type': source_type, 'payment': source['payment_id'],
+                     'incident': source['incident_id']}))
+
+
+def _paid(conn, kind: str, beneficiary_id, chain: list) -> dict:
+    """Quanto a pessoa já recebeu por esta venda (bruto) e quando foi o primeiro Pix. Teste não conta."""
+    from .owner_payouts import TEST_ONLY_SETTLEMENT
+
     if kind == 'owner':
-        sql = '''select coalesce(sum(p.amount_cents + p.discount_cents),0) n from owner_payouts p
-            join owner_settlements st on st.id=p.settlement_id
-            where p.owner_user_id=%s and st.reservation_id=any(%s) and p.status='paid' '''
+        sql = f"""select coalesce(sum(p.amount_cents + p.discount_cents),0) cents, min(p.paid_at) at
+            from owner_payouts p join owner_settlements st on st.id=p.settlement_id
+            where p.owner_user_id=%s and st.reservation_id=any(%s) and p.status='paid'
+              and not {TEST_ONLY_SETTLEMENT}"""
     else:
-        sql = '''select coalesce(sum(amount_cents),0) n from streamer_commissions
-            where streamer_id=%s and reservation_id=any(%s) and status='paid' '''
-    return one(conn, sql, (beneficiary_id, chain))['n']
+        sql = f"""select coalesce(sum(st.amount_cents),0) cents, min(sp.created_at) at
+            from streamer_commissions st join streamer_payouts sp on sp.id=st.payout_id
+            where st.streamer_id=%s and st.reservation_id=any(%s) and st.status='paid'
+              and not {TEST_ONLY_SETTLEMENT}"""
+    return one(conn, sql, (beneficiary_id, chain))
 
 
 def create(conn, *, beneficiary_kind: str, beneficiary_id, reservation_id, source_type: str, source_id,
@@ -144,9 +183,12 @@ def create(conn, *, beneficiary_kind: str, beneficiary_id, reservation_id, sourc
     if not 5 <= len(reason) <= 500:
         raise unprocessable('validation_error', 'Descreva o motivo em 5 a 500 caracteres.')
     column = _BENEFICIARY[beneficiary_kind]
-    lock(conn, beneficiary_kind, beneficiary_id)
     chain = _sale(conn, reservation_id)
-    if not _source_belongs(conn, source_type, source_id, chain):
+    # Mesma ordem do repasse: a reserva antes da pessoa.
+    conn.execute('select id from reservations where id=any(%s) order by id for key share', (chain,))
+    lock(conn, beneficiary_kind, beneficiary_id)
+    source = _source(conn, source_type, source_id, chain)
+    if not source:
         raise unprocessable('invalid_source', 'O evento informado não pertence a esta venda ou não está concluído.')
     existing = one(conn, f'''select * from payout_discounts where {column}=%s and source_type=%s and source_id=%s
                              and status<>'released' ''', (beneficiary_id, source_type, source_id))
@@ -154,16 +196,20 @@ def create(conn, *, beneficiary_kind: str, beneficiary_id, reservation_id, sourc
         if existing['amount_cents'] != amount_cents or existing['reservation_id'] not in chain:
             raise conflict('discount_conflict', 'Este evento já tem um desconto com outros dados.')
         return existing, False
-    paid = _paid_cents(conn, beneficiary_kind, beneficiary_id, chain)
-    if not paid:
+    if _same_fact(conn, column, beneficiary_id, source_type, source):
+        raise conflict('discount_conflict', 'Este fato já tem um desconto lançado por outro registro.')
+    paid = _paid(conn, beneficiary_kind, beneficiary_id, chain)
+    if not paid['cents']:
         raise conflict('sale_not_paid', 'Não há repasse pago desta venda para esta pessoa.')
+    if source['at'] <= paid['at']:
+        raise conflict('event_before_payment', 'O evento é anterior ao Pix desta venda e já foi considerado nele.')
     used = one(conn, f'''select coalesce(sum(case status when 'released' then 0 when 'decided' then approved_cents
                                                    else amount_cents end),0) n
                          from payout_discounts where {column}=%s and reservation_id=any(%s)''',
                (beneficiary_id, chain))['n']
-    if amount_cents > paid - used:
+    if amount_cents > paid['cents'] - used:
         raise conflict('amount_exceeds_paid', 'O valor passa do que ainda pode ser descontado desta venda.',
-                       available_cents=max(0, paid - used))
+                       available_cents=max(0, paid['cents'] - used))
     item = insert(conn, 'payout_discounts', {
         'beneficiary_kind': beneficiary_kind, column: beneficiary_id, 'reservation_id': reservation_id,
         'source_type': source_type, 'source_id': source_id, 'reason': reason, 'amount_cents': amount_cents,
@@ -207,7 +253,7 @@ def contest(conn, item_id, *, user_id, text: str) -> dict:
     now = timeutil.now()
     if not can_contest(item, now):
         raise conflict('contest_window_closed', 'O prazo para contestar este desconto terminou.')
-    item = _set(conn, item, status='contested', contested_at=now, contest_text=text,
+    item = _set(conn, item, status='contested', contested_at=now, contested_by=user_id, contest_text=text,
                 decision_due=decision_due(now, _holidays(conn)))
     _event(conn, item['id'], 'contested', actor=user_id)
     audit_event(conn, 'payment.payout_discount_contested', 'payout_discounts', item['id'])
@@ -237,20 +283,23 @@ def decide(conn, item_id, *, approved_cents: int, note: str, by_user) -> dict:
 def preview(conn, kind: str, beneficiary_id, gross_cents: int) -> int:
     """Quanto o próximo repasse reteria (negativo: devolveria), sem gravar nada."""
     now = timeutil.now()
-    items = [{**i, 'status': _status_now(conn, i, now)} for i in _items(conn, kind, beneficiary_id)]
+    items = [_advance(conn, i, now)[0] for i in _items(conn, kind, beneficiary_id)]
     return sum(cents for _, cents in plan(items, gross_cents))
 
 
-def apply(conn, kind: str, beneficiary_id, gross_cents: int, *, owner_payout_id=None,
-          streamer_payout_id=None) -> int:
-    """Registra no repasse o que foi retido ou devolvido e devolve o total (líquido = bruto - total).
-    Chamar na mesma transação que marca o repasse como pago."""
+def prepare(conn, kind: str, beneficiary_id, gross_cents: int) -> list[tuple]:
+    """Movimentos deste repasse, com a pessoa travada até o fim da transação. Quem confere o líquido e quem
+    grava usam esta mesma lista: líquido = bruto - soma. Registrar com `record` na mesma transação."""
     lock(conn, kind, beneficiary_id)
-    items = [_refresh(conn, i) for i in _items(conn, kind, beneficiary_id, for_update=True)]
-    applied = {i['id']: i['applied_cents'] for i in items}
-    moves = plan(items, gross_cents)
+    now = timeutil.now()
+    items = [_refresh(conn, i, now) for i in _items(conn, kind, beneficiary_id, for_update=True)]
+    return plan(items, gross_cents)
+
+
+def record(conn, moves: list[tuple], *, owner_payout_id=None, streamer_payout_id=None) -> int:
+    """Grava os movimentos de `prepare` e devolve o total."""
     for item_id, cents in moves:
-        conn.execute('update payout_discounts set applied_cents=%s where id=%s', (applied[item_id] + cents, item_id))
+        conn.execute('update payout_discounts set applied_cents=applied_cents+%s where id=%s', (cents, item_id))
         _event(conn, item_id, 'applied' if cents > 0 else 'returned', cents=abs(cents),
                owner_payout_id=owner_payout_id, streamer_payout_id=streamer_payout_id)
         audit_event(conn, 'payment.payout_discount_applied', 'payout_discounts', item_id,
@@ -258,34 +307,57 @@ def apply(conn, kind: str, beneficiary_id, gross_cents: int, *, owner_payout_id=
     return sum(cents for _, cents in moves)
 
 
-def advance_due(limit: int = 500) -> int:
+def apply(conn, kind: str, beneficiary_id, gross_cents: int) -> int:
+    return record(conn, prepare(conn, kind, beneficiary_id, gross_cents))
+
+
+def advance_due() -> int:
     """Job: confirma o que não foi contestado e libera o que passou do prazo de decisão. Repetível."""
+    today = timeutil.now().astimezone(BRASILIA).date()
     with tx() as conn:
-        ids = [r['id'] for r in all_(conn, '''select id from payout_discounts
-            where status in ('pending_notice','open','contested') and portal_visible_at is not null
-            order by created_at limit %s''', (limit,))]
+        # Só o que pode mudar: item parado no prazo não ocupa a vez dos outros.
+        ids = [r['id'] for r in all_(conn, """select id from payout_discounts
+            where portal_visible_at is not null and (
+                  (status='pending_notice' and email_sent_at is not null)
+               or (status='open' and contest_due < %s)
+               or (status='contested' and (decision_due is null or decision_due < %s)))
+            order by created_at""", (today, today))]
     changed = 0
     for item_id in ids:
-        with tx() as conn:       # uma transação por item: uma falha não segura os demais
-            item = _locked(conn, item_id)
-            changed += _refresh(conn, item)['status'] != item['status']
+        try:
+            with tx() as conn:       # uma transação por item: uma falha não segura os demais
+                item = _locked(conn, item_id)
+                changed += _refresh(conn, item)['status'] != item['status']
+        except Exception:
+            log.exception('Falha ao atualizar o prazo do desconto %s', item_id)
     return changed
 
 
+def pending_for_deletion(conn, user_id, streamer_ids: list) -> bool:
+    """Contestação aberta ou valor retido que ainda volta à pessoa: a conta não pode ser excluída."""
+    return bool(one(conn, """select 1 from payout_discounts d
+        where (d.owner_user_id=%s or d.streamer_id=any(%s))
+          and (d.status='contested' or d.applied_cents > case d.status
+               when 'confirmed' then d.amount_cents when 'decided' then d.approved_cents else 0 end)
+        limit 1""", (user_id, streamer_ids)))
+
+
 _PUBLIC = '''d.id, d.beneficiary_kind, d.reservation_id, r.code reservation_code, d.reason, d.amount_cents,
-    d.status, d.approved_cents, d.applied_cents, d.contest_due, d.contested_at, d.contest_text, d.decision_due,
+    d.status, d.approved_cents, d.applied_cents, d.contest_due, d.contested_at, d.decision_due,
     d.decided_at, d.decision_text, d.portal_visible_at, d.created_at'''
 
 
 def mine(conn, user_id) -> list[dict]:
     """O que a própria pessoa vê: só descontos já avisados no portal."""
-    return all_(conn, f'''select {_PUBLIC} from payout_discounts d join reservations r on r.id=d.reservation_id
+    return all_(conn, f'''select {_PUBLIC},
+            case when d.contested_by=%(user)s then d.contest_text end contest_text
+        from payout_discounts d join reservations r on r.id=d.reservation_id
         where d.portal_visible_at is not null and {_MINE} order by d.created_at desc limit 200''', {'user': user_id})
 
 
 def listing(conn) -> list[dict]:
     return all_(conn, f'''select {_PUBLIC}, d.owner_user_id, d.streamer_id, d.source_type, d.source_id,
-               d.email_sent_at, d.created_by, d.decided_by
+               d.email_sent_at, d.contest_text, d.created_by, d.decided_by
         from payout_discounts d join reservations r on r.id=d.reservation_id
         order by d.created_at desc limit 500''')
 
@@ -293,11 +365,12 @@ def listing(conn) -> list[dict]:
 def export_for_user(conn, user_id) -> list[dict]:
     """Portabilidade (LGPD): os descontos da própria pessoa, sem dados da equipe."""
     return all_(conn, f'''select d.reason, d.amount_cents, d.status, d.approved_cents, d.applied_cents,
-        d.contest_text, d.decision_text, d.created_at from payout_discounts d where {_MINE}
+        case when d.contested_by=%(user)s then d.contest_text end contest_text, d.decision_text, d.created_at
+        from payout_discounts d where {_MINE}
         order by d.created_at''', {'user': user_id})
 
 
 def scrub_user(conn, user_id) -> None:
     """Exclusão de conta: apaga o texto livre da pessoa; valores e histórico ficam (obrigação financeira)."""
-    conn.execute(f'update payout_discounts d set contest_text=null where d.contest_text is not null and {_MINE}',
-                 {'user': user_id})
+    conn.execute('update payout_discounts set contest_text=null where contest_text is not null and contested_by=%s',
+                 (user_id,))

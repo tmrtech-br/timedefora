@@ -19,6 +19,7 @@ create table public.payout_discounts (
   email_sent_at timestamptz,
   contest_due date,
   contested_at timestamptz,
+  contested_by uuid references public.users(id) on delete restrict,
   contest_text text check (length(contest_text) <= 500),
   decision_due date,
   decided_at timestamptz,
@@ -78,7 +79,16 @@ begin
      or (old.portal_visible_at is not null and new.portal_visible_at is distinct from old.portal_visible_at)
      or (old.email_sent_at is not null and new.email_sent_at is distinct from old.email_sent_at)
      or (old.contested_at is not null and new.contested_at is distinct from old.contested_at)
-     or (old.decided_at is not null and new.decided_at is distinct from old.decided_at) then
+     or (old.decided_at is not null and new.decided_at is distinct from old.decided_at)
+     or (old.contested_by is not null and new.contested_by is distinct from old.contested_by)
+     or (old.decided_by is not null and new.decided_by is distinct from old.decided_by)
+     or (old.decision_text is not null and new.decision_text is distinct from old.decision_text)
+     or (old.approved_cents is not null and new.approved_cents is distinct from old.approved_cents)
+     or (old.contest_due is not null and new.contest_due is distinct from old.contest_due)
+     or (old.decision_due is not null and new.decision_due is distinct from old.decision_due)
+     -- o texto da contestação só pode ser apagado (exclusão de conta), nunca reescrito
+     or (old.contested_at is not null and new.contest_text is not null
+         and new.contest_text is distinct from old.contest_text) then
     raise exception 'Dados originais do desconto são imutáveis' using errcode = '23514';
   end if;
   return new;

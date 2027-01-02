@@ -162,6 +162,9 @@ def impediments(conn, user_id: str) -> list[dict]:
         out.append({'code': 'streamer_commissions', 'message':
                     f"Há comissão de streamer ainda não paga: {timeutil.money(due['eligible'])} a receber e "
                     f"{timeutil.money(due['held'])} retido para análise. Fale com o suporte."})
+    if payout_discounts.pending_for_deletion(conn, user_id, mine):   # card 661
+        out.append({'code': 'payout_discounts', 'message':
+                    'Há desconto de repasse em contestação ou valor retido a devolver. Fale com o suporte.'})
     # Venda com o cupom ainda não jogada: a comissão só é apurada depois e nasceria para a conta excluída.
     if one(conn, f'''with recursive sale as (
             select cr.reservation_id root, cr.reservation_id id from coupon_redemptions cr

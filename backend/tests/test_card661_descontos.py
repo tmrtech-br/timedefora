@@ -7,20 +7,27 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from app import worker
+from app.core import timeutil
 from app.core.db import all_, one, tx
 from app.core.errors import AppError
-from app.services import payout_discounts
+from app.services import account_deletion, payout_discounts
 
 from conftest import admin_api, at, login, make_user, pay, reserve
 from test_card499_streamers import _buy, _commission, _payment, _play, _setup
 from test_repasses import _console_do_dono, _real_sale
 
 
-def _calendar():
+def _calendar(days=('2026-12-25', '2027-01-01')):
     with tx() as conn:
         conn.execute('''insert into global_settings(key,value) values ('streamer_review_holidays',%s)
-                        on conflict (key) do update set value=excluded.value''',
-                     (Jsonb(['2026-12-25', '2027-01-01']),))
+                        on conflict (key) do update set value=excluded.value''', (Jsonb(list(days)),))
+
+
+def _reversal(payment_id, status='charged_back'):
+    with tx() as conn:
+        conn.execute('update payments set status=%s where id=%s', (status, payment_id))
+        conn.execute('''insert into payment_events(payment_id, from_status, to_status, source, created_at)
+            values (%s,'approved',%s,'webhook',%s)''', (payment_id, status, timeutil.now()))
 
 
 def _sale(world, freeze, player, minute):
@@ -35,11 +42,12 @@ def _sale(world, freeze, player, minute):
     return rid
 
 
-def _refund(rid, cents):
+def _refund(rid, cents, completed_at=None):
     with tx() as conn:
         payment = one(conn, 'select id from payments where reservation_id=%s', (rid,))
-        return str(one(conn, '''insert into refunds(payment_id, reservation_id, amount_cents, status, reason)
-            values (%s,%s,%s,'completed','teste 661') returning id''', (payment['id'], rid, cents))['id'])
+        return str(one(conn, '''insert into refunds(payment_id, reservation_id, amount_cents, status, reason, completed_at)
+            values (%s,%s,%s,'completed','teste 661',%s) returning id''',
+                       (payment['id'], rid, cents, completed_at or timeutil.now()))['id'])
 
 
 def _payout(rid):
@@ -69,6 +77,7 @@ def _scenario(world, freeze):
     admin, _ = admin_api('chefe661')
     assert _mark_paid(admin, _payout(first)).status_code == 200
     _calendar()
+    freeze(at(9, 9, 1))                                              # o estorno acontece depois do Pix
     refund_id = _refund(first, 1000)
     return owner, admin, first, second, refund_id
 
@@ -215,7 +224,8 @@ def test_historico_e_item_nao_sao_alterados(world, freeze):
                 conn.execute(sql, (item_id,))
 
 
-def test_comissao_do_streamer_desconta_no_pix(world, freeze):
+def _streamer_paid(world, freeze):
+    """Comissão da primeira venda já paga por Pix."""
     admin, streamer = _setup(world, freeze)
     player, first, _ = _buy(world, freeze)
     _play(freeze, player, first)
@@ -228,25 +238,40 @@ def test_comissao_do_streamer_desconta_no_pix(world, freeze):
     assert admin.post(url, json=body).status_code == 201
     assert _commission(first)['status'] == 'paid'
     _calendar()
-    with tx() as conn:
-        conn.execute("update payments set status='charged_back' where id=%s", (_payment(first)['id'],))
-    r = admin.post('/admin/payout-discounts', json={
-        'beneficiary_kind': 'streamer', 'beneficiary_id': streamer['id'], 'reservation_id': first,
-        'source_type': 'payment_reversal', 'source_id': str(_payment(first)['id']), 'amount_cents': 300,
-        'reason': 'Pagamento contestado depois do Pix'})
-    assert r.status_code == 201, r.text
-    _notify(r.json()['id'])
+    freeze(at(9, 9, 1))
+    return admin, streamer, first, url, body
 
+
+def _second_streamer_sale(world, freeze):
     freeze(at(2, 8, 20))
-    second_player = login(make_user('outro661'))
-    second = reserve(second_player, world, 10, coupon_code='FULANA10').json()['id']
-    assert pay(second_player, second).status_code == 200
+    player = login(make_user('outro661'))
+    second = reserve(player, world, 10, coupon_code='FULANA10').json()['id']
+    assert pay(player, second).status_code == 200
     _real_sale(second)
     worker.tick()
-    joined = second_player.post(f'/reservations/{second}/join', json={'input_device': 'gamepad'}).json()
+    joined = player.post(f'/reservations/{second}/join', json={'input_device': 'gamepad'}).json()
     freeze(at(2, 8, 25))
-    assert second_player.post(f"/sessions/{joined['session_id']}/end").status_code == 200
+    assert player.post(f"/sessions/{joined['session_id']}/end").status_code == 200
     freeze(at(17, 9, 0))
+    return second
+
+
+def _streamer_item(admin, streamer, rid, source_type, source_id, cents):
+    r = admin.post('/admin/payout-discounts', json={
+        'beneficiary_kind': 'streamer', 'beneficiary_id': streamer['id'], 'reservation_id': rid,
+        'source_type': source_type, 'source_id': source_id, 'amount_cents': cents,
+        'reason': 'Venda estornada depois do Pix'})
+    assert r.status_code == 201, r.text
+    return r.json()['id']
+
+
+def test_comissao_do_streamer_desconta_no_pix(world, freeze):
+    admin, streamer, first, url, body = _streamer_paid(world, freeze)
+    payment_id = _payment(first)['id']
+    _reversal(payment_id)
+    _notify(_streamer_item(admin, streamer, first, 'payment_reversal', str(payment_id), 300))
+
+    second = _second_streamer_sale(world, freeze)
     admin, _ = admin_api('chefe661t')
     gross = admin.post(url, json={**body, 'idempotency_key': 'pix-661-b'})
     assert gross.status_code == 409 and gross.json()['current_amount_cents'] == 0, gross.text
@@ -254,3 +279,119 @@ def test_comissao_do_streamer_desconta_no_pix(world, freeze):
     assert zero.status_code == 201, zero.text
     assert (zero.json()['payout']['amount_cents'], zero.json()['payout']['discount_cents']) == (0, 300)
     assert _commission(second)['status'] == 'paid'
+
+
+def test_devolucao_e_retencao_que_se_anulam_sao_registradas(world, freeze):
+    admin, streamer, first, url, body = _streamer_paid(world, freeze)
+    returned = _streamer_item(admin, streamer, first, 'refund', _refund(first, 100), 100)
+    charged = _streamer_item(admin, streamer, first, 'refund', _refund(first, 101), 100)
+    with tx() as conn:
+        conn.execute("update payout_discounts set status='released', applied_cents=100 where id=%s", (returned,))
+        conn.execute("update payout_discounts set status='confirmed' where id=%s", (charged,))
+    _second_streamer_sale(world, freeze)
+    admin, _ = admin_api('chefe661u')
+    r = admin.post(url, json={**body, 'idempotency_key': 'pix-661-c'})
+    assert r.status_code == 201, r.text
+    assert (_item(returned)['applied_cents'], _item(charged)['applied_cents']) == (0, 100)
+    with tx() as conn:
+        assert one(conn, '''select count(*) n from payout_discount_events
+            where streamer_payout_id=%s''', (r.json()['payout']['id'],))['n'] == 2
+
+
+def test_o_liquido_conferido_e_o_mesmo_que_e_gravado(world, freeze):
+    """Aviso completo antes de o calendário existir: a conferência já enxerga o prazo que o registro enxerga."""
+    owner, admin, first, second, refund_id = _scenario(world, freeze)
+    item_id = _create(admin, owner, first, refund_id, 200).json()['id']
+    _calendar(days=())
+    _notify(item_id)
+    assert _item(item_id)['status'] == 'pending_notice'
+    _calendar()
+    freeze(at(17, 9, 0))
+    admin, _ = admin_api('chefe661c')
+    payout = _payout(second)
+    blocked = _mark_paid(admin, payout)
+    assert blocked.status_code == 409 and blocked.json()['current_net_cents'] == payout['amount_cents'] - 200, blocked.text
+    assert _mark_paid(admin, payout, expected_net_cents=payout['amount_cents'] - 200).status_code == 200
+    after = _payout(second)
+    assert (after['amount_cents'], after['discount_cents']) == (payout['amount_cents'] - 200, 200)
+    assert _item(item_id)['applied_cents'] == 200
+
+
+def test_evento_anterior_ao_pix_ou_repetido_por_outro_registro_e_recusado(world, freeze):
+    owner, admin, first, _, refund_id = _scenario(world, freeze)
+    old = _refund(first, 1, completed_at=at(9, 8, 0))                 # já entrou no valor do Pix
+    assert _create(admin, owner, first, old, 1).json()['code'] == 'event_before_payment'
+    assert _create(admin, owner, first, refund_id, 100).status_code == 201
+    payment_id = _payment(first)['id']
+    _reversal(payment_id, 'refunded')
+    again = admin.post('/admin/payout-discounts', json={
+        'beneficiary_kind': 'owner', 'beneficiary_id': str(owner['id']), 'reservation_id': first,
+        'source_type': 'payment_reversal', 'source_id': str(payment_id), 'amount_cents': 100,
+        'reason': 'Mesmo estorno por outro registro'})
+    assert again.json()['code'] == 'discount_conflict', again.text
+
+
+def test_falha_em_um_item_nao_para_o_job_de_prazos(world, freeze, monkeypatch):
+    owner, admin, first, _, refund_id = _scenario(world, freeze)
+    broken = _create(admin, owner, first, refund_id, 100).json()['id']
+    healthy = _create(admin, owner, first, _refund(first, 1), 100).json()['id']
+    _notify(broken)
+    _notify(healthy)
+    original = payout_discounts._refresh
+
+    def fail_one(conn, item, now=None):
+        if str(item['id']) == broken:
+            raise RuntimeError('falha simulada')
+        return original(conn, item, now)
+
+    monkeypatch.setattr(payout_discounts, '_refresh', fail_one)
+    freeze(at(17, 9, 0))
+    assert payout_discounts.advance_due() == 1
+    assert (_item(broken)['status'], _item(healthy)['status']) == ('open', 'confirmed')
+
+
+def test_exclusao_de_conta_espera_contestacao_e_valor_retido(world, freeze):
+    owner, admin, first, _, refund_id = _scenario(world, freeze)
+    item_id = _create(admin, owner, first, refund_id, 200).json()['id']
+    _notify(item_id)
+
+    def blocked():
+        with tx() as conn:
+            return 'payout_discounts' in {i['code'] for i in account_deletion.impediments(conn, str(owner['id']))}
+
+    assert not blocked()                                             # ainda sem nada retido
+    with tx() as conn:
+        payout_discounts.contest(conn, item_id, user_id=str(owner['id']), text='discordo do valor')
+        payout_discounts.apply(conn, 'owner', str(owner['id']), 150)
+    assert blocked()
+    url = f'/admin/payout-discounts/{item_id}/decision'
+    assert admin.post(url, json={'approved_cents': 50, 'note': 'parcial'}).status_code == 200
+    assert blocked()                                                 # 100 ainda voltam à pessoa
+    with tx() as conn:
+        payout_discounts.apply(conn, 'owner', str(owner['id']), 0)
+    assert not blocked()
+
+
+def test_acesso_exportacao_e_protecao_das_tabelas(world, freeze):
+    owner, admin, first, _, refund_id = _scenario(world, freeze)
+    item_id = _create(admin, owner, first, refund_id, 100).json()['id']
+    _notify(item_id)
+    api = login(owner)
+    assert api.get('/admin/payout-discounts').status_code == 403
+    no_mfa = login(make_user('semmfa661', roles=('client', 'superadmin')))
+    assert no_mfa.get('/admin/payout-discounts').status_code == 403
+    assert api.post(f'/me/payout-discounts/{item_id}/contest', json={'text': 'discordo do valor'}).status_code == 200
+    exported = api.get('/me/export').json()['descontos_no_repasse']
+    assert [x['contest_text'] for x in exported] == ['discordo do valor']
+    assert admin.post(f'/admin/payout-discounts/{item_id}/decision',
+                      json={'approved_cents': 0, 'note': 'recusado'}).status_code == 200
+    for column in ('decision_text', 'contest_text'):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            with tx() as conn:
+                conn.execute(f"update payout_discounts set {column}='outro texto' where id=%s", (item_id,))
+    with tx() as conn:
+        payout_discounts.scrub_user(conn, str(owner['id']))
+        assert one(conn, 'select contest_text from payout_discounts where id=%s', (item_id,))['contest_text'] is None
+        rows = all_(conn, '''select relrowsecurity from pg_class where relnamespace='public'::regnamespace
+            and relname in ('payout_discounts','payout_discount_events')''')
+    assert [r['relrowsecurity'] for r in rows] == [True, True]

@@ -36,7 +36,8 @@ class DiscountIn(BaseModel):
 class DecisionIn(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     approved_cents: StrictInt = Field(ge=0, le=2_147_483_647)
-    note: str = Field(min_length=5, max_length=500)
+    note: str = Field(min_length=5, max_length=500,
+                      description='Aparece para a pessoa: não inclua dados pessoais de terceiros.')
 
 
 @router.get('/payout-discounts')

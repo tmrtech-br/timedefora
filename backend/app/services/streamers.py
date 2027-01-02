@@ -687,10 +687,8 @@ def pay(conn, streamer_id, *, expected_amount_cents: int, expected_pix_updated_a
     gross = sum(r['amount_cents'] for r in rows)
     test = any(r['is_test'] for r in rows)
     # Card 661: o Pix é o líquido; repasse de teste não consome desconto real.
-    discount = 0
-    if not test:
-        payout_discounts.lock(conn, 'streamer', streamer['id'])
-        discount = payout_discounts.preview(conn, 'streamer', streamer['id'], gross)
+    moves = [] if test else payout_discounts.prepare(conn, 'streamer', streamer['id'], gross)
+    discount = sum(cents for _, cents in moves)
     total = gross - discount
     if not gross and discount >= 0:
         raise conflict('nothing_to_pay', 'Não há comissão liberada para repasse.')
@@ -705,11 +703,11 @@ def pay(conn, streamer_id, *, expected_amount_cents: int, expected_pix_updated_a
         'streamer_id': streamer['id'], 'amount_cents': total, 'discount_cents': discount,
         'destination_masked': streamer['destination_masked'],
         'paid_on': paid_on, 'proof_url': proof_url, 'notes': notes, 'paid_by': by_user,
-        'idempotency_key': idempotency_key})
+        'idempotency_key': idempotency_key, 'created_at': timeutil.now()})
     conn.execute('''update streamer_commissions set status='paid', payout_id=%s, version=version+1
                     where id = any(%s)''', (payout['id'], [r['id'] for r in rows]))
-    if discount:
-        payout_discounts.apply(conn, 'streamer', streamer['id'], gross, streamer_payout_id=payout['id'])
+    # Devolução e retenção que se anulam também são registradas.
+    payout_discounts.record(conn, moves, streamer_payout_id=payout['id'])
     audit_event(conn, 'streamer.payout_paid', 'streamer_payouts', payout['id'],
                 details={'streamer_id': str(streamer['id']), 'amount_cents': total, 'commissions': len(rows),
                          **({'test': True} if test else {})})
