@@ -351,19 +351,117 @@
   margin: 0;
 }
 
+.agentCardsWrap {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.agentCardsHint {
+  margin: 0;
+}
+
+.agentCardsList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.agentCardsScrollable {
+  max-height: min(384px, 70dvh);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 2px 6px 2px 0;
+}
+
+.agentCard {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 12px 14px;
+  min-width: 0;
+}
+
+.agentCardHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.agentCardTitleGroup {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.agentCardHeadingRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.agentCardHeadingRow h3 {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.agentCardSummary {
+  margin: 0;
+  line-height: 1.35;
+}
+
+.agentCardActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.agentToggleBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.agentCardBody {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+
 .timelineLegend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 10px 12px; font-size: .78rem; color: var(--muted); }
 .timelineLegend i { display: inline-block; width: 12px; height: 12px; margin-right: 6px; border-radius: 3px; vertical-align: -1px; }
 .timelineDay { min-width: 0; }
 .timelineTrack { display: flex; height: 38px; overflow: hidden; gap: 2px; border-radius: 8px; }
-.timelineTrack span { min-width: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; white-space: nowrap; font-size: 12px; font-weight: 600; }
+.timelineTrack span { min-width: 0; display: block; line-height: 38px; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline: 5px; font-size: 12px; font-weight: 600; }
 .timelineFree { background: #1f9d58; color: #fff; }
 .timelineFull { background: #e2a52e; color: #1d1402; }
 .timelineExcess { background: #c8303f; color: #fff; }
 .timelineIdle { background: #3b3b48; color: #e4e2ee; }
 .timelineBands { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 6px 0 0; padding: 0; list-style: none; font-size: .78rem; }
 .timelineBands li { min-width: 0; overflow-wrap: anywhere; }
-.timelineFacts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0; }
+.timelineFacts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 0; }
 .timelineFacts div { min-width: 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg2); }
 .timelineFacts dt { font-size: .75rem; color: var(--muted); }
 .timelineFacts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
-@media (max-width: 760px) { .timelineFacts { grid-template-columns: repeat(2, minmax(0, 1fr)); } .timelineFacts div:last-child { grid-column: 1 / -1; } }
+@media (max-width: 760px) {
+  .timelineFacts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .agentCardsScrollable { max-height: min(670px, 70dvh); }
+  .agentCardHeader { align-items: flex-start; }
+  .agentCardActions { width: 100%; }
+  .timelineTrack span { padding-inline: 3px; }
+}

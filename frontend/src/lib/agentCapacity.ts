@@ -10,6 +10,49 @@ export function recommendedAgents(agents: { id: string; worst_free: number | nul
 
 export type OfferInterval = { starts_at: string; ends_at: string; consoles: string[] };
 export type OfferBand = { start: number; end: number; consoles: string[]; remaining: number; kind: 'idle' | 'free' | 'full' | 'excess' };
+export type OfferBandLabels = { track: string; title: string; detail: string };
+
+const HOUR_MS = 60 * 60 * 1000;
+
+/** Formata rótulos claros para cada faixa de oferta de vagas (não são reservas confirmadas). */
+export function formatOfferBand(band: OfferBand, capacity: number): OfferBandLabels {
+  const hours = (band.end - band.start) / HOUR_MS;
+  const compact = hours < 3;
+  const offeredCount = band.consoles.length;
+  const offeredWord = offeredCount === 1 ? 'console ofertado' : 'consoles ofertados';
+  const consolesSuffix = offeredCount > 0 ? ` (${offeredCount} ${offeredWord}: ${band.consoles.join(', ')})` : '';
+
+  if (band.kind === 'idle') {
+    const idleWord = band.remaining === 1 ? 'vaga ociosa' : 'vagas ociosas';
+    return {
+      track: compact ? String(band.remaining) : `Sem oferta (${band.remaining})`,
+      title: `Sem console ofertado (${band.remaining} ${idleWord})`,
+      detail: `sem console ofertado (${band.remaining} ${idleWord})`,
+    };
+  }
+  if (band.kind === 'excess') {
+    const over = -band.remaining;
+    return {
+      track: compact ? `+${over}` : `+${over} excesso`,
+      title: `Excesso de ${over} (${offeredCount}/${capacity} ${offeredWord})`,
+      detail: `excesso de ${over} (${offeredCount}/${capacity} ${offeredWord}: ${band.consoles.join(', ')})`,
+    };
+  }
+  if (band.kind === 'full') {
+    return {
+      track: compact ? '0' : 'Lotado',
+      title: `Lotado (${offeredCount}/${capacity} ${offeredWord})`,
+      detail: `lotado (${offeredCount}/${capacity} ${offeredWord}: ${band.consoles.join(', ')})`,
+    };
+  }
+  const freeWord = band.remaining === 1 ? 'vaga livre' : 'vagas livres';
+  const shortFreeWord = band.remaining === 1 ? 'livre' : 'livres';
+  return {
+    track: compact ? String(band.remaining) : `${band.remaining} ${shortFreeWord}`,
+    title: `${band.remaining} ${freeWord} (${offeredCount} ${offeredWord})`,
+    detail: `${band.remaining} ${freeWord}${consolesSuffix}`,
+  };
+}
 
 /** Intervalos omitidos pela API representam ausência de oferta, somente após a observação. */
 export function offerTimeline(intervals: OfferInterval[], capacity: number, start: number, end: number, observedFrom: number): OfferBand[] {
