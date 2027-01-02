@@ -42,3 +42,19 @@ export function useCooldown(seconds = NOTICE_COOLDOWN_SECONDS, active = true): n
 export function cooldownLabel(label: string, remaining: number): string {
   return remaining > 0 ? `${label} (${remaining} s)` : label;
 }
+
+/** Propriedades de acessibilidade (aria-live) para anunciar a contagem regressiva sem alterar o visual. */
+export const COOLDOWN_LIVE_PROPS = {
+  className: 'sr-only',
+  role: 'status',
+  'aria-live': 'polite',
+  'aria-atomic': true,
+} as const;
+
+/** Mensagem anunciada por leitores de tela durante a contagem regressiva e ao liberar o botão. */
+export function cooldownAnnouncement(label: string, remaining: number, ready = true): string {
+  if (remaining > 0) {
+    return `${label} disponível em ${remaining} ${remaining === 1 ? 'segundo' : 'segundos'}.`;
+  }
+  return ready ? `${label} disponível.` : 'Contagem regressiva concluída.';
+}

@@ -12,7 +12,7 @@ import AgentNotice from './AgentNotice';
 import PsnSecondaryAccountNotice from './PsnSecondaryAccountNotice';
 import { appLinkBlockReason } from './step2';
 import { withUnlinkHint } from '@/lib/psnRemoval';
-import { cooldownLabel, NOTICE_COOLDOWN_SECONDS, useCooldown } from '@/lib/useCooldown';
+import { COOLDOWN_LIVE_PROPS, cooldownAnnouncement, cooldownLabel, NOTICE_COOLDOWN_SECONDS, useCooldown } from '@/lib/useCooldown';
 import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 
 const PSN_STATUS: Record<string, string> = { pending: 'Login pendente', linked: 'Conectada', expired: 'Expirada', error: 'Com erro', disabled: 'Desativada' };
@@ -31,6 +31,7 @@ function NewPsnAccountForm({ wizard, label, setLabel, psnConsole, setPsnConsole,
     {!wizard && <Field label="Console PlayStation" help="Console em que esta conta PSN está logada.">
       <select required value={psnConsole} onChange={(e) => setPsnConsole(e.target.value)}>
         <option value="">Selecione</option>{playStations.map((c) => <option key={c.id} value={c.id}>{c.name} · {c.platform_code}</option>)}</select></Field>}
+    <span {...COOLDOWN_LIVE_PROPS}>{cooldownAnnouncement('Cadastrar conta PSN', remaining)}</span>
     <div className="row"><BusyButton shared busy={busy} busyLabel="Cadastrando…" type="submit" className="btn primary" disabled={busy || remaining > 0}>{cooldownLabel('Cadastrar conta PSN', remaining)}</BusyButton>
       {onSaveDraft && <button type="button" className="btn" onClick={onSaveDraft}>Salvar rascunho</button>}</div>
   </form>;

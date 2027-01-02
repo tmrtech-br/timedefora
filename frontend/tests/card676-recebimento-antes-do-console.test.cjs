@@ -31,7 +31,13 @@ function gate(pix, stripe, extra = {}) {
     react,
     './PayoutGate.module.css': { __esModule: true, default: {} },
     '@/lib/hooks': { useApi: (url) => ({ data: url === '/me/stripe-account' ? stripe : pix, loading: false, error: null, reload() {}, ...extra }) },
-    '@/lib/useCooldown': { NOTICE_COOLDOWN_SECONDS: 5, useCooldown: () => 0, cooldownLabel: (label) => label },
+    '@/lib/useCooldown': {
+      NOTICE_COOLDOWN_SECONDS: 5,
+      useCooldown: () => 0,
+      cooldownLabel: (label) => label,
+      cooldownAnnouncement: () => '',
+      COOLDOWN_LIVE_PROPS: { className: 'sr-only', role: 'status', 'aria-live': 'polite', 'aria-atomic': true },
+    },
   });
 }
 

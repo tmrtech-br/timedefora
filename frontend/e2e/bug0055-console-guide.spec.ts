@@ -143,7 +143,8 @@ test.describe('BUG-0055: confirmação do guia "Como deixar o console"', () => {
     await expect(confirmBtn).toBeDisabled();
 
     await toggle.check();
-    await expect(confirmBtn).toBeEnabled();
+    // Cooldown de 5 s ao abrir o guia torna o timeout padrão de 5 s justo.
+    await expect(confirmBtn).toBeEnabled({ timeout: 10_000 });
     await expect(detectBtn).toBeDisabled();
 
     await dialog.getByRole('button', { name: 'Fechar', exact: true }).click();

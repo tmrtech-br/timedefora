@@ -4,7 +4,7 @@ import { useId } from 'react';
 import { Landmark, TriangleAlert } from 'lucide-react';
 import { Alert, ModalShell } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
-import { cooldownLabel, NOTICE_COOLDOWN_SECONDS, useCooldown } from '@/lib/useCooldown';
+import { COOLDOWN_LIVE_PROPS, cooldownAnnouncement, cooldownLabel, NOTICE_COOLDOWN_SECONDS, useCooldown } from '@/lib/useCooldown';
 import styles from './PayoutGate.module.css';
 
 /** Card 676: console novo só com o recebimento configurado (o servidor recusa com `payout_setup_required`). */
@@ -64,6 +64,7 @@ export function PayoutModal({ missing, onClose, onAccept }: {
           </ul>
         </section>
       </div>
+      <span {...COOLDOWN_LIVE_PROPS}>{cooldownAnnouncement('Entendi', remaining)}</span>
       <div className={styles.foot}><button type="button" className="btn primary" disabled={remaining > 0} onClick={onAccept}>{cooldownLabel('Entendi', remaining)}</button></div>
     </div>
   </ModalShell>;
