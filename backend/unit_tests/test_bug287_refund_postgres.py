@@ -37,6 +37,8 @@ def financial(postgres, monkeypatch):
             scheduled_for timestamptz, updated_at timestamptz, last_error text,
             proof_url text, notes text);
         create table owner_payout_destinations (user_id uuid);
+        -- card 661: o repasse consulta os descontos da pessoa antes de pagar (aqui não há nenhum)
+        create table payout_discounts (id uuid, owner_user_id uuid, created_at timestamptz);
         create table global_settings (key text primary key, value jsonb);
         insert into global_settings values ('payments_real_since', '"2020-01-01T00:00:00Z"');
     ''')
