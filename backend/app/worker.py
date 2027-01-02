@@ -18,7 +18,7 @@ from .core.db import close_pool, get_pool, insert, tx
 from .core.db_egress import observed
 from .diagnostic_worker import DiagnosticWorker
 from .gamebridge import AdapterError, get_adapter
-from .services import agent_incidents, console_power, console_profiles, forced_end, maintenance, notifications, operational_leases, owner_payouts, payments, payout_deadline, preparation, retained_values, scheduling, sessions, streamer_applications, streamer_retention, streamer_terms, stripe_gateway, support_attachments
+from .services import agent_incidents, console_power, console_profiles, forced_end, maintenance, notifications, operational_leases, owner_payouts, payments, payout_deadline, preparation, retained_values, scheduling, sessions, streamer_applications, streamer_partnership, streamer_retention, streamer_terms, stripe_gateway, support_attachments
 from .services.consoles import console_ref
 from .services.settings_store import get_settings, use_worker_settings_cache
 from .services.console_reconnect import ConsoleStatusWorker, defer_time_up, lock_session
@@ -600,6 +600,7 @@ def tick() -> dict:
                 payout_deadline.notify_terms_rollout(conn)
     _step(out, 'payout_rule_notice', _payout_rule_notice)
     _step(out, 'streamer_terms_notice', streamer_retention.announce_adult_terms)
+    _step(out, 'streamer_partnership', streamer_partnership.run)   # card 666: pausa de 30 dias e aviso de saída
     _step(out, 'streamer_review_notices', streamer_review_notices.run)
     _step(out, 'streamer_review_auto', streamer_review_auto.run)
     _step(out, 'payout_discounts', payout_discounts.advance_due)   # card 661: prazos vencidos

@@ -22,7 +22,7 @@ _BUNDLE_DAYS = 30          # um aviso já cobre os valores que chegariam ao mesm
 _LINKS = {'streamer': '/streamer#retido', 'owner': '/proprietario#retido'}
 
 # Retenções da venda que o cadastro da pessoa não resolve: a plataforma precisa agir.
-_PLATFORM_HOLDS = {'sem_apuracao', 'apuracao_retida', 'donos_diferentes', 'estorno_pendente',
+_PLATFORM_HOLDS = {'parte_em_analise', 'sem_apuracao', 'apuracao_retida', 'donos_diferentes', 'estorno_pendente',
                    'venda_nao_cobre', 'transferencia_divergente'}
 
 _SENT = '''exists (select 1 from stripe_transfers t join payments tp on tp.id=t.payment_id

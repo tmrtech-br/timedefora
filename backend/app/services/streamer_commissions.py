@@ -16,6 +16,7 @@ from ..core.errors import conflict, not_found, unprocessable
 from . import owner_payouts
 
 CAUSE_MESSAGES = {
+    'fraud_review': 'Venda retida para análise de suspeita de fraude.',
     'open_incident': 'Incidente aberto ou aguardando definição de responsabilidade.',
     'pending_cancellation': 'Cancelamento ou estorno pendente de conclusão.',
     'chargeback': 'Pagamento contestado (chargeback).',
@@ -151,7 +152,10 @@ def _lock_sale(conn, root_id) -> None:
 def _facts(conn, root_id, chain: list) -> dict:
     from . import owner_settlements as os_
     payments = all_(conn, 'select status from payments where reservation_id=%s and not is_duplicate', (root_id,))
+    fraud = one(conn, '''select status from streamer_fraud_holds
+        where reservation_id=%s and status in ('open','confirmed')''', (root_id,))
     return {
+        'fraud': fraud['status'] if fraud else None,
         'statuses': {p['status'] for p in payments},
         'refunded': one(conn, '''select coalesce(sum(rf.amount_cents),0) s from refunds rf
             join payments p on p.id=rf.payment_id
@@ -191,6 +195,8 @@ def _outcome(reservation, session, facts: dict, share_bps: int, released: set[st
     if no_show and not session.get('absence_policy_657'):
         return 0, 'cancelled', None  # venda anterior à publicação conserva a regra original
     no_retained = no_show and total <= 0 and 'no_retained_value' not in released
+    if facts.get('fraud') == 'confirmed':
+        return 0, 'cancelled', None
     if no_show:
         # Metade exata, sem arredondar antes; fração de centavo permanece na plataforma.
         # Sem valor retido não há comissão: a venda vai para revisão.
@@ -206,7 +212,9 @@ def _outcome(reservation, session, facts: dict, share_bps: int, released: set[st
             i['resolved_at'] and i['owner_fault'] == 'renter' for i in incidents):
         return 0, 'cancelled', None
     cause = None
-    if replacement == 'awaiting':
+    if facts.get('fraud') == 'open':
+        cause = 'fraud_review'      # card 666: só o superadministrador decide
+    elif replacement == 'awaiting':
         cause = 'awaiting_replacement'
     elif replacement == 'undelivered' and 'replacement_not_delivered' not in released:
         cause = 'replacement_not_delivered'
@@ -229,6 +237,26 @@ def _outcome(reservation, session, facts: dict, share_bps: int, released: set[st
     if not amount and not no_retained:
         return 0, 'cancelled', None
     return amount, 'held' if cause else 'eligible', cause
+
+
+def held_only_by_fraud(conn, root_id) -> bool:
+    """A comissão só está retida pela análise de fraude: a parte do proprietário pode seguir."""
+    from . import owner_settlements as os_
+    if not one(conn, "select 1 from streamer_fraud_holds where reservation_id=%s and status='open'", (root_id,)):
+        return False
+    row = one(conn, 'select * from streamer_commissions where reservation_id=%s', (root_id,))
+    if not row or row['status'] != 'held':
+        return False
+    reservation = one(conn, 'select * from reservations where id=%s', (root_id,))
+    session = one(conn, """select s.id, s.reservation_id, s.ended_at, s.end_reason,
+        exists (select 1 from session_events e where e.session_id=s.id
+                and e.event_type='absence_policy_657') absence_policy_657
+        from game_sessions s where s.id=%s""", (row['session_id'],))
+    session = _apply_absence_terms(conn, session)      # a apuração que reteve já gravou a decisão
+    facts = {**_facts(conn, root_id, _chain(conn, root_id)), 'fraud': None}
+    released = set(row['released_causes'])
+    failed = os_._uncovered_failed_refunds(conn, root_id, released)
+    return _outcome(reservation, session, facts, row['share_bps'], released, bool(failed))[1] != 'held'
 
 
 def refresh(conn, reservation_id, *, refund_refused: bool = False) -> None:
@@ -332,6 +360,8 @@ def decide(conn, commission_id, *, action: str, actor_user_id: str, reason: str,
         from game_sessions s where s.id=%s''', (row['session_id'],))
     session = _apply_absence_terms(conn, session)
     facts = _facts(conn, row['reservation_id'], _chain(conn, row['reservation_id']))
+    if facts.get('fraud') == 'open':
+        raise conflict('fraud_review_open', 'Venda retida por suspeita de fraude: a decisão é do superadministrador.')
     released = set(row['released_causes'])
     failed = os_._uncovered_failed_refunds(conn, row['reservation_id'], released)
     _, _, cause = _outcome(reservation, session, facts, row['share_bps'], released, bool(failed))

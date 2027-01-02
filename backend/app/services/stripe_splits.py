@@ -27,6 +27,7 @@ HOLDS = {
     'venda_nao_cobre': 'A venda não cobre as partes.',
     'donos_diferentes': 'A venda envolve consoles de donos diferentes; revise à mão.',
     'sem_conta_no_site': 'Streamer sem conta no site.',
+    'parte_em_analise': 'Parte do streamer retida para análise da venda.',
     'sem_pix': 'Cadastre sua chave Pix nas configurações de recebimento do portal.',
     'fora_do_teste': 'Pessoa fora da lista de teste.',
     'conta_nao_ativa': 'Conta no Stripe ainda não está ativa.',
@@ -53,7 +54,10 @@ def _compute(conn, payment: dict) -> dict:
     if len({str(r['owner_user_id']) for r in owner_rows}) > 1:   # remarcação em console de outro dono
         holds.append('donos_diferentes')
     live = list(owner_rows)
-    if commission and commission['status'] not in ('cancelled', 'rejected', 'expired'):
+    # Card 666: retida só por fraude, a comissão não segura a parte do proprietário (a do streamer não sai).
+    fraud_only = bool(commission and commission['status'] == 'held'
+                      and streamer_commissions.held_only_by_fraud(conn, root))
+    if commission and not fraud_only and commission['status'] not in ('cancelled', 'rejected', 'expired'):
         live.append(commission)
     if any(r['status'] == 'held' for r in live):
         holds.append('apuracao_retida')
@@ -467,6 +471,7 @@ def transfer(payment_id, actor_id: str | None, reason: str, batch_id=None) -> li
         if not mature_roles:
             raise conflict('sale_too_recent', 'A venda ainda não cumpriu o prazo de repasse.')
         no_pix = _streamer_without_pix(conn, current['reservation_id'])
+        fraud_only = streamer_commissions.held_only_by_fraud(conn, current['reservation_id'])
         if current['status'] != 'approved' or _record(conn, current) != split:
             raise conflict('split_changed', 'A venda mudou enquanto conferíamos. Tente de novo.')
         sent = _sent_cents(conn, payment_id)
@@ -477,7 +482,7 @@ def transfer(payment_id, actor_id: str | None, reason: str, batch_id=None) -> li
         room = (split['total_cents'] - split['refunded_cents'] - sent['owner'] - sent['streamer'] - flying
                 - _divergent_cents(conn, payment_id))
         done_roles = _paid_roles(conn, payment_id)
-        for user_id, part, block in _entries(shares, blocked, no_pix):
+        for user_id, part, block in _entries(shares, blocked, no_pix, fraud_only):
             done = done_roles
             waiting, part = _partition_roles(part, done, mature_roles)
             if waiting:
@@ -545,17 +550,18 @@ def _streamer_without_pix(conn, reservation_id) -> bool:
     return bool(streamer) and not streamer_retention.has_pix(streamer)
 
 
-def _entries(shares: dict, blocked: dict, no_pix: bool) -> list:
+def _entries(shares: dict, blocked: dict, no_pix: bool, fraud_only: bool = False) -> list:
     """(pessoa, partes, motivo da retenção). Sem Pix, só a parte de streamer fica retida: a de proprietário sai."""
     out = []
     for user_id, part in shares.items():
         block = blocked.get(user_id)
-        if block or not no_pix or not part['streamer_cents']:
+        own = 'parte_em_analise' if fraud_only else 'sem_pix' if no_pix and not block else None
+        if not own or not part['streamer_cents']:
             out.append((user_id, part, block))
             continue
         if part['owner_cents']:
-            out.append((user_id, {'owner_cents': part['owner_cents'], 'streamer_cents': 0}, None))
-        out.append((user_id, {'owner_cents': 0, 'streamer_cents': part['streamer_cents']}, 'sem_pix'))
+            out.append((user_id, {'owner_cents': part['owner_cents'], 'streamer_cents': 0}, block))
+        out.append((user_id, {'owner_cents': 0, 'streamer_cents': part['streamer_cents']}, own))
     return out
 
 

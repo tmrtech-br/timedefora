@@ -359,20 +359,23 @@ def test_rls_nas_tabelas_novas():
         policies = all_(conn, """select tablename, policyname from pg_policies where schemaname='public'
                                   and tablename in ('streamer_review_holds', 'streamer_review_history',
                                     'streamer_review_basis','streamer_review_calendar_corrections','streamer_review_auto_releases',
-                                    'streamer_release_proofs')""")
+                                    'streamer_partnerships', 'streamer_partnership_events', 'streamer_partnership_notes',
+                                    'streamer_fraud_holds', 'streamer_release_proofs')""")
         grants = all_(conn, """select c.relname, a.privilege_type from pg_class c
             cross join lateral aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a
             left join pg_roles r on r.oid=a.grantee
             where c.relnamespace='public'::regnamespace
               and c.relname in ('streamer_review_holds','streamer_review_history','streamer_review_basis',
                                 'streamer_review_calendar_corrections','streamer_review_auto_releases',
-                                'streamer_release_proofs')
+                                'streamer_partnerships', 'streamer_partnership_events', 'streamer_partnership_notes',
+                                'streamer_fraud_holds', 'streamer_release_proofs')
               and (a.grantee=0 or r.rolname in ('anon','authenticated'))""")
     expected = {'streamers', 'streamer_payouts', 'streamer_commissions', 'streamer_commission_decisions',
                 'streamer_invites', 'streamer_retention_notices', 'streamer_applications',
                 'streamer_application_events', 'streamer_rejection_reasons', 'streamer_terms_notices',
                 'streamer_review_holds', 'streamer_review_history', 'streamer_review_basis',
-                'streamer_review_calendar_corrections', 'streamer_review_auto_releases', 'streamer_release_proofs'}
+                'streamer_review_calendar_corrections', 'streamer_review_auto_releases', 'streamer_release_proofs',
+                'streamer_partnerships', 'streamer_partnership_events', 'streamer_partnership_notes', 'streamer_fraud_holds'}
     assert {r['relname'] for r in rows} == expected
     assert all(r['relrowsecurity'] for r in rows)
     assert not policies  # Sem políticas, RLS nega acesso aos papéis sujeitos a ela.

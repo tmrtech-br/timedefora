@@ -9,7 +9,7 @@ import psycopg
 
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, update
-from ..core.errors import AppError, conflict, not_found, unprocessable
+from ..core.errors import AppError, conflict, forbidden, not_found, unprocessable
 from . import notifications, owner_payouts, payout_deadline, payout_discounts, scheduling, streamer_link
 from .settings_store import get_settings
 from .streamer_commissions import PAYABLE
@@ -360,7 +360,8 @@ def _changes_holder(conn, before: dict, changed: dict) -> bool:
 
 
 def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: bool, *,
-         include_owner_match: bool = True, stripe_token=None, pix_only_self_service: bool = False) -> dict:
+         include_owner_match: bool = True, stripe_token=None, pix_only_self_service: bool = False,
+         actor=None, record_status: bool = True, owner_level: bool = False) -> dict:
     if pix_only_self_service and (data or not pix or clear_pix):
         raise ValueError("pix_only_self_service exige somente uma chave válida")
     before = _lock(conn, streamer_id)
@@ -375,7 +376,8 @@ def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: 
         _check_owner(conn, changed['owner_user_id'])
     if _changes_holder(conn, before, changed) and one(conn, '''select 1 where
             exists (select 1 from streamer_commissions where streamer_id=%(id)s)
-            or exists (select 1 from streamer_payouts where streamer_id=%(id)s)''', {'id': before['id']}):
+            or exists (select 1 from streamer_payouts where streamer_id=%(id)s)
+            or exists (select 1 from streamer_partnership_events where streamer_id=%(id)s)''', {'id': before['id']}):
         raise conflict('recipient_has_history', 'Este cadastro já tem comissões ou repasses: o e-mail e a conta '
                        'vinculada não podem ser trocados. Arquive-o e crie um cadastro novo.')
     if email_changed:           # endereço novo ainda não recebeu as boas-vindas; o envio antigo fica na auditoria
@@ -386,6 +388,12 @@ def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: 
             changed['pix_updated_at'] = before['pix_updated_at'] + timedelta(microseconds=1)
     if pix:
         changed['payout_blocked_at'] = None      # chave cadastrada de novo: o Pix manual volta a sair
+    if 'status' in changed and record_status:      # quem já registra a própria transição desliga
+        # Card 666: conferido depois da trava, contra o status que está mesmo gravado.
+        if not owner_level:
+            raise forbidden('Somente superadministrador com MFA confirmado pode pausar ou reativar.')
+        from . import streamer_partnership
+        streamer_partnership.sync_panel(conn, before, changed['status'], actor)
     prospective = {**before, **changed}
     activates_commission = ('commission_bps' in changed and changed['commission_bps'] > before['commission_bps'])
     changes_recipient = any(k in changed for k in ('status', 'email')) or ('destination_enc' in changed and not pix_only_self_service)
@@ -434,14 +442,20 @@ def unlink(conn, streamer_id, reason: str) -> dict:
     return {'ok': True}
 
 
-def remove(conn, streamer_id, reason: str) -> dict:
+def remove(conn, streamer_id, reason: str, *, owner_level: bool = False, actor=None) -> dict:
     """Sem movimento, apaga (com os cupons nunca usados); com histórico, arquiva e desativa os cupons."""
     row = _lock(conn, streamer_id)
     used = one(conn, '''select 1 where exists (select 1 from streamer_commissions where streamer_id=%(id)s)
         or exists (select 1 from streamer_payouts where streamer_id=%(id)s)
+        or exists (select 1 from streamer_partnership_events where streamer_id=%(id)s)
         or exists (select 1 from coupon_redemptions cr join coupons c on c.id=cr.coupon_id
                    where cr.streamer_id=%(id)s or c.streamer_id=%(id)s)''', {'id': row['id']})
     if used:
+        # Card 666: arquivar é encerrar a parceria na hora.
+        if not owner_level:
+            raise forbidden('Somente superadministrador com MFA confirmado pode encerrar uma parceria.')
+        from . import streamer_partnership
+        streamer_partnership.record_archive(conn, row, reason, actor)
         conn.execute('update coupons set active=false where streamer_id=%s', (row['id'],))
         update(conn, 'streamers', row['id'], {'status': 'archived'})
         streamer_link.invalidate_invites(conn, row['id'])
@@ -558,6 +572,10 @@ def release_account(conn, user_id, email: str, *, email_verified: bool) -> None:
             pix_key_type=null, destination_enc=null, destination_masked=null, pix_updated_at=null, contact='', channel_url='',
             status=case when status='active' then 'paused' else status end
         where {mine} returning id''', params)
+    # Card 666: conta excluída não volta sozinha ao fim da pausa; o cadastro segue pausado até a equipe decidir.
+    conn.execute(f'''update streamer_partnerships set paused_at=null, pause_until=null, from_pause=false,
+            state=case when state='paused' then 'active' else state end
+        where streamer_id in (select id from streamers where {mine})''', params)
     # Card 601: nada do que a pessoa escreveu fica no cadastro que veio de candidatura, nem a candidatura dele.
     conn.execute(f"update streamers set notes='' where invite_same_email and {mine}", params)
     conn.execute('delete from streamer_applications where streamer_id = any(%(mine)s)', params)
@@ -593,6 +611,8 @@ def export_data(conn, user_id) -> dict:
                 case when lower(email)=(select lower(email) from users where id=%s) then email end email,
                 channel_url, started_on, pix_key_type, destination_masked, created_at
             from streamers where id = any(%s) order by created_at''', (user_id, mine)),
+        'streamer_parceria': all_(conn, '''select event, public_reason, effective_date, occurred_at
+            from streamer_partnership_events where streamer_id = any(%s) order by occurred_at''', (mine,)),
         'streamer_cupons': all_(conn, '''select code, discount_type, discount_value, active, valid_from, valid_until,
                 created_at from coupons where streamer_id = any(%s) order by created_at''', (mine,)),
         'streamer_comissoes': all_(conn, '''select base_cents, share_bps, amount_cents, status, created_at, updated_at

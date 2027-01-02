@@ -90,6 +90,7 @@ def test_tick_continues_after_step_failure(monkeypatch, inventory_failure):
     monkeypatch.setattr(worker.notifications, 'process_deliveries', lambda: 7)
     monkeypatch.setattr(worker.streamer_review_notices, 'run', lambda: 0)
     monkeypatch.setattr(worker.streamer_review_auto, 'run', lambda: 0)
+    monkeypatch.setattr(worker.streamer_partnership, 'run', lambda: 0)
     monkeypatch.setattr(worker.payout_discounts, 'advance_due', lambda: 0)
     monkeypatch.setattr(worker.payments, 'dispatch_refunds', lambda: 8)
     monkeypatch.setattr(worker.payments, 'reconcile_pending', lambda: 9)
