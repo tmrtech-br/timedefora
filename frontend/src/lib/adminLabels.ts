@@ -107,7 +107,8 @@ const EVENTS: Record<string, string> = {
   owner_sale_completed: 'Venda concluída', password_changed: 'Senha alterada', password_reset: 'Redefinição de senha', payment_approved: 'Pagamento aprovado',
   payment_rejected: 'Pagamento recusado', payout_destination_confirmation: 'Confirmação dos dados de recebimento', profile_adequacy_expired: 'Prazo de adequação vencido',
   profile_rejected: 'Perfil recusado', queue_changed: 'Fila mudou', refund_completed: 'Reembolso concluído', reservation_cancelled: 'Reserva cancelada', schedule_changed: 'Horário mudou',
-  session_ended: 'Sessão encerrada', session_ending: 'Sessão perto do fim', support_reply: 'Resposta do suporte', turn_budget_alert: 'Consumo de retransmissão', turn_ready: 'Sua vez chegou',
+  session_ended: 'Sessão encerrada', session_ending: 'Sessão perto do fim', streamer_application: 'Nova candidatura de streamer',
+  streamer_applications_digest: 'Resumo diário de candidaturas de streamer', support_reply: 'Resposta do suporte', turn_budget_alert: 'Consumo de retransmissão', turn_ready: 'Sua vez chegou',
   verify_email: 'Confirmação de e-mail', wrong_game_ended: 'Encerrada por jogo errado',
 };
 

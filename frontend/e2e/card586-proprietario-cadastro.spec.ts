@@ -434,6 +434,8 @@ const VIEWPORTS: { name: string; width: number; height: number; mobile: boolean 
 
 for (const vp of VIEWPORTS) {
   test(`Layout, elementFromPoint e alvos em ${vp.name} (${vp.width}x${vp.height})`, async ({ page }) => {
+    const start = futureDay(2);
+    const end = futureDay(4);
     await page.setViewportSize({ width: vp.width, height: vp.height });
     await mock(page, {
       draftStep: 1,
@@ -462,7 +464,7 @@ for (const vp of VIEWPORTS) {
       r.fulfill({
         json: {
           games: [],
-          assignments: [{ id: 'a1', title: 'Astro Bot', starts_at: '2026-12-28T13:00:00Z', ends_at: '2026-12-30T13:00:00Z', status: 'active', game_status: 'published' }],
+          assignments: [{ id: 'a1', title: 'Astro Bot', starts_at: start.iso('13'), ends_at: end.iso('13'), status: 'active', game_status: 'published' }],
           drafts: [], owned_games: [{ id: 'g1', title: 'Astro Bot', status: 'published' }],
           inventory: {
             result: 'success', psn_account_id: ACCOUNT, captured_at: new Date().toISOString(),

@@ -2,9 +2,23 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
+const ts = require('typescript');
 
 const root = path.join(__dirname, '..', '..');
 const labels = fs.readFileSync(path.join(root, 'frontend', 'src', 'lib', 'adminLabels.ts'), 'utf8');
+
+function loadAdminLabels() {
+  const exports = {};
+  const module = { exports };
+  const out = ts.transpileModule(labels, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  vm.runInThisContext(`(function(exports, require, module) {\n${out}\n})`)(exports, () => {
+    throw new Error('import inesperado');
+  }, module);
+  return module.exports;
+}
 
 test('A17: toda ação de auditoria gravada pela API tem rótulo em português', () => {
   const missing = new Set();
@@ -15,4 +29,11 @@ test('A17: toda ação de auditoria gravada pela API tem rótulo em português',
     }
   }
   assert.deepEqual([...missing], []);
+});
+
+test('A17: eventLabel traduz eventos de candidatura de streamer e mantém fallback', () => {
+  const { eventLabel } = loadAdminLabels();
+  assert.equal(eventLabel('streamer_application'), 'Nova candidatura de streamer');
+  assert.equal(eventLabel('streamer_applications_digest'), 'Resumo diário de candidaturas de streamer');
+  assert.equal(eventLabel('evento_desconhecido'), 'evento_desconhecido');
 });
