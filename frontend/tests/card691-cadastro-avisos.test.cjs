@@ -117,6 +117,16 @@ test('691: hook compartilhado useCooldown conta regressivamente 5..0, limpa time
   assert.equal(mod.NOTICE_COOLDOWN_SECONDS, 5);
   assert.equal(mod.cooldownLabel('Entendi', 5), 'Entendi (5 s)');
   assert.equal(mod.cooldownLabel('Entendi', 0), 'Entendi');
+  assert.deepEqual({ ...mod.COOLDOWN_LIVE_PROPS }, {
+    className: 'sr-only',
+    role: 'status',
+    'aria-live': 'polite',
+    'aria-atomic': true,
+  });
+  assert.equal(mod.cooldownAnnouncement('Entendi', 5), 'Entendi disponível em 5 segundos.');
+  assert.equal(mod.cooldownAnnouncement('Entendi', 1), 'Entendi disponível em 1 segundo.');
+  assert.equal(mod.cooldownAnnouncement('Entendi', 0), 'Entendi disponível.');
+  assert.equal(mod.cooldownAnnouncement('Entendi', 0, false), 'Contagem regressiva concluída.');
 
   assert.equal(h.render(() => mod.useCooldown(5, true)), 5);
   assert.equal(h.timers.activeCount(), 1);
@@ -174,14 +184,21 @@ test('691: PayoutModal mantém cards e status + item lado a lado em telas largas
   let item = nodes(tree).find((n) => n.type === 'li');
   assert.equal(item.props.className, 'missingItem');
   let btn = nodes(tree).find((n) => n.type === 'button');
+  let live = nodes(tree).find((n) => n.props?.['aria-live'] === 'polite');
   assert.equal(btn.props.disabled, true);
   assert.equal(text(btn), 'Entendi (5 s)');
+  assert.equal(live.props.className, 'sr-only');
+  assert.equal(live.props.role, 'status');
+  assert.equal(live.props['aria-atomic'], true);
+  assert.equal(text(live), 'Entendi disponível em 5 segundos.');
 
   h.timers.tick(5);
   tree = h.render(() => PayoutModal(props));
   btn = nodes(tree).find((n) => n.type === 'button');
+  live = nodes(tree).find((n) => n.props?.['aria-live'] === 'polite');
   assert.equal(btn.props.disabled, false);
   assert.equal(text(btn), 'Entendi');
+  assert.equal(text(live), 'Entendi disponível.');
   h.unmount();
 });
 
@@ -200,13 +217,18 @@ test('691: PsnSecondaryAccountNotice (2a) e cadastro da conta PSN (2b) compartil
 
   let tree = hNotice.render(() => PsnSecondaryAccountNotice({ onAccept() {}, onClose() {} }));
   let btn = nodes(tree).find((n) => n.type === 'button');
+  let live = nodes(tree).find((n) => n.props?.['aria-live'] === 'polite');
   assert.equal(btn.props.disabled, true);
   assert.equal(text(btn), 'Entendi (5 s)');
+  assert.equal(live.props.className, 'sr-only');
+  assert.equal(text(live), 'Entendi disponível em 5 segundos.');
   hNotice.timers.tick(5);
   tree = hNotice.render(() => PsnSecondaryAccountNotice({ onAccept() {}, onClose() {} }));
   btn = nodes(tree).find((n) => n.type === 'button');
+  live = nodes(tree).find((n) => n.props?.['aria-live'] === 'polite');
   assert.equal(btn.props.disabled, false);
   assert.equal(text(btn), 'Entendi');
+  assert.equal(text(live), 'Entendi disponível.');
   hNotice.unmount();
 
   // 2b: OwnerPsn -> NewPsnAccountForm (botão Cadastrar conta PSN)
@@ -214,6 +236,8 @@ test('691: PsnSecondaryAccountNotice (2a) e cadastro da conta PSN (2b) compartil
   assert.match(ownerPsnSource, /from '@\/lib\/useCooldown'/);
   assert.match(ownerPsnSource, /disabled=\{busy \|\| remaining > 0\}/);
   assert.match(ownerPsnSource, /cooldownLabel\('Cadastrar conta PSN', remaining\)/);
+  assert.match(ownerPsnSource, /\.\.\.COOLDOWN_LIVE_PROPS/);
+  assert.match(ownerPsnSource, /cooldownAnnouncement\('Cadastrar conta PSN', remaining\)/);
   assert.match(ownerPsnSource, /if \(busy \|\| remaining > 0\) return;/);
 });
 
@@ -247,8 +271,11 @@ test('691: ConsoleStateGuide (2c) exige marcar o switch e aguardar 5s para liber
   toggle.props.onChange({ target: { checked: true } });
   tree = h.render(() => ConsoleStateGuide(props));
   let confirmBtn = nodes(tree).find((n) => n.type === 'button' && text(n).startsWith('Entendi, testar a conexão'));
+  let live = nodes(tree).find((n) => n.props?.['aria-live'] === 'polite');
   assert.equal(confirmBtn.props.disabled, true);
   assert.equal(text(confirmBtn), 'Entendi, testar a conexão (5 s)');
+  assert.equal(live.props.className, 'sr-only');
+  assert.equal(text(live), 'Entendi, testar a conexão disponível em 5 segundos.');
   confirmBtn.props.onClick();
   assert.equal(acks, 0);
 
@@ -256,8 +283,10 @@ test('691: ConsoleStateGuide (2c) exige marcar o switch e aguardar 5s para liber
   h.timers.tick(5);
   tree = h.render(() => ConsoleStateGuide(props));
   confirmBtn = nodes(tree).find((n) => n.type === 'button' && text(n).startsWith('Entendi, testar a conexão'));
+  live = nodes(tree).find((n) => n.props?.['aria-live'] === 'polite');
   assert.equal(confirmBtn.props.disabled, false);
   assert.equal(text(confirmBtn), 'Entendi, testar a conexão');
+  assert.equal(text(live), 'Entendi, testar a conexão disponível.');
   confirmBtn.props.onClick();
   assert.equal(acks, 1);
   h.unmount();

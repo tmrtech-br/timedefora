@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { Bell, Camera, Clapperboard, Gamepad2, Home, Info, LayoutGrid, Moon, Newspaper, Search, Settings, ShoppingBag, Sparkles, Trophy, Users } from 'lucide-react';
 import { ModalShell } from '@/components/ui';
-import { cooldownLabel, NOTICE_COOLDOWN_SECONDS, useCooldown } from '@/lib/useCooldown';
+import { COOLDOWN_LIVE_PROPS, cooldownAnnouncement, cooldownLabel, NOTICE_COOLDOWN_SECONDS, useCooldown } from '@/lib/useCooldown';
 import switchStyles from '@/app/configuracoes/settings.module.css';
 
 /** Jogos fictícios só para a ilustração da tela inicial. */
@@ -282,13 +282,16 @@ export default function ConsoleStateGuide({ label = 'Como deixar o console', ack
           <ol className="csg-steps">{steps.map((s, i) => <li key={s.title} style={{ animationDelay: `${i * 70}ms` }}>
             <span>{i + 1}</span><div><b>{s.title}</b><p>{s.text}</p></div></li>)}</ol>
         </div>
-        {onAcknowledge && <div className="csg-confirm">
-          <label className={`${switchStyles.switchRow} owner-switch-row`}>
-            <input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={checked}
-              onChange={(e) => setChecked(e.target.checked)} />
-            Li e entendi como o console deve ficar (em repouso ou no menu “{menuName}”)</label>
-          <button type="button" className="btn primary" disabled={!checked || remaining > 0} onClick={confirmGuide}>{cooldownLabel(confirmLabel, remaining)}</button>
-        </div>}
+        {onAcknowledge && <>
+          <span {...COOLDOWN_LIVE_PROPS}>{cooldownAnnouncement(confirmLabel, remaining, checked)}</span>
+          <div className="csg-confirm">
+            <label className={`${switchStyles.switchRow} owner-switch-row`}>
+              <input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={checked}
+                onChange={(e) => setChecked(e.target.checked)} />
+              Li e entendi como o console deve ficar (em repouso ou no menu “{menuName}”)</label>
+            <button type="button" className="btn primary" disabled={!checked || remaining > 0} onClick={confirmGuide}>{cooldownLabel(confirmLabel, remaining)}</button>
+          </div>
+        </>}
       </div>
     </ModalShell>}
   </>;
