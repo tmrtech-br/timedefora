@@ -469,5 +469,5 @@
   .agentCardsScrollable.agentCardsHasExpanded { max-height: 1580px; }
   .agentCardHeader { align-items: flex-start; }
   .agentCardActions { width: 100%; }
-  .timelineTrack span { font-size: 11px; padding-inline: 3px; }
+  .timelineTrack span { padding-inline: 3px; }
 }
