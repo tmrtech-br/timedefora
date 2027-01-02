@@ -36,7 +36,8 @@ export function partnershipView(data, now = new Date()) {
   let banner = null;
   if (data.state === 'ended') {
     const ended = latest(history, 'ended');
-    banner = ended?.actor_role === 'superadmin' && !ended.effective_date ? 'ended_now' : 'ended';
+    // Só o job encerra no fim do prazo; a equipe encerrando é na hora, mesmo com data já marcada.
+    banner = ended?.actor_role === 'superadmin' ? 'ended_now' : 'ended';
   } else if (data.exit_origin === 'platform') {
     banner = data.effective_date ? 'termination' : 'termination_pending';
   } else if (data.exit_origin === 'streamer') {

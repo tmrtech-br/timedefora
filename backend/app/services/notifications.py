@@ -21,7 +21,7 @@ SENDING_LEASE = timedelta(minutes=5)   # prazo da reserva 'sending' antes de a e
 ESSENTIAL_EMAIL = {'payout_delay_changed', 'verify_email', 'email_change', 'password_reset', 'password_changed', 'payout_destination_changed', 'payout_destination_confirmation', 'payment_approved', 'stripe_onboarding_code', 'stripe_account_status', 'stripe_money_alert', 'stripe_payout_summary', 'streamer_access', 'streamer_retention', 'retained_value', 'streamer_terms',
                    'payment_rejected', 'hold_expired', 'turn_soon_5', 'turn_ready', 'reservation_cancelled',
                    'refund_completed', 'needs_resolution', 'multiplayer_resolution', 'multiplayer_free_cancelled', 'multiplayer_preparation_failed', 'console_failure', 'schedule_changed', 'new_login',
-                   'console_not_ready', 'staff_incident', 'owner_sale_completed', 'owner_interest', 'owner_enrolled', 'profile_adequacy_expired',
+                   'console_not_ready', 'staff_incident', 'streamer_partnership_staff_return_held', 'streamer_partnership_staff_pause_ending', 'owner_sale_completed', 'owner_interest', 'owner_enrolled', 'profile_adequacy_expired',
                    'owner_profile_interrupted', 'staff_profile_interrupted',
                    'profile_rejected', 'wrong_game_ended'}
 OPTIONAL_EMAIL_PREF = {'queue_changed': 'email_queue_updates', 'turn_soon_15': 'email_reminders',

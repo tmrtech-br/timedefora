@@ -102,6 +102,61 @@ const SCENARIOS: [string, Record<string, unknown>, string | RegExp][] = [
   'Encerrada imediatamente'],
 ];
 
+// Termo pendente fecha o portal, mas o prazo corre: o aviso tem de continuar visível.
+for (const status of ['active', 'archived']) {
+  test(`parceria com termo pendente (${status}): o aviso continua na tela`, async ({ page }) => {
+    assertNotProduction('card-666');
+    const partnership = { ...BASE, state: 'exit_scheduled', exit_origin: 'platform', effective_date: '2027-01-20',
+      portal_notice_at: '2027-01-11T17:30:00Z', email_sent_at: '2027-01-11T17:30:00Z',
+      history: [event('termination_requested', MOTIVO)] };
+    await installMockApi(page, makeUserSession(['client'], { is_streamer: true }), async ({ route, path: api }) => {
+      const json = api === '/api/streamer/access' ? { linked: true, name: 'Maria Souza', status,
+        owner_authorized: false, is_owner: false, has_pix: true, pix_masked: '***', pix_key_type: 'cpf',
+        terms: { ...TERMS_ACCEPTED, accepted_at: null } }
+        : api === '/api/streamer/partnership' ? partnership : null;
+      if (!json) return false;
+      await route.fulfill({ json });
+      return true;
+    });
+    await page.clock.setFixedTime(new Date('2027-01-11T18:00:00Z'));
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await page.goto('/streamer');
+      await expect(page.getByText('Sua parceria será encerrada em 20/01/2027')).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      if (CAPTURES_DIR) {
+        await page.screenshot({ path: path.join(CAPTURES_DIR, `termo-pendente-${status}-${width}.png`), fullPage: true, animations: 'disabled' });
+      }
+    }
+  });
+}
+
+test('saída agendada com o cupom pausado não promete que ele vale até a data', async ({ page }) => {
+  assertNotProduction('card-666');
+  const partnership = { ...BASE, state: 'exit_scheduled', exit_origin: 'streamer', can_cancel_exit: true,
+    coupon_paused: true, paused_at: '2027-01-11T17:30:00Z', pause_until: '2027-02-10T17:30:00Z',
+    exit_requested_at: '2027-01-11T17:30:00Z', effective_date: '2027-01-20', history: [event('paused', PAUSA)] };
+  await installMockApi(page, makeUserSession(['client'], { is_streamer: true }), async ({ route, path: api }) => {
+    const json = api === '/api/streamer/access' ? { linked: true, name: 'Maria Souza', status: 'paused',
+      owner_authorized: false, is_owner: false, has_pix: true, pix_masked: '***', pix_key_type: 'cpf', terms: TERMS_ACCEPTED }
+      : api === '/api/streamer/summary' ? SUMMARY_DATA
+      : api === '/api/streamer/partnership' ? partnership
+      : api === '/api/streamer/sales' || api === '/api/streamer/payouts' ? { itens: [], pagina: 1, limite: 25, total: 0 }
+      : null;
+    if (!json) return false;
+    await route.fulfill({ json });
+    return true;
+  });
+  await page.clock.setFixedTime(new Date('2027-01-11T18:00:00Z'));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/streamer');
+  await expect(page.getByText('O cupom LIVEMARIA segue pausado.', { exact: false })).toBeVisible();
+  await expect(page.getByText('vale até 20/01/2027', { exact: false })).toHaveCount(0);
+  if (CAPTURES_DIR) {
+    await page.screenshot({ path: path.join(CAPTURES_DIR, 'saida-pausada-390.png'), fullPage: true, animations: 'disabled' });
+  }
+});
+
 for (const [name, partnership, expected] of SCENARIOS) {
   test(`parceria ${name}: 390 e 1440 sem rolagem lateral`, async ({ page }) => {
     assertNotProduction('card-666');

@@ -9,12 +9,14 @@ import {
 import DataRows from '@/components/DataRows';
 import { Alert, ModalShell } from '@/components/ui';
 import { post, type ApiError } from '@/lib/api';
+import { useApi } from '@/lib/hooks';
 import { PAUSE_WARNING_DAYS, partnershipDay, partnershipView } from '@/lib/partnership.mjs';
 import styles from './Partnership.module.css';
 
 export type PartnershipData = {
   state: string;
   notices_enabled: boolean;
+  coupon_paused: boolean;
   can_request_exit: boolean;
   can_cancel_exit: boolean;
   exit_origin: 'streamer' | 'platform' | null;
@@ -51,6 +53,14 @@ function ChangesAndKeeps({ changes }: { changes: string[] }) {
       </div>
     </div>
   );
+}
+
+/** Com o cupom pausado, a data é o fim da parceria e não a validade do cupom. */
+function endChanges(data: PartnershipData, end: string) {
+  const coupon = data.coupon_code ?? '';
+  return data.coupon_paused
+    ? [`O cupom ${coupon} segue pausado.`, `A parceria termina em ${end}, 23:59 (Brasília), sem comissão nova.`]
+    : [`O cupom ${coupon} vale até ${end}, 23:59 (Brasília).`, 'Depois disso o cupom deixa de funcionar e não há comissão nova.'];
 }
 
 function Head({ icon: Icon, title, pill, tone }: { icon: typeof Tag; title: string; pill: string; tone: string }) {
@@ -97,10 +107,10 @@ function ExitDialog({ data, exit }: { data: PartnershipData; exit: ReturnType<ty
         <DataRows rows={leaving ? [
           { icon: CalendarClock, label: 'A parceria termina em', tone: 'now',
             value: `${partnershipDay(data.exit_preview_date)}, 23:59`, hint: '7 dias úteis a partir de hoje' },
-          { icon: Tag, label: coupon, value: 'vale até lá' },
+          { icon: Tag, label: coupon, value: data.coupon_paused ? 'segue pausado' : 'vale até lá' },
           { icon: Coins, label: 'Comissões já geradas', value: 'continuam suas' },
         ] : [
-          { icon: Tag, label: coupon, value: data.paused_at ? 'segue pausado' : 'continua valendo' },
+          { icon: Tag, label: coupon, value: data.coupon_paused ? 'segue pausado' : 'continua valendo' },
           { icon: CalendarX, label: 'Encerramento em', value: partnershipDay(data.effective_date),
             hint: 'deixa de existir' },
         ]} />
@@ -137,7 +147,11 @@ export function PartnershipBanner({ data, onChanged }: Props) {
         </Alert>
       )}
       {view.recent === 'cancelled' && view.banner === null && (
-        <Alert inline kind="ok"><b>Encerramento cancelado.</b> Sua parceria e o cupom {coupon} continuam ativos.</Alert>
+        <Alert inline kind="ok">
+          <b>Encerramento cancelado.</b> {data.coupon_paused
+            ? `Sua parceria continua; o cupom ${coupon} segue pausado.`
+            : `Sua parceria e o cupom ${coupon} continuam ativos.`}
+        </Alert>
       )}
 
       {view.banner === 'termination_pending' && (
@@ -150,7 +164,7 @@ export function PartnershipBanner({ data, onChanged }: Props) {
               hint: 'os 7 dias úteis só contam depois que o e-mail sair; a data aparece aqui' },
             { icon: MessageSquare, label: 'Motivo', hint: view.reason },
           ]} />
-          <p className="small muted" style={{ margin: 0 }}>Até lá o cupom {coupon} {data.paused_at ? 'segue pausado' : 'continua valendo'}.</p>
+          <p className="small muted" style={{ margin: 0 }}>Até lá o cupom {coupon} {data.coupon_paused ? 'segue pausado' : 'continua valendo'}.</p>
           <div className="row">{support}</div>
         </section>
       )}
@@ -167,13 +181,12 @@ export function PartnershipBanner({ data, onChanged }: Props) {
             <DataRows rows={[
               { icon: Monitor, label: 'Aviso no portal', value: partnershipDay(data.portal_notice_at) },
               { icon: Mail, label: 'E-mail enviado', value: partnershipDay(data.email_sent_at) },
-              { icon: CalendarClock, label: 'Último dia do cupom', value: `${end}, 23:59`, tone: 'now',
+              { icon: CalendarClock, label: data.coupon_paused ? 'Último dia da parceria' : 'Último dia do cupom', value: `${end}, 23:59`, tone: 'now',
                 hint: '7 dias úteis depois do aviso' },
               { icon: MessageSquare, label: 'Motivo', hint: view.reason },
               { icon: UserRound, label: 'Quem encerrou', value: 'Time de Fora' },
             ]} />
-            <ChangesAndKeeps changes={[`O cupom ${coupon} vale até ${end}, 23:59 (Brasília).`,
-              'Depois disso o cupom deixa de funcionar e não há comissão nova.']} />
+            <ChangesAndKeeps changes={endChanges(data, end)} />
             <p className="small muted" style={{ margin: 0 }}>Dúvidas ou discorda? Abra um chamado em Suporte.</p>
             <div className="row">{support}</div>
           </section>
@@ -185,11 +198,10 @@ export function PartnershipBanner({ data, onChanged }: Props) {
           <Head icon={LogOut} title={`Você pediu para sair: parceria termina em ${end}`} pill="Saída agendada" tone="amber" />
           <DataRows rows={[
             { icon: Send, label: 'Pedido feito em', value: partnershipDay(data.exit_requested_at) },
-            { icon: CalendarClock, label: 'Último dia do cupom', value: `${end}, 23:59`, tone: 'now',
+            { icon: CalendarClock, label: data.coupon_paused ? 'Último dia da parceria' : 'Último dia do cupom', value: `${end}, 23:59`, tone: 'now',
               hint: '7 dias úteis depois do pedido' },
           ]} />
-          <ChangesAndKeeps changes={[`O cupom ${coupon} vale até ${end}, 23:59 (Brasília).`,
-            'Depois disso o cupom deixa de funcionar e não há comissão nova.']} />
+          <ChangesAndKeeps changes={endChanges(data, end)} />
           {data.can_cancel_exit && (
             <div className="row">
               <button type="button" className="btn primary" onClick={() => exit.open('cancel')}>Cancelar pedido de saída</button>
@@ -264,5 +276,18 @@ export function PartnershipCard({ data, onChanged }: Props) {
       )}
       <ExitDialog data={data} exit={exit} />
     </section>
+  );
+}
+
+/** Telas sem o resumo (termo pendente): o prazo corre do mesmo jeito, e o pedido de saída não exige o aceite. */
+export function PartnershipStandalone() {
+  const api = useApi<PartnershipData>('/streamer/partnership', 60000);
+  const props = { data: api.data, onChanged: () => void api.reload() };
+  if (!partnershipView(api.data)) return null;
+  return (
+    <div className="stack">
+      <PartnershipBanner {...props} />
+      {api.data?.can_request_exit && <PartnershipCard {...props} />}
+    </div>
   );
 }

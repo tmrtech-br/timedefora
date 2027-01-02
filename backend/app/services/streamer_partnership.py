@@ -159,6 +159,7 @@ def state(conn, streamer_id, *, staff: bool = False) -> dict:
         from streamers s where s.id=%s''', (streamer_id,))
     return {'state': current,
             'notices_enabled': notices_on,
+            'coupon_paused': streamer['status'] == 'paused',
             'can_request_exit': can_request,
             'exit_preview_date': business_deadline(timeutil.now(), NOTICE_BUSINESS_DAYS) if can_request else None,
             'coupon_code': profile['code'], 'commission_bps': profile['commission_bps'], 'since': profile['created_at'],
@@ -432,7 +433,10 @@ def receiving_token(streamer_id):
 
 
 def run(limit: int = 100) -> int:
-    notices.sweep(limit)
+    try:
+        notices.sweep(limit)
+    except Exception as exc:      # aviso com defeito não pode segurar o fim da pausa nem o encerramento
+        log.warning('Falha na varredura dos avisos da parceria (%s)', type(exc).__name__)
     with tx() as conn:
         ids = [r['streamer_id'] for r in all_(conn, '''select p.streamer_id from streamer_partnerships p
             where p.state<>'ended' and (p.pause_until<=%(now)s

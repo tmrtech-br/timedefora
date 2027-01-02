@@ -69,3 +69,38 @@ def test_reenvia_so_o_email_que_desistiu(delivery, expected):
 
 def test_data_do_pedido_do_streamer_conta_do_proprio_pedido():
     assert partnership.business_deadline(_at(11), partnership.NOTICE_BUSINESS_DAYS) == date(2027, 1, 20)
+
+
+@pytest.mark.parametrize('send', ['return_held', '_pause_ending_staff'])
+def test_alerta_interno_da_equipe_vai_tambem_por_email(monkeypatch, send):
+    queued = []
+    monkeypatch.setattr(notices, 'all_', lambda *a: [{'id': 'super'}])
+    monkeypatch.setattr(notifications, 'notify', lambda *a, **k: queued.append((a, k)))
+    if send == 'return_held':
+        notices.return_held(None, {'id': 's', 'name': 'Fulana'})
+    else:
+        notices.pause_ending_staff(None, {'id': 's', 'name': 'Fulana'}, _at(11), 'chave')
+    assert queued[0][1].get('email', True) is True
+    assert queued[0][0][2] in notifications.ESSENTIAL_EMAIL
+
+
+@pytest.mark.parametrize('status,expected', [('paused', 'segue pausado'), ('active', 'continua ativo')])
+def test_situacao_do_cupom_segue_o_cadastro(status, expected):
+    assert notices.coupon_state(status) == expected
+
+
+def test_sem_conta_vinculada_o_aviso_nao_promete_prazo():
+    text = notifications._template(None, notices.END_NOTICE_UNLINKED, 'email')['body_text']
+    assert '{data}' not in text and 'contados deste e-mail' not in text
+
+
+def test_falha_na_varredura_de_avisos_nao_para_o_job(monkeypatch):
+    from contextlib import nullcontext
+
+    def broken(limit):
+        raise RuntimeError('banco')
+
+    monkeypatch.setattr(notices, 'sweep', broken)
+    monkeypatch.setattr(partnership, 'tx', lambda *a: nullcontext())
+    monkeypatch.setattr(partnership, 'all_', lambda *a: [])
+    assert partnership.run() == 0

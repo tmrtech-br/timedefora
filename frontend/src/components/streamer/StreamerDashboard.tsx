@@ -300,6 +300,8 @@ export default function StreamerDashboard({
 
   if (termsBlocked) {
     return (
+      <div className="stack">
+      <PartnershipBanner {...partnership} />
       <section className="card stack" aria-labelledby="streamer-terms-req-title">
         <h2 id="streamer-terms-req-title" style={{ margin: 0 }}>Aceite os termos do streamer para continuar</h2>
         <Alert inline kind="warn">
@@ -313,6 +315,7 @@ export default function StreamerDashboard({
           )}
         </div>
       </section>
+      </div>
     );
   }
 

@@ -10,6 +10,7 @@ import RestrictedRights from '@/components/RestrictedRights';
 import { PasswordField } from '@/components/PasswordFields';
 import { policySections } from '@/components/PolicyPage';
 import { BusyButton } from '@/components/busy/Busy';
+import { PartnershipStandalone } from '@/components/streamer/Partnership';
 import StreamerPortal from '@/components/streamer/StreamerPortal';
 import { Alert, ErrorBox, Field, PageHeader, Skeleton, Switch } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
@@ -214,6 +215,7 @@ function StreamerAccess() {
         </div>
         {!data.terms.accepted_at
           ? <div className="stack terms-shell streamer-terms">
+              <PartnershipStandalone />
               <TermsForm key={data.terms.text_hash} terms={data.terms} onDone={reload} askRent={!data.is_owner && !data.owner_authorized} />
             </div>
           : <StreamerPortal access={data} onReloadAccess={reload} />}
@@ -221,10 +223,11 @@ function StreamerAccess() {
     );
   }
   if (!data.terms.accepted_at) {
-    if (!accepting) return <RestrictedPortal portal="streamer" onAccept={() => setAccepting(true)} />;
+    if (!accepting) return <><PartnershipStandalone /><RestrictedPortal portal="streamer" onAccept={() => setAccepting(true)} /></>;
     return (
       <div className="stack terms-shell streamer-terms">
         <PageHeader title="Parceria de streamer" subtitle="Vínculo da sua conta e termos da parceria." />
+        <PartnershipStandalone />
         <Alert inline kind="warn"><b>Sem aceitar, o portal do streamer fica bloqueado.</b></Alert>
         <TermsForm key={data.terms.text_hash} terms={data.terms} onDone={reload} askRent={!data.is_owner && !data.owner_authorized} />
         <RestrictedRights />

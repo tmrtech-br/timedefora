@@ -35,6 +35,8 @@ test('encerramento na hora difere do fim do aviso', async () => {
     history: [{ event: 'ended', actor_role, effective_date, occurred_at: NOW.toISOString() }] }, NOW).banner;
   assert.equal(ended('superadmin'), 'ended_now');
   assert.equal(ended('system', '2027-01-20'), 'ended');
+  // Na hora durante saída já datada: o evento carrega a data antiga, mas quem decidiu foi a equipe.
+  assert.equal(ended('superadmin', '2027-01-20'), 'ended_now');
 });
 
 test('datas: dia puro fica como veio e instante vira Brasília', async () => {

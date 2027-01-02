@@ -11,6 +11,7 @@ import OwnerConsoles from '@/components/owner/OwnerConsoles';
 import OwnerHelp from '@/components/owner/OwnerHelp';
 import RetainedScreen, { RetainedBanner, useRetained, type RetainedRole } from '@/components/RetainedValue';
 import { PayoutNotice } from '@/components/owner/PayoutGate';
+import { PartnershipStandalone } from '@/components/streamer/Partnership';
 import StreamerDashboard from '@/components/streamer/StreamerDashboard';
 import streamerStyles from '@/components/streamer/StreamerDashboard.module.css';
 import { PayoutSetup } from '@/components/StripeOnboarding';
@@ -180,15 +181,18 @@ export default function OwnerInventory({
             {summaryView === 'console' ? (
               <OwnerDashboard />
             ) : streamerTermsPending ? (
-              <section className="card stack" aria-labelledby="dual-streamer-terms-title">
-                <h2 id="dual-streamer-terms-title" style={{ margin: 0 }}>Aceite os termos do streamer para ver seus cupons</h2>
-                <Alert inline kind="warn">
-                  Sua conta já está vinculada como streamer, mas os termos vigentes da parceria ainda precisam ser aceitos.
-                </Alert>
-                <div className="row">
-                  <Link className="btn primary" href="/streamer">Ler e aceitar os termos</Link>
-                </div>
-              </section>
+              <>
+                {!readOnly && <PartnershipStandalone />}
+                <section className="card stack" aria-labelledby="dual-streamer-terms-title">
+                  <h2 id="dual-streamer-terms-title" style={{ margin: 0 }}>Aceite os termos do streamer para ver seus cupons</h2>
+                  <Alert inline kind="warn">
+                    Sua conta já está vinculada como streamer, mas os termos vigentes da parceria ainda precisam ser aceitos.
+                  </Alert>
+                  <div className="row">
+                    <Link className="btn primary" href="/streamer">Ler e aceitar os termos</Link>
+                  </div>
+                </section>
+              </>
             ) : (
               <StreamerDashboard
                 streamerName={streamerAccess?.name}

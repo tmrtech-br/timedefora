@@ -424,3 +424,58 @@ def test_so_a_fraude_segurando_a_venda_libera_a_parte_do_proprietario(world, fre
     assert _decision(admin, hold['id'], 'release').status_code == 200
     with tx() as conn:
         assert streamer_commissions.held_only_by_fraud(conn, rid) is False
+
+
+def test_exclusao_de_conta_limpa_o_email_de_cadastro_sem_vinculo(world, freeze):
+    admin, streamer = _setup(world, freeze)
+    user = make_user('dona_sem_vinculo')
+    with tx() as conn:
+        conn.execute('update streamers set email=%s, owner_user_id=%s where id=%s',
+                     (user['email'], user['id'], streamer['id']))
+    assert _post(admin, streamer, 'pause').status_code == 200
+    assert _post(admin, streamer, 'terminate').status_code == 200
+    with tx() as conn:
+        streamers.release_account(conn, user['id'], user['email'], email_verified=True)
+    for code in (notices.PAUSED, notices.END_NOTICE):
+        [row] = _deliveries(code)
+        assert (row['status'], row['to_address'], row['payload']) == ('skipped', None, {})
+
+
+def test_retorno_retido_avisa_a_equipe_por_email_com_os_avisos_desligados(world, freeze, monkeypatch):
+    admin, streamer = _setup(world, freeze)
+    monkeypatch.setattr(notices, 'flags', lambda stored: (False, False))
+    assert _post(admin, streamer, 'pause').status_code == 200
+
+    def refuse(*args, **kwargs):
+        raise AppError(409, 'pix_required', 'sem recebimento')
+
+    monkeypatch.setattr(streamers, '_require_receiving', refuse)
+    freeze(at(2, 9, month=1, year=2027))
+    streamer_partnership.run()
+    assert _deliveries(notices.STAFF_RETURN_HELD)
+    assert not _deliveries(notices.PAUSED)
+
+
+def test_email_do_pedido_de_saida_que_desistiu_e_refeito(world, freeze):
+    _, streamer = _setup(world, freeze)
+    person, _ = _linked(streamer)
+    assert person.post('/streamer/partnership/exit', json={'idempotency_key': 'saida-666-9'}).status_code == 200
+    with tx() as conn:
+        conn.execute("update notification_deliveries set status='failed', attempts=max_attempts where event_code=%s",
+                     (notices.EXIT_NOTICE,))
+    streamer_partnership.run()
+    streamer_partnership.run()
+    assert [d['status'] for d in _deliveries(notices.EXIT_NOTICE)] == ['failed', 'pending']
+
+
+def test_desistir_do_encerramento_com_retorno_retido_nao_diz_que_o_cupom_esta_ativo(world, freeze):
+    admin, streamer = _setup(world, freeze)
+    _, user = _linked(streamer)
+    assert _post(admin, streamer, 'pause').status_code == 200
+    with tx() as conn:   # pausa antiga: sem prazo registrado, o cupom segue pausado
+        conn.execute('update streamer_partnerships set paused_at=null, pause_until=null, state=%s where streamer_id=%s',
+                     ('active', streamer['id']))
+    assert _post(admin, streamer, 'terminate').status_code == 200
+    assert _post(admin, streamer, 'terminate/cancel').status_code == 200
+    [bell] = _bell(user, notices.CANCELLED)
+    assert 'segue pausado' in bell['body']
