@@ -173,3 +173,90 @@ def test_rota_admin_tem_gateway_de_conciliacao_disponivel():
     from app.services import stripe_gateway
     assert admin.stripe_gateway is stripe_gateway
     assert callable(admin.stripe_gateway.confirm_no_active_reversal)
+
+
+def test_mp_confirma_reembolso_externo_individual_e_pagamento(monkeypatch):
+    from types import SimpleNamespace
+    from app.services import payment_providers
+    provider = payment_providers.MercadoPagoProvider()
+    monkeypatch.setattr(provider, '_headers', lambda: {})
+    monkeypatch.setattr(payment_providers.httpx, 'get', lambda *a, **k: SimpleNamespace(
+        status_code=200, json=lambda: {'id': 12, 'payment_id': 34, 'amount': 5, 'status': 'approved'}))
+    assert provider.confirm_external_refund('34', '12', 500)
+
+
+@pytest.mark.parametrize('change', [{'status': 'in_process'}, {'payment_id': 35},
+                                    {'id': 13}, {'amount': 4.99}, {'amount': None}])
+def test_mp_recusa_reembolso_externo_incompleto_ou_divergente(monkeypatch, change):
+    from types import SimpleNamespace
+    from app.services import payment_providers
+    provider = payment_providers.MercadoPagoProvider()
+    monkeypatch.setattr(provider, '_headers', lambda: {})
+    data = {'id': 12, 'payment_id': 34, 'amount': 5, 'status': 'approved', **change}
+    monkeypatch.setattr(payment_providers.httpx, 'get', lambda *a, **k: SimpleNamespace(status_code=200, json=lambda: data))
+    assert not provider.confirm_external_refund('34', '12', 500)
+
+
+@pytest.mark.parametrize('change', [{'status': 'pending'}, {'payment_intent': 'pi_other'},
+    {'livemode': True}, {'amount': 499}, {'currency': 'usd'}])
+def test_stripe_recusa_reembolso_externo_incompleto_ou_divergente(monkeypatch, change):
+    from app.services import stripe_gateway
+    data = {'id': 're_678', 'livemode': False, 'status': 'succeeded', 'payment_intent': 'pi_678',
+            'amount': 500, 'currency': 'brl', **change}
+    monkeypatch.setattr(stripe_gateway.StripeProvider, 'request', lambda *a, **k: data)
+    monkeypatch.setattr(stripe_gateway, 'confirm_no_active_reversal', lambda *a: True)
+    assert not stripe_gateway.confirm_external_refund('p', 'pi_678', 're_678', 500, 500)
+
+
+def test_confirmacao_financeira_nao_aceita_cpf_como_comprovante():
+    from app.routers.admin import RefundLegacyResolutionIn
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        RefundLegacyResolutionIn(reservation_id='00000000-0000-0000-0000-000000000001', amount_due_cents=500, provider_amount_cents=500, provider_evidence_at='2026-12-02T11:00:00Z', provider_evidence='123.456.789-09', reason='Comprovante conferido', confirm_no_active_reversal=True)
+
+
+def test_alerta_financeiro_nao_incentiva_estorno_manual(monkeypatch):
+    from types import SimpleNamespace
+    from app.services import payments
+    notices = []
+    class Conn:
+        def execute(self, sql, args=None):
+            if sql.startswith('update reservations'): row = {'id': 'r'}
+            elif 'select p.provider' in sql: row = None
+            else: row = None
+            return SimpleNamespace(fetchone=lambda: row)
+    monkeypatch.setattr(payments.scheduling, 'recompute_queue', lambda *args: None)
+    monkeypatch.setattr(payments.notifications, 'notify', lambda *args, **kw: None)
+    monkeypatch.setattr(payments, '_has_retrying_refund', lambda *args: False)
+    monkeypatch.setattr(payments.preparation, 'notify_staff', lambda conn, kind, payload, **kw: notices.append(payload))
+    payments.resolve_pending_refund_reservation(Conn(), {'id': 'r', 'console_id': 'c', 'user_id': 'u', 'code': 'R'})
+    assert notices and 'estorne manualmente' not in notices[0]['detalhe'].lower()
+    assert 'verifique' in notices[0]['detalhe'].lower()
+
+
+def test_consulta_stripe_permita_cobranca_contestada_quando_todas_ganhas(monkeypatch):
+    from app.config import settings
+    from app.services import stripe_gateway
+    def request(self, method, path, **kwargs):
+        if path.startswith('/payment_intents/'):
+            return {'status': 'succeeded', 'metadata': {'payment_id': 'p', 'origin': settings.api_public_url},
+                    'latest_charge': {'id': 'ch_678', 'disputed': True, 'amount_refunded': 500}}
+        assert path == '/disputes'
+        return {'data': [{'id': 'du_678', 'charge': 'ch_678', 'status': 'won'}], 'has_more': False}
+    monkeypatch.setattr(stripe_gateway.StripeProvider, 'request', request)
+    assert stripe_gateway.confirm_no_active_reversal('p', 'pi_678', 500)
+
+
+@pytest.mark.parametrize('rows,has_more', [([], False), ([{'charge': 'ch_678', 'status': 'lost'}], False),
+    ([{'charge': 'ch_678', 'status': 'under_review'}], False), ([{'charge': 'ch_678', 'status': 'won'}], True),
+    ([{'charge': 'ch_outro', 'status': 'won'}], False)])
+def test_consulta_stripe_contestacao_incompleta_ou_nao_ganha_bloqueia(monkeypatch, rows, has_more):
+    from app.config import settings
+    from app.services import stripe_gateway
+    def request(self, method, path, **kwargs):
+        if path.startswith('/payment_intents/'):
+            return {'status': 'succeeded', 'metadata': {'payment_id': 'p', 'origin': settings.api_public_url},
+                    'latest_charge': {'id': 'ch_678', 'disputed': True, 'amount_refunded': 500}}
+        return {'data': rows, 'has_more': has_more}
+    monkeypatch.setattr(stripe_gateway.StripeProvider, 'request', request)
+    assert not stripe_gateway.confirm_no_active_reversal('p', 'pi_678', 500)

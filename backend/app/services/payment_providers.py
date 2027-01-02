@@ -235,6 +235,22 @@ class MercadoPagoProvider:
                                'pix' if ptype == 'bank_transfer' else ('card' if 'card' in ptype else 'unknown'), approved,
                                raw_status=d.get('status'), refunded_cents=refunded)
 
+    def confirm_external_refund(self, provider_payment_id: str, refund_id: str, amount_cents: int) -> bool:
+        """Consulta uma devolução existente sem criar operação financeira."""
+        if not str(provider_payment_id).isdigit() or not str(refund_id).isdigit():
+            return False
+        try:
+            response = httpx.get(f'{MP_API}/v1/payments/{provider_payment_id}/refunds/{refund_id}',
+                                 headers=self._headers(), timeout=15)
+            data = response.json() if response.status_code == 200 else None
+            amount = Decimal(str(data.get('amount'))) * 100 if isinstance(data, dict) else None
+        except (httpx.HTTPError, ValueError, TypeError, DecimalException):
+            return False
+        return bool(data and str(data.get('id')) == str(refund_id)
+                    and str(data.get('payment_id')) == str(provider_payment_id)
+                    and data.get('status') == 'approved' and amount.is_finite()
+                    and amount == amount_cents)
+
     def search_payment_ids(self, external_reference: str) -> list[str]:
         """Procura todos os pagamentos da referência; nunca aceita uma resposta truncada."""
         ids = []

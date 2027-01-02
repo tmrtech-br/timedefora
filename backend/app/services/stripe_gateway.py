@@ -265,10 +265,35 @@ def confirm_no_active_reversal(payment_id: str, provider_payment_id: str, refund
     intent = StripeProvider().request('GET', f'/payment_intents/{provider_payment_id}',
                                       params={'expand[]': 'latest_charge'})
     metadata, charge = intent.get('metadata') or {}, intent.get('latest_charge')
-    return bool(metadata.get('payment_id') == str(payment_id) and metadata.get('origin') == settings.api_public_url
-                and intent.get('status') == 'succeeded' and isinstance(charge, dict)
-                and charge.get('disputed') is False and type(charge.get('amount_refunded')) is int
-                and charge['amount_refunded'] == refunded_cents)
+    if not (metadata.get('payment_id') == str(payment_id) and metadata.get('origin') == settings.api_public_url
+            and intent.get('status') == 'succeeded' and isinstance(charge, dict)
+            and type(charge.get('amount_refunded')) is int and charge['amount_refunded'] == refunded_cents):
+        return False
+    if charge.get('disputed') is False:
+        return True
+    charge_id = charge.get('id')
+    if charge.get('disputed') is not True or not isinstance(charge_id, str) or not _OBJECT_ID.fullmatch(charge_id):
+        return False
+    disputes = StripeProvider().request('GET', '/disputes', params={'charge': charge_id, 'limit': 100})
+    rows = disputes.get('data')
+    return bool(disputes.get('has_more') is False and isinstance(rows, list) and rows
+                and all(isinstance(item, dict) and item.get('charge') == charge_id
+                        and item.get('status') == 'won' for item in rows))
+
+
+def confirm_external_refund(payment_id: str, provider_payment_id: str, refund_id: str,
+                            amount_cents: int, refunded_cents: int) -> bool:
+    """Só registra reembolso individual confirmado pelo Stripe e sem reversão ativa."""
+    if not refund_id.startswith('re_') or not _OBJECT_ID.fullmatch(refund_id):
+        return False
+    refund = StripeProvider().request('GET', f'/refunds/{refund_id}')
+    if not (isinstance(refund, dict) and refund.get('id') == refund_id
+            and refund.get('livemode') is False and refund.get('status') == 'succeeded'
+            and refund.get('payment_intent') == provider_payment_id
+            and refund.get('currency') == 'brl' and type(refund.get('amount')) is int
+            and refund['amount'] == amount_cents):
+        return False
+    return confirm_no_active_reversal(payment_id, provider_payment_id, refunded_cents)
 
 
 def _flag_dispute(dispute_id: str) -> str:

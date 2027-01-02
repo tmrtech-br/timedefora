@@ -13,3 +13,7 @@ Não há reversão segura automática depois de operações financeiras. A volta
 Com autorização expressa do owner, em janela sem sessões, restaurar primeiro a função `public.audit_retention_days` exatamente como na migração 150 e reconstruir `public.audit_logs_retention_idx` no mesmo procedimento para manter a classificação consistente. Em seguida, somente depois de conciliar as tentativas que o código antigo não consegue representar e validar saldos, poderá ser planejada a reversão do código e do esquema; a remoção de vínculos e tabelas exige plano de retenção, verificação independente e autorização específica. Não alterar o checksum de uma migração já aplicada: registrar qualquer reversão como nova migração.
 
 `ALTER TABLE refunds` e as referências ficam travados até o commit da 155, inclusive durante o `REINDEX` não concorrente. `lock_timeout=3s` limita a espera para obter as travas, não a duração da reconstrução; estimar tamanho do índice, espaço e tempo e não iniciar com sessões ou escritas financeiras ativas.
+
+## Pendência de interface
+
+As operações de conciliação e resolução de legado exigem interface própria para superadmin no Financeiro. Até essa entrega, a equipe depende das rotas administrativas e o coordenador deve acompanhar a criação do card de tela; as validações e a auditoria permanecem no servidor.

@@ -15,7 +15,10 @@ def test_estorno_da_venda_original_bloqueia_antes_do_preparo(world, freeze, monk
     replacement = response.json()['reservation_id']
     with tx() as conn:
         payment = one(conn, 'select * from payments where reservation_id=%s', (original,))
+        obligation = insert(conn, 'refund_obligations', {'payment_id': payment['id'], 'reservation_id': original,
+            'amount_due_cents': 1})
         insert(conn, 'refunds', {'payment_id': payment['id'], 'reservation_id': original,
+                                 'obligation_id': obligation['id'], 'legacy_uncertain': False,
                                  'amount_cents': 1, 'reason': 'Teste de estorno', 'status': status})
         start = one(conn, 'select starts_at from reservations where id=%s', (replacement,))['starts_at']
     freeze(start)
@@ -316,7 +319,7 @@ def test_superadmin_libera_incerteza_so_apos_conciliacao_sem_pendencia(world, fr
     assert result.status_code == 200, result.text
     with tx() as conn:
         assert one(conn, 'select cleared_at from refund_external_uncertainties where payment_id=%s', (payment['id'],))['cleared_at']
-        assert one(conn, "select 1 from audit_logs where action='refund.external_uncertainty_resolved' and record_id=%s", (str(payment['id']),))
+        assert one(conn, "select 1 from audit_logs where action='refund.external_uncertainty_resolved' and table_name='payments' and record_id=%s", (str(payment['id']),))
 
 
 def test_jogador_retenta_obrigacao_falha_sem_inventar_nova(world, freeze, monkeypatch):
@@ -419,7 +422,7 @@ def test_cancelamento_vincula_retentativa_falha_sem_criar_outra_obrigacao(world,
         assert len({str(r['obligation_id']) for r in rows}) == 1
 
 
-def test_estorno_total_na_reposicao_nao_agenda_encerramento_de_sessao_conectada(world, freeze):
+def test_estorno_total_na_reposicao_agenda_encerramento_de_sessao_conectada(world, freeze):
     from app.services import payments
     from test_card657_refund_policy import _half_used_replacement
 
@@ -434,4 +437,4 @@ def test_estorno_total_na_reposicao_nao_agenda_encerramento_de_sessao_conectada(
         payments.apply_status(conn, payment['id'], 'refunded', 'webhook')
     with tx() as conn:
         session = one(conn, 'select status, forced_end_at from game_sessions where reservation_id=%s', (replacement,))
-    assert session['status'] == 'active' and session['forced_end_at'] is None
+    assert session['status'] == 'active' and session['forced_end_at'] is not None

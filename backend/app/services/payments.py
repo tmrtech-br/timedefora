@@ -283,8 +283,8 @@ def resolve_pending_refund_reservation(conn, r):
         staff_payload = {
             'incidente': 'Reserva com reembolso retido para conciliação',
             'detalhe': (f"Reserva {r['code']}: estorno retido sem retentativa automática. Confira o reembolso "
-                        f'no {label}; se não tiver sido feito, estorne manualmente no {label}. '
-                        'Após a confirmação, cancele a reserva no painel, se ainda necessário.'),
+                        f'no {label} e verifique todos os movimentos antes de tomar qualquer decisão. '
+                        'Não envie outro reembolso enquanto houver dúvida sobre a situação.'),
         }
     preparation.notify_staff(conn, 'staff_incident', staff_payload,
                              dedupe=f"refund-resolution:{r['id']}", link='/admin/reservas')
@@ -467,7 +467,7 @@ def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident
               where done.obligation_id=ob.id and done.status='completed'
                 and done.provider_refund_id is not null), 0) < ob.amount_due_cents)
         limit 1''', (payment_id,)).fetchone():
-        raise conflict('refund_obligation_ambiguous', 'O reembolso está em análise pela equipe.')
+        raise conflict('refund_obligation_ambiguous', 'Há reembolso recusado pendente. Retente ou resolva a obrigação no Financeiro antes de continuar.')
     allocated = conn.execute("""with recursive replacements as (
         select id, status, resolution_notes from reservations where rescheduled_from=%s
         union all
