@@ -31,6 +31,7 @@ function gate(pix, stripe, extra = {}) {
     react,
     './PayoutGate.module.css': { __esModule: true, default: {} },
     '@/lib/hooks': { useApi: (url) => ({ data: url === '/me/stripe-account' ? stripe : pix, loading: false, error: null, reload() {}, ...extra }) },
+    '@/lib/useCooldown': { NOTICE_COOLDOWN_SECONDS: 5, useCooldown: () => 0, cooldownLabel: (label) => label },
   });
 }
 

@@ -4,6 +4,7 @@ import { useId } from 'react';
 import { Landmark, TriangleAlert } from 'lucide-react';
 import { Alert, ModalShell } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
+import { cooldownLabel, NOTICE_COOLDOWN_SECONDS, useCooldown } from '@/lib/useCooldown';
 import styles from './PayoutGate.module.css';
 
 /** Card 676: console novo só com o recebimento configurado (o servidor recusa com `payout_setup_required`). */
@@ -41,6 +42,7 @@ export function PayoutModal({ missing, onClose, onAccept }: {
   missing: PayoutSetupState['missing']; onClose: () => void; onAccept: () => void;
 }) {
   const reasonId = useId();
+  const remaining = useCooldown(NOTICE_COOLDOWN_SECONDS);
   return <ModalShell title="Configure o recebimento primeiro" onClose={onClose} closeButtonClassName={`sm ${styles.close}`}
     allowEscape describedBy={reasonId}>
     <div className={styles.intro}>
@@ -55,13 +57,14 @@ export function PayoutModal({ missing, onClose, onAccept }: {
           <span className={styles.icon} aria-hidden="true"><TriangleAlert size={22} /></span>
           <h3>O que falta</h3>
           <ul className={styles.missing}>
-            {missing.map((item) => <li key={item.name}>
-              <span className="pill amber">{item.status}</span><b>{item.name}</b><span>{item.text}</span>
+            {missing.map((item) => <li key={item.name} className={styles.missingItem}>
+              <span className={`pill amber ${styles.status}`}>{item.status}</span>
+              <div className={styles.missingDetail}><b>{item.name}</b><span>{item.text}</span></div>
             </li>)}
           </ul>
         </section>
       </div>
-      <div className={styles.foot}><button type="button" className="btn primary" onClick={onAccept}>Entendi</button></div>
+      <div className={styles.foot}><button type="button" className="btn primary" disabled={remaining > 0} onClick={onAccept}>{cooldownLabel('Entendi', remaining)}</button></div>
     </div>
   </ModalShell>;
 }
