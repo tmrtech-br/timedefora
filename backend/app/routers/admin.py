@@ -37,7 +37,7 @@ from .common import DeleteIn, Number, SupportMessageIn, jsonable
 from . import psn_accounts
 from ..services import psapp_cleanup, psapp_flow, ps5_cloud, title_catalog, diagnostics
 from ..services import catalog as catalog_service
-from ..services import payment_config, stripe_accounts, stripe_gateway, stripe_reconciliation, stripe_payouts, stripe_provider, stripe_splits, auth as auth_service
+from ..services import payment_config, stripe_accounts, stripe_balance, stripe_gateway, stripe_reconciliation, stripe_payouts, stripe_provider, stripe_splits, auth as auth_service
 
 router = APIRouter(prefix='/admin', tags=['admin'])
 OPERATOR = require_role('operator')
@@ -112,6 +112,14 @@ def _refund_balance(conn, r):
 def turn_budget(p: Principal = Depends(ADMIN)):
     with tx() as conn:
         return turn.budget_status(conn)
+
+
+@router.get('/stripe-balance')
+def stripe_balance_status(p: Principal = Depends(SUPER)):
+    """Card 687: saldo somente leitura do Stripe (modo teste) na Visão geral, restrito a superadmin."""
+    with tx() as conn:
+        payments_live = get_settings(conn).get('payments_live') is True
+    return jsonable(stripe_balance.get_balance(payments_live=payments_live))
 
 
 def _hide_money(p: Principal, rows: list[dict], *fields: str) -> list[dict]:

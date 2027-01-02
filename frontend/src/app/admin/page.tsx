@@ -6,6 +6,7 @@ import {
   TrendingUp, Users, Wallet, Wrench,
 } from 'lucide-react';
 import { exportExcel } from '@/components/admin/exportReport';
+import { StripeBalanceRow } from '@/components/admin/StripeBalanceRow';
 import { TurnBudgetCard } from '@/components/admin/TurnBudgetCard';
 import { ExportButtons } from '@/components/admin/AdminHeader';
 import { downloadReportPdf } from '@/lib/reportPdf';
@@ -115,6 +116,7 @@ export default function Overview() {
             onExcel={() => exportExcel(`visao-geral-${period}`, reportData, exportHeader)} />}
         </div>
       </header>
+      <StripeBalanceRow />
       <ErrorBox error={error} onRetry={reload} />
       <form className="viz-filterbar" onSubmit={(e) => {
         e.preventDefault();
