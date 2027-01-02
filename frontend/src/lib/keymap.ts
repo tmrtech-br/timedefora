@@ -39,7 +39,7 @@ export const DEFAULT_KEYS: Record<Action, string> = {
 
 export type Bindings = { keys: Record<Action, string>; mouse_look: boolean; mouse_sensitivity: number; show_stream_stats: boolean; custom: boolean };
 export const DEFAULT_BINDINGS: Bindings = { keys: DEFAULT_KEYS, mouse_look: true, mouse_sensitivity: 1, show_stream_stats: false, custom: false };
-export const SESSION_SHORTCUTS = { audio: 'F8', fullscreen: 'F9' } as const;
+export const SESSION_SHORTCUTS = { audio: 'F8', fullscreen: 'F9', quality: 'F10' } as const;
 const BINDINGS_UPDATED = 'lp-input-bindings-updated';
 
 function notifyBindingsUpdated() {

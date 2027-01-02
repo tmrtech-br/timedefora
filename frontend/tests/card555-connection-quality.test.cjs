@@ -78,15 +78,15 @@ test('sem vídeo ao vivo recomeça; aba escondida não conta', () => {
   assert.equal(advanceQuality(bad, slow, false).seen, bad.seen + 1);
 });
 
-test('preferência desligada é lembrada; sem armazenamento fica ligado', () => {
+test('preferência inicia desligada, lembra escolha e sem armazenamento fica desligada', () => {
   const data = new Map();
   const store = () => ({ getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v) });
   const broken = () => { throw new Error('bloqueado'); };
-  assert.equal(readQualityPreference(store), true);
-  writeQualityPreference(store, false);
   assert.equal(readQualityPreference(store), false);
   writeQualityPreference(store, true);
   assert.equal(readQualityPreference(store), true);
-  assert.equal(readQualityPreference(broken), true);
-  writeQualityPreference(broken, false);
+  writeQualityPreference(store, false);
+  assert.equal(readQualityPreference(store), false);
+  assert.equal(readQualityPreference(broken), false);
+  writeQualityPreference(broken, true);
 });

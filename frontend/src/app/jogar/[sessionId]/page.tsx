@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { withDiagnosticQuery } from '@/lib/diagnostic-query';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarPlus, Gamepad2, Headphones, Keyboard, ListOrdered, Maximize, Menu, Power, Unplug, X, Loader2 } from 'lucide-react';
+import { CalendarPlus, Gamepad2, Headphones, Keyboard, ListOrdered, Maximize, Menu, Power, Unplug, Wifi, WifiOff, X, Loader2 } from 'lucide-react';
 import ConsoleVideo, { type VideoStats } from '@/components/ConsoleVideo';
 import SpectatorPreference from '@/components/SpectatorPreference';
 import TouchGamepad from '@/components/TouchGamepad';
@@ -82,6 +82,7 @@ function Player() {
   const axes = useRef<Record<string, number>>({});
   const [vstats, setVstats] = useState<VideoStats | null>(null);
   const [qualityOn, setQualityOn] = useQualityPreference();
+  const toggleQuality = useCallback(() => setQualityOn(!qualityOn), [qualityOn, setQualityOn]);
   const [diagVideo, setDiagVideo] = useState(false);
   const [diagnosticSearch, setDiagnosticSearch] = useState('');
   const [videoDiag, setVideoDiag] = useState<VideoDiagnostic | null>(null);
@@ -365,7 +366,7 @@ function Player() {
       send({ type: 'button', name: a, pressed: down });
     };
     const isShortcut = (e: KeyboardEvent) => e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey
-      && (e.code === SESSION_SHORTCUTS.audio || e.code === SESSION_SHORTCUTS.fullscreen);
+      && (e.code === SESSION_SHORTCUTS.audio || e.code === SESSION_SHORTCUTS.fullscreen || e.code === SESSION_SHORTCUTS.quality);
     const keyDown = (e: KeyboardEvent) => { const a = codeToAction[e.code]; if (!a || e.repeat || typing(e) || isShortcut(e)) return; e.preventDefault(); physicalKeys.set(e.code, a); press(a, true); };
     const keyUp = (e: KeyboardEvent) => { physicalKeys.delete(e.code); const a = codeToAction[e.code]; if (a) press(a, false); };
     const onScreen = (e: Event) => !!screen.current && screen.current.contains(e.target as Node);
@@ -456,12 +457,13 @@ function Player() {
       if ((event.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable="true"]')) return;
       if (event.code === SESSION_SHORTCUTS.audio) toggleSound();
       else if (event.code === SESSION_SHORTCUTS.fullscreen) fullScreen();
+      else if (event.code === SESSION_SHORTCUTS.quality) toggleQuality();
       else return;
       event.preventDefault();
     };
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
-  }, [confirmEnd, fullScreen, s?.status, takenOver, toggleSound, token]);
+  }, [confirmEnd, fullScreen, s?.status, takenOver, toggleQuality, toggleSound, token]);
 
   // Card 457: o menu do console não aparece depois de uma queda. A queda cobre; a conferência libera.
   const screenState = s?.console_connection?.screen_recovery;
@@ -595,6 +597,7 @@ function Player() {
           <div className="play-rail" aria-label="Ações da sessão">
             <button className="play-rail-button" onClick={fullScreen} aria-label="Tela cheia" aria-keyshortcuts="Alt+F9"><Maximize size={22} aria-hidden /><span>Tela cheia</span></button>
             <button className={`play-rail-button${touchMode ? ' active' : ''}`} onClick={() => { resetWebRtcControls(sessionId); window.dispatchEvent(new Event('locaplay-input-reset')); setTouchMode(!touchMode); }} aria-pressed={touchMode} aria-label={touchMode ? 'Ocultar controle na tela' : 'Controle na tela'}><Gamepad2 size={22} aria-hidden /><span>{touchMode ? 'Ocultar controle na tela' : 'Controle na tela'}</span></button>
+            <button type="button" className={`play-rail-button${qualityOn ? ' active' : ''}`} onClick={toggleQuality} aria-pressed={qualityOn} aria-keyshortcuts={`Alt+${SESSION_SHORTCUTS.quality}`} aria-label={qualityOn ? 'Ocultar indicador de rede (Wi-Fi)' : 'Mostrar indicador de rede (Wi-Fi)'}>{qualityOn ? <Wifi size={22} aria-hidden /> : <WifiOff size={22} aria-hidden />}<span>{qualityOn ? 'Ocultar indicador de rede (Wi-Fi)' : 'Mostrar indicador de rede (Wi-Fi)'}</span></button>
             <button className={`play-rail-button${side === 'controls' ? ' active' : ''}`} onClick={() => setSide(side === 'controls' ? null : 'controls')} aria-expanded={side === 'controls'} aria-label={side === 'controls' ? 'Ocultar comandos' : 'Ver comandos'}><Keyboard size={22} aria-hidden /><span>{side === 'controls' ? 'Ocultar comandos' : 'Ver comandos'}</span></button>
             {inputAllowed && <button type="button" className="play-rail-button" aria-label="Options (Start)" onClick={() => { send({ type: 'button', name: 'options', pressed: true }); window.setTimeout(() => send({ type: 'button', name: 'options', pressed: false }), 150); screen.current?.focus(); }}><Menu size={22} aria-hidden /><span>Options (Start)</span></button>}
             <button className={`play-rail-button${side === 'support' ? ' active' : ''}`} onClick={() => setSide(side === 'support' ? null : 'support')} aria-expanded={side === 'support'} aria-label={unread > 0 && side !== 'support' ? `Suporte, ${unread} resposta(s) nova(s)` : 'Suporte'}><Headphones size={22} aria-hidden /><span>Suporte</span>{unread > 0 && side !== 'support' && <i className="badge-dot" aria-hidden>{unread}</i>}</button>
@@ -611,7 +614,7 @@ function Player() {
                     awaitingVideo={playerConnecting} onVideoReady={reload} hadVideo={hadVideo}
                     videoGeneration={s.console_connection?.video_generation || 0} reconnecting={reconnecting} reconnectSeconds={reconnecting ? reconnectLeft : undefined}
                     diagVideo={diagVideo} reportVideoDiag={diagVideo && isStaff} onToggleSound={toggleSound} onStats={setVstats} onVideoDiag={diagVideo ? setVideoDiag : undefined}
-                    badge={qualityOn && <ConnectionQuality stats={vstats} />} />
+                    badge={<ConnectionQuality stats={vstats} visible={qualityOn} />} />
                 : <div className="sim-screen"><Gamepad2 size={64} aria-hidden /><h2>{s.simulated ? 'Stream simulado' : 'Sua partida está quase pronta…'}</h2>
                   {s.simulated && <p>Entrada: {inputStatus}</p>}
                   {!token && <p role="status">{entryFailed ? 'Não foi possível abrir o jogo nesta tela. ' : manualEntryRequired ? 'Confirme para entrar no jogo nesta tela. ' : 'Preparando o jogo nesta tela. '}{s.status === 'active' && s.reservation_id
@@ -682,7 +685,7 @@ function Player() {
                   <KeyLegend bindings={bindings} compact />
                   <label className="conn-quality-toggle"><input type="checkbox" checked={qualityOn} onChange={(e) => setQualityOn(e.target.checked)} /> Mostrar aviso de qualidade da conexão</label>
                   <p className="small dim" style={{ margin: 0 }}>Controle USB/Bluetooth: os botões funcionam como no console. PS, Touchpad{!shareOn && ' e Share'} ficam bloqueados por segurança.</p>
-                  <p className="small muted"><kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.audio}</kbd> Som · <kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.fullscreen}</kbd> Tela cheia</p>
+                  <p className="small muted"><kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.audio}</kbd> Som · <kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.fullscreen}</kbd> Tela cheia · <kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.quality}</kbd> Indicador de rede</p>
                   {features?.controls_menu_enabled && <p className="small" style={{ margin: 0 }}><a className="link-purple" href="/controles" target="_blank" rel="noopener noreferrer">Personalizar em nova aba</a></p>}
                 </div>
               </aside>)}

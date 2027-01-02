@@ -36,15 +36,15 @@ function grade(sample: QualitySample, current: number): Grade {
   return out;
 }
 
-const STORAGE_KEY = 'tdf.connection_quality';
+export const QUALITY_STORAGE_KEY = 'tdf.connection_quality';
 type Store = Pick<Storage, 'getItem' | 'setItem'>;
 
-/** Preferência por aparelho; ligado até a pessoa desligar. */
+/** Preferência por aparelho; desligado por padrão até a pessoa ligar. */
 export function readQualityPreference(store: () => Store): boolean {
-  try { return store().getItem(STORAGE_KEY) !== '0'; } catch { return true; }
+  try { return store().getItem(QUALITY_STORAGE_KEY) === '1'; } catch { return false; }
 }
 export function writeQualityPreference(store: () => Store, on: boolean): void {
-  try { store().setItem(STORAGE_KEY, on ? '1' : '0'); } catch { /* vale só nesta tela */ }
+  try { store().setItem(QUALITY_STORAGE_KEY, on ? '1' : '0'); } catch { /* vale só nesta tela */ }
 }
 
 /** Sem vídeo ao vivo (reconectando) recomeça; com a aba escondida o FPS cai sem culpa da rede. */
