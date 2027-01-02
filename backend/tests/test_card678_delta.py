@@ -12,6 +12,102 @@ def _body(rid, amount, evidence='ev-678', incident=None, due=None):
             'reason': 'Comprovante conferido', 'confirm_no_active_reversal': True}
 
 
+def test_parciais_sem_incidente_nao_criam_duas_obrigacoes(world, freeze):
+    from app.services import refund_obligations
+    _, rid = _falhou(world, freeze, 'c678d3parcelas')
+    admin, _ = admin_api('c678d3parcelasa')
+    with tx() as conn:
+        p = one(conn, 'select * from payments where reservation_id=%s', (rid,))
+        common = {'payment_id': p['id'], 'reservation_id': rid, 'amount_cents': 750,
+                  'status': 'failed', 'reason': 'Legado', 'created_at': at(2, 8)}
+        first = insert(conn, 'refunds', common)
+        second = insert(conn, 'refunds', common)
+    for row, evidence in ((first, 'parte-678-a'), (second, 'parte-678-b')):
+        response = admin.post(f"/admin/refund-obligations/legacy/{row['id']}/resolve", json=_body(rid, 750, evidence, due=1500))
+        assert response.status_code == 200, response.text
+    with tx() as conn:
+        obligations = conn.execute('select * from refund_obligations where payment_id=%s', (p['id'],)).fetchall()
+        assert len(obligations) == 1
+        confirmed = one(conn, "select sum(amount_cents) n from refunds where obligation_id=%s and status='completed'", (obligations[0]['id'],))['n']
+        assert confirmed == 1500 and obligations[0]['amount_due_cents'] - confirmed == 0
+        assert one(conn, 'select 1 from refund_obligation_resolutions where obligation_id=%s', (obligations[0]['id'],))
+        assert not refund_obligations.chain_blocked(conn, rid, include_original=True)
+
+
+def test_falha_maior_nao_e_encerrada_por_comprovante_menor(world, freeze):
+    _, rid = _falhou(world, freeze, 'c678d3maior')
+    admin, _ = admin_api('c678d3maiora')
+    with tx() as conn:
+        p = one(conn, 'select * from payments where reservation_id=%s', (rid,))
+        common = {'payment_id': p['id'], 'reservation_id': rid, 'created_at': at(2, 8), 'reason': 'Legado'}
+        done = insert(conn, 'refunds', {**common, 'amount_cents': 500, 'status': 'completed', 'provider_refund_id': 'maior-678'})
+        failed = insert(conn, 'refunds', {**common, 'amount_cents': 900, 'status': 'failed'})
+    assert admin.post(f"/admin/refund-obligations/legacy/{done['id']}/resolve", json=_body(rid, 500, 'maior-678')).status_code == 200
+    result = admin.post(f"/admin/refund-obligations/legacy/{failed['id']}/resolve", json=_body(rid, 500, 'maior-678'))
+    assert result.status_code in (409, 422), result.text
+    with tx() as conn:
+        assert one(conn, 'select obligation_id from refunds where id=%s', (failed['id'],))['obligation_id'] is None
+
+
+def test_saldo_parcial_exige_vinculo_na_nova_tentativa(world, freeze):
+    _, rid = _falhou(world, freeze, 'c678d3saldo')
+    admin, _ = admin_api('c678d3saldoa')
+    with tx() as conn:
+        p = one(conn, 'select * from payments where reservation_id=%s', (rid,))
+        ob = insert(conn, 'refund_obligations', {'payment_id': p['id'], 'reservation_id': rid, 'amount_due_cents': 500})
+        failed = insert(conn, 'refunds', {'payment_id': p['id'], 'reservation_id': rid, 'obligation_id': ob['id'],
+            'legacy_uncertain': False, 'amount_cents': 300, 'reason': 'Parcela', 'status': 'failed', 'created_at': at(2, 8)})
+    assert admin.post(f"/admin/refund-obligations/legacy/{failed['id']}/resolve", json=_body(rid, 300, 'saldo-678', due=500)).status_code == 200
+    result = admin.post(f"/admin/payments/{p['id']}/refund", json={'amount_cents': 200, 'reason': 'Saldo sem vínculo'})
+    assert result.status_code == 409, result.text
+    with tx() as conn:
+        assert one(conn, 'select count(*) n from refund_obligations where payment_id=%s', (p['id'],))['n'] == 1
+
+
+def test_irma_concluida_sem_referencia_exige_conciliacao_primeiro(world, freeze):
+    _, rid = _falhou(world, freeze, 'c678d3semref')
+    admin, _ = admin_api('c678d3semrefa')
+    with tx() as conn:
+        p = one(conn, 'select * from payments where reservation_id=%s', (rid,))
+        inc = insert(conn, 'service_incidents', {'reservation_id': rid, 'console_id': world['console']['id'],
+            'kind': 'console_failure', 'description': 'Teste'})
+        common = {'payment_id': p['id'], 'reservation_id': rid, 'incident_id': inc['id'],
+                  'amount_cents': 500, 'created_at': at(2, 8), 'reason': 'Legado'}
+        failed = insert(conn, 'refunds', {**common, 'status': 'failed'})
+        done = insert(conn, 'refunds', {**common, 'status': 'completed'})
+    response = admin.post(f"/admin/refund-obligations/legacy/{failed['id']}/resolve", json=_body(rid, 500, 'semref-678', inc['id'], 1000))
+    assert response.status_code == 409, response.text
+    with tx() as conn:
+        assert one(conn, 'select obligation_id from refunds where id=%s', (done['id'],))['obligation_id'] is None
+
+
+def test_platform_refund_nao_expoe_mensagem_interna(world, freeze):
+    api, rid = _falhou(world, freeze, 'c678d3priv')
+    with tx() as conn:
+        p = one(conn, 'select * from payments where reservation_id=%s', (rid,))
+        insert(conn, 'refunds', {'payment_id': p['id'], 'reservation_id': rid,
+            'amount_cents': 500, 'reason': 'Legado', 'status': 'failed'})
+    response = api.post(f'/reservations/{rid}/platform-refund', json={})
+    assert response.status_code == 409, response.text
+    text = response.json()['detail'].lower()
+    assert 'financeiro' not in text and 'recusado' not in text and 'equipe' in text
+
+
+def test_mesmo_comprovante_com_outra_caixa_nao_conta_duas_vezes(world, freeze):
+    _, rid = _falhou(world, freeze, 'c678d3case')
+    admin, _ = admin_api('c678d3casea')
+    with tx() as conn:
+        p = one(conn, 'select * from payments where reservation_id=%s', (rid,))
+        common = {'payment_id': p['id'], 'reservation_id': rid, 'created_at': at(2, 8),
+                  'amount_cents': 500, 'status': 'failed', 'reason': 'Legado'}
+        first, second = insert(conn, 'refunds', common), insert(conn, 'refunds', common)
+    assert admin.post(f"/admin/refund-obligations/legacy/{first['id']}/resolve", json=_body(rid, 500, 'RE_sondaX', due=1000)).status_code == 200
+    response = admin.post(f"/admin/refund-obligations/legacy/{second['id']}/resolve", json=_body(rid, 500, 're_SONDAx', due=1000))
+    assert response.status_code in (200, 409), response.text
+    with tx() as conn:
+        assert one(conn, "select sum(amount_cents) s from refunds where payment_id=%s and status='completed'", (p['id'],))['s'] == 500
+
+
 def test_falha_coberta_nao_pode_ser_contabilizada_de_novo(world, freeze):
     _, rid = _falhou(world, freeze, 'c678delta1')
     admin, _ = admin_api('c678delta1a')
@@ -154,7 +250,10 @@ def test_legado_sem_incidente_vincula_irma_sem_duplicar(world, freeze, first_com
         failed = insert(conn, 'refunds', {**common, 'amount_cents': failed_amount, 'reason': 'Falhou', 'status': 'failed'})
         done = insert(conn, 'refunds', {**common, 'reason': 'Confirmado', 'status': 'completed', 'provider_refund_id': 'sem-incidente-confirmado'})
     for row in ((done, failed) if first_completed else (failed, done)):
-        response = admin.post(f"/admin/refund-obligations/legacy/{row['id']}/resolve", json=_body(rid, 500, 'sem-incidente-confirmado'))
+        body = _body(rid, 500, 'sem-incidente-confirmado')
+        if row['id'] == failed['id'] and failed_amount != 500:
+            body['confirm_attempt_amount_difference'] = True
+        response = admin.post(f"/admin/refund-obligations/legacy/{row['id']}/resolve", json=body)
         assert response.status_code == 200, response.text
     with tx() as conn:
         rows = conn.execute('select * from refunds where payment_id=%s', (p['id'],)).fetchall()

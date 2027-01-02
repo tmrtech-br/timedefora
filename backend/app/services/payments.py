@@ -415,7 +415,7 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
 
 
 def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident_id=None, intent_id=None, cancellation_request_id=None,
-                    claimant_id=None, obligation_id=None, obligation_due_cents=None):
+                    claimant_id=None, obligation_id=None, obligation_due_cents=None, staff_message=False):
     # A inserção do estorno também referencia a reserva por chave estrangeira.
     _lock_payment_reservation(conn, payment_id)
     p = conn.execute('select * from payments where id=%s for update', (payment_id,)).fetchone()
@@ -459,16 +459,20 @@ def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident
         return existing
     if not p or p['status'] != 'approved':
         raise conflict('not_refundable', 'Somente pagamentos aprovados podem ser reembolsados.')
-    if incident_id is None and obligation_id is None and conn.execute('''select 1 from refunds rf
+    if incident_id is None and obligation_id is None and (conn.execute('''select 1 from refund_obligations ob
+        where ob.payment_id=%s and not exists (select 1 from refund_obligation_resolutions rs where rs.obligation_id=ob.id)
+          and coalesce((select sum(done.amount_cents) from refunds done where done.obligation_id=ob.id
+              and done.status='completed' and done.provider_refund_id is not null),0) < ob.amount_due_cents
+        limit 1''', (payment_id,)).fetchone() or conn.execute('''select 1 from refunds rf
         left join refund_obligations ob on ob.id=rf.obligation_id
         left join refund_obligation_resolutions rs on rs.obligation_id=rf.obligation_id
         where rf.payment_id=%s and rf.status='failed' and rs.id is null
           and (ob.id is null or coalesce((select sum(done.amount_cents) from refunds done
               where done.obligation_id=ob.id and done.status='completed'
                 and done.provider_refund_id is not null), 0) < ob.amount_due_cents)
-        limit 1''', (payment_id,)).fetchone():
+        limit 1''', (payment_id,)).fetchone()):
         message = ('Há reembolso recusado pendente. Retente ou resolva a obrigação no Financeiro antes de continuar.'
-                   if by_user else 'O reembolso está em análise pela equipe.')
+                   if staff_message else 'O reembolso está em análise pela equipe.')
         raise conflict('refund_obligation_ambiguous', message)
     allocated = conn.execute("""with recursive replacements as (
         select id, status, resolution_notes from reservations where rescheduled_from=%s
@@ -508,10 +512,10 @@ def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident
 
 
 def create_refund(conn, payment_id, amount_cents: int, reason: str, by_user, *, incident_id=None, intent_id=None, cancellation_request_id=None,
-                  claimant_id=None, obligation_id=None, obligation_due_cents=None) -> dict:
+                  claimant_id=None, obligation_id=None, obligation_due_cents=None, staff_message=False) -> dict:
     refund = _request_refund(conn, payment_id, amount_cents, reason, by_user, incident_id=incident_id, intent_id=intent_id,
                              cancellation_request_id=cancellation_request_id, claimant_id=claimant_id,
-                             obligation_id=obligation_id, obligation_due_cents=obligation_due_cents)
+                             obligation_id=obligation_id, obligation_due_cents=obligation_due_cents, staff_message=staff_message)
     if refund['status'] in ('completed', 'failed'):
         return refund
     return refund_after_commit(conn, refund)

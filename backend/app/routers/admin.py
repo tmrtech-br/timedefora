@@ -87,7 +87,7 @@ def _resolve_affected(conn, affected: list[dict], resolution: str | None, reason
         scheduling.release_reservation(conn, full, 'cancelled', f'Alteração operacional: {reason}', actor)
         pay, refundable = _refund_balance(conn, full)   # nunca devolve de novo o que já foi devolvido
         if refundable:
-            payments.create_refund(conn, pay['id'], refundable, f'Alteração operacional: {reason}', actor)
+            payments.create_refund(conn, pay['id'], refundable, f'Alteração operacional: {reason}', actor, staff_message=True)
         notifications.notify(conn, str(r['user_id']), 'schedule_changed', {'codigo': r['code'], 'motivo': reason},
                              dedupe=f"schedule_changed:{r['id']}", link='/sessoes')
         audit_event(conn, 'reservation.cancelled_by_admin', 'reservations', r['id'], reason=reason)
@@ -2674,7 +2674,7 @@ def admin_cancel(rid: uuid.UUID, body: AdminCancelIn, background: BackgroundTask
             scheduling.release_reservation(conn, r, 'cancelled', body.reason, p.user_id)
         pay, refundable = _refund_balance(conn, r) if body.refund else (None, 0)
         if refundable:
-            payments.create_refund(conn, pay['id'], refundable, body.reason, p.user_id)
+            payments.create_refund(conn, pay['id'], refundable, body.reason, p.user_id, staff_message=True)
         notifications.notify(conn, str(r['user_id']), 'reservation_cancelled', {'codigo': r['code']}, dedupe=f'admin_cancel:{rid}', link='/sessoes')
         audit_event(conn, 'reservation.admin_cancel', 'reservations', rid, reason=body.reason, details={'refund': body.refund})
     if not s:
@@ -3029,7 +3029,7 @@ def resolve_incident(iid: uuid.UUID, body: ResolveIncidentIn, p: Principal = Dep
                 if amount > 0:
                     forced_end.require_confirmation(conn, pay['id'], amount, body.confirm_active_session)
                     refund = payments.create_refund(conn, pay['id'], amount, 'Compensação de incidente',
-                                                    p.user_id, incident_id=iid, **claimant)
+                                                    p.user_id, incident_id=iid, staff_message=True, **claimant)
         if refund and refund['status'] == 'completed' and refund.get('obligation_id'):
             from ..services import refund_obligations
             obligation = one(conn, 'select * from refund_obligations where id=%s for update', (refund['obligation_id'],))
@@ -3124,7 +3124,7 @@ def admin_refund(pid: uuid.UUID, body: RefundIn, p: Principal = Depends(ADMIN)):
             intent_id=body.intent_id, cancellation_request_id=body.cancellation_request_id,
             obligation_id=body.obligation_id, incident_id=obligation['incident_id'] if obligation else None,
             claimant_id=obligation['reservation_id'] if obligation else None,
-            obligation_due_cents=body.obligation_due_cents)
+            obligation_due_cents=body.obligation_due_cents, staff_message=True)
     return jsonable(refund)
 
 
@@ -3156,6 +3156,7 @@ class RefundLegacyResolutionIn(BaseModel):
     provider_evidence_at: AwareDatetime
     provider_evidence: str = Field(min_length=3, max_length=200, pattern=r'^[A-Za-z0-9_.:-]+$')
     confirm_no_active_reversal: StrictBool
+    confirm_attempt_amount_difference: StrictBool = False
     reason: str = Field(min_length=5, max_length=500)
 
     @field_validator('provider_evidence')
@@ -3200,7 +3201,7 @@ def resolve_refund_legacy(refund_id: uuid.UUID, body: RefundLegacyResolutionIn, 
                   if refund['obligation_id'] else None)
         actual_incident = refund['incident_id'] or (linked['incident_id'] if linked else None)
         if (str(actual_incident) != str(body.incident_id)
-                or (refund['provider_refund_id'] and refund['provider_refund_id'] != body.provider_evidence.strip())):
+                or (refund['provider_refund_id'] and refund['provider_refund_id'].lower() != body.provider_evidence.strip().lower())):
             raise conflict('refund_resolution_unavailable', 'Reembolso indisponível para esta análise.')
         first_attempt = one(conn, """select min(created_at) earliest from refunds where payment_id=%s and
             (id=%s or (%s::uuid is not null and incident_id=%s::uuid)
@@ -3219,7 +3220,7 @@ def resolve_refund_legacy(refund_id: uuid.UUID, body: RefundLegacyResolutionIn, 
         if body.incident_id and not one(conn, 'select id from service_incidents where id=%s and reservation_id=%s',
                                         (body.incident_id, body.reservation_id)):
             raise conflict('refund_resolution_unavailable', 'Reembolso indisponível para esta análise.')
-        verified = one(conn, """select * from refunds where payment_id=%s and provider_refund_id=%s
+        verified = one(conn, """select * from refunds where payment_id=%s and lower(provider_refund_id)=lower(%s)
             and status='completed' for update""", (pay['id'], body.provider_evidence.strip()))
         verified_obligation = (one(conn, 'select incident_id from refund_obligations where id=%s',
                                    (verified['obligation_id'],)) if verified and verified['obligation_id'] else None)
@@ -3244,6 +3245,12 @@ def resolve_refund_legacy(refund_id: uuid.UUID, body: RefundLegacyResolutionIn, 
             obligation = one(conn, 'select * from refund_obligations where id=%s for update', (verified['obligation_id'],))
         elif body.incident_id:
             obligation = one(conn, 'select * from refund_obligations where incident_id=%s for update', (body.incident_id,))
+        else:
+            candidates = all_(conn, '''select * from refund_obligations where payment_id=%s
+                and reservation_id=%s and incident_id is null order by id for update''', (pay['id'], body.reservation_id))
+            if len(candidates) > 1:
+                raise conflict('refund_resolution_unavailable', 'Há mais de uma obrigação para análise no Financeiro.')
+            obligation = candidates[0] if candidates else None
         if obligation and (str(obligation['payment_id']) != str(pay['id'])
                 or str(obligation['reservation_id']) != str(body.reservation_id)
                 or str(obligation['incident_id']) != str(body.incident_id)
@@ -3252,10 +3259,13 @@ def resolve_refund_legacy(refund_id: uuid.UUID, body: RefundLegacyResolutionIn, 
         if not obligation:
             obligation = insert(conn, 'refund_obligations', {'payment_id': pay['id'], 'reservation_id': body.reservation_id,
                 'incident_id': body.incident_id, 'amount_due_cents': body.amount_due_cents})
+        if refund['status'] == 'failed' and verified and refund['amount_cents'] != body.provider_amount_cents:
+            if refund['amount_cents'] > obligation['amount_due_cents'] or not body.confirm_attempt_amount_difference:
+                raise conflict('refund_resolution_unavailable', 'Confira o valor da tentativa antes de vinculá-la.')
         already_resolved = one(conn, 'select * from refund_obligation_resolutions where obligation_id=%s for update', (obligation['id'],))
         if already_resolved:
             if (not verified or str(verified['obligation_id']) != str(obligation['id'])
-                    or already_resolved['provider_evidence'] != body.provider_evidence.strip()
+                    or already_resolved['provider_evidence'].lower() != body.provider_evidence.strip().lower()
                     or (refund['status'] != 'failed' and str(refund['id']) != str(verified['id']))):
                 raise conflict('refund_evidence_used', 'Este comprovante já foi utilizado em outra análise.')
             conn.execute('update refunds set obligation_id=%s, legacy_uncertain=false where id=%s', (obligation['id'], refund_id))
@@ -3263,6 +3273,9 @@ def resolve_refund_legacy(refund_id: uuid.UUID, body: RefundLegacyResolutionIn, 
                         details={'obligation_id': str(obligation['id']), 'linked_only': True})
             return {'ok': True}
         if body.incident_id:
+            if one(conn, """select 1 from refunds where payment_id=%s and incident_id=%s and status='completed'
+                and provider_refund_id is null and id<>%s limit 1""", (pay['id'], body.incident_id, refund_id)):
+                raise conflict('refund_resolution_unavailable', 'Concilie primeiro a tentativa concluída sem referência.')
             conn.execute("""update refunds set obligation_id=%s, legacy_uncertain=false
                 where payment_id=%s and incident_id=%s and obligation_id is null and status='completed'""",
                 (obligation['id'], pay['id'], body.incident_id))
@@ -3563,7 +3576,7 @@ def decide(crid: uuid.UUID, body: DecideIn, background: BackgroundTasks, p: Prin
             if r['status'] in ('confirmed', 'pending_payment') or (r['status'] == 'active' and not active_session):
                 scheduling.release_reservation(conn, r, 'cancelled', cr['reason'], p.user_id)
             if pay and amount > 0:
-                payments.create_refund(conn, pay['id'], amount, body.notes, p.user_id, cancellation_request_id=crid)
+                payments.create_refund(conn, pay['id'], amount, body.notes, p.user_id, cancellation_request_id=crid, staff_message=True)
                 if body.refund_cents is not None:
                     preparation.notify_staff(conn, 'staff_incident', {
                         'incidente': 'Estorno parcial definido pela operação',
