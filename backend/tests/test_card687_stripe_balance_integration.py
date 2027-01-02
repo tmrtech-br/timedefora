@@ -2,7 +2,7 @@
 from types import SimpleNamespace
 
 from app.services import stripe_balance, stripe_provider
-from conftest import admin_api, client, login, make_user
+from conftest import Api, admin_api, login, make_user
 
 
 def test_stripe_balance_restrito_a_superadmin_e_com_cache(world, monkeypatch):
@@ -26,7 +26,7 @@ def test_stripe_balance_restrito_a_superadmin_e_com_cache(world, monkeypatch):
 
     monkeypatch.setattr(stripe_provider.httpx, 'request', fake_request)
 
-    assert client().get('/admin/stripe-balance').status_code == 401
+    assert Api().get('/admin/stripe-balance').status_code == 401
     player = login(make_user('jogador_687'))
     assert player.get('/admin/stripe-balance').status_code == 403
     operator, _ = admin_api(username='operador_687', role='operator')
