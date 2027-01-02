@@ -11,10 +11,12 @@ from __future__ import annotations
 import logging
 from datetime import date, datetime
 
+from psycopg.types.json import Jsonb
+
 from ..core import timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.errors import conflict, not_found, unprocessable
-from .payout_discount_rules import can_contest, contest_due, decision_due, next_status, plan
+from .payout_discount_rules import can_contest, contest_due, decision_due, next_status, plan, target_cents
 from .streamer_review_deadline import BRASILIA
 from .settings_store import get_settings
 
@@ -36,6 +38,26 @@ def _holidays(conn) -> set[date]:
         return {date.fromisoformat(v) for v in value or []}
     except (TypeError, ValueError):
         return set()        # calendário ilegível: nenhum prazo é calculado
+
+
+def published_at(conn) -> datetime | None:
+    """Marco de publicação das regras: descontos só alcançam fatos ocorridos depois dele."""
+    found = one(conn, "select value from global_settings where key='payout_discounts_since'")
+    return datetime.fromisoformat(found['value']) if found else None
+
+
+def publish(conn, *, reason: str, by_user) -> datetime:
+    """Grava o marco uma única vez, com a hora do servidor: não pode ser alterado nem antecipado."""
+    reason = (reason or '').strip()
+    if not 5 <= len(reason) <= 500:
+        raise unprocessable('validation_error', 'Informe um motivo em 5 a 500 caracteres.')
+    inserted = one(conn, """insert into global_settings(key,value,updated_by) values ('payout_discounts_since',%s,%s)
+        on conflict (key) do nothing returning key""", (Jsonb(timeutil.now().isoformat()), by_user))
+    at = published_at(conn)
+    if inserted:
+        audit_event(conn, 'payment.payout_discounts_published', 'global_settings', 'payout_discounts_since',
+                    reason=reason, details={'published_at': at.isoformat()})
+    return at
 
 
 def _event(conn, item_id, event: str, *, actor=None, cents=None, owner_payout_id=None, streamer_payout_id=None) -> None:
@@ -132,7 +154,7 @@ def _source(conn, source_type: str, source_id, chain: list) -> dict | None:
             where rf.id=%s and rf.status='completed' and not p.is_duplicate and p.reservation_id=any(%s)""",
         'payment_reversal': """select (select min(e.created_at) from payment_events e where e.payment_id=p.id
                 and e.to_status in ('refunded','charged_back') and coalesce(e.details->>'ignored','')<>'true') at,
-              p.id payment_id, null::uuid incident_id
+              p.id payment_id, null::uuid incident_id, p.status payment_status
             from payments p where p.id=%s and not p.is_duplicate
               and p.status in ('refunded','charged_back') and p.reservation_id=any(%s)""",
         'incident': """select i.resolved_at at, null::uuid payment_id, i.id incident_id
@@ -143,16 +165,17 @@ def _source(conn, source_type: str, source_id, chain: list) -> dict | None:
 
 
 def _same_fact(conn, column: str, beneficiary_id, source_type: str, source: dict) -> bool:
-    """O mesmo dinheiro por outro caminho: estorno x reversão do pagamento, ou estorno x incidente."""
+    """O mesmo dinheiro por outro caminho: estorno x reversão do pagamento, ou estorno x incidente.
+    Contestação do cartão/banco depois de um estorno parcial é aceita: o teto do valor pago limita o restante."""
     return bool(one(conn, f"""select 1 from payout_discounts d where d.{column}=%(who)s and d.status<>'released'
         and ((%(type)s='refund' and d.source_type='payment_reversal' and d.source_id=%(payment)s)
           or (%(type)s='refund' and d.source_type='incident' and d.source_id=%(incident)s)
-          or (%(type)s='payment_reversal' and d.source_type='refund'
+          or (%(type)s='payment_reversal' and %(status)s::text='refunded' and d.source_type='refund'
               and d.source_id in (select id from refunds where payment_id=%(payment)s))
           or (%(type)s='incident' and d.source_type='refund'
               and d.source_id in (select id from refunds where incident_id=%(incident)s)))
         limit 1""", {'who': beneficiary_id, 'type': source_type, 'payment': source['payment_id'],
-                     'incident': source['incident_id']}))
+                     'incident': source['incident_id'], 'status': source.get('payment_status')}))
 
 
 def _paid(conn, kind: str, beneficiary_id, chain: list) -> dict:
@@ -203,6 +226,11 @@ def create(conn, *, beneficiary_kind: str, beneficiary_id, reservation_id, sourc
         raise conflict('sale_not_paid', 'Não há repasse pago desta venda para esta pessoa.')
     if source['at'] <= paid['at']:
         raise conflict('event_before_payment', 'O evento é anterior ao Pix desta venda e já foi considerado nele.')
+    since = published_at(conn)
+    if not since:
+        raise conflict('discounts_not_published', 'As regras de desconto ainda não foram publicadas.')
+    if source['at'] <= since:
+        raise conflict('event_before_publication', 'O evento é anterior à publicação das regras de desconto.')
     used = one(conn, f'''select coalesce(sum(case status when 'released' then 0 when 'decided' then approved_cents
                                                    else amount_cents end),0) n
                          from payout_discounts where {column}=%s and reservation_id=any(%s)''',
@@ -277,6 +305,26 @@ def decide(conn, item_id, *, approved_cents: int, note: str, by_user) -> dict:
     _event(conn, item['id'], 'decided', actor=by_user, cents=approved_cents)
     audit_event(conn, 'payment.payout_discount_decided', 'payout_discounts', item['id'],
                 details={'approved_cents': approved_cents, 'amount_cents': item['amount_cents']})
+    return item
+
+
+def return_manually(conn, item_id, *, amount_cents: int, reason: str, proof: str, by_user) -> dict:
+    """Devolução feita fora do repasse (a equipe já enviou o Pix): baixa o que está retido além do devido."""
+    reason, proof = (reason or '').strip(), (proof or '').strip()
+    if not 5 <= len(reason) <= 500:
+        raise unprocessable('validation_error', 'Informe o motivo em 5 a 500 caracteres.')
+    if not 5 <= len(proof) <= 200:
+        raise unprocessable('validation_error', 'Informe o comprovante em 5 a 200 caracteres.')
+    item = _refresh(conn, _locked(conn, item_id))
+    excess = item['applied_cents'] - target_cents(item)
+    if excess <= 0:
+        raise conflict('nothing_to_return', 'Não há valor retido a devolver neste desconto.')
+    if amount_cents != excess:
+        raise conflict('amount_changed', 'O valor a devolver é diferente do informado.', current_amount_cents=excess)
+    item = _set(conn, item, applied_cents=item['applied_cents'] - excess)
+    _event(conn, item['id'], 'returned', actor=by_user, cents=excess)
+    audit_event(conn, 'payment.payout_discount_settled', 'payout_discounts', item['id'], reason=reason,
+                details={'cents': excess, 'proof': proof})
     return item
 
 

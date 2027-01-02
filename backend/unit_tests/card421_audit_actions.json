@@ -132,6 +132,8 @@
     "payment.payout_discount_contested": 90,
     "payment.payout_discount_created": 90,
     "payment.payout_discount_decided": 90,
+    "payment.payout_discount_settled": 90,
+    "payment.payout_discounts_published": 90,
     "owner.payout_adjusted": 90,
     "owner.payout_cancelled": 90,
     "owner.payout_delay_changed": 90,

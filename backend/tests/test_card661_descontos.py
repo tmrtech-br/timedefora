@@ -23,6 +23,14 @@ def _calendar(days=('2026-12-25', '2027-01-01')):
                         on conflict (key) do update set value=excluded.value''', (Jsonb(list(days)),))
 
 
+def _publish(since=None):
+    """Marco de publicação das regras: só alcança fatos posteriores."""
+    with tx() as conn:
+        conn.execute("""insert into global_settings(key,value) values ('payout_discounts_since',%s)
+                        on conflict (key) do update set value=excluded.value""",
+                     (Jsonb((since or timeutil.now()).isoformat()),))
+
+
 def _reversal(payment_id, status='charged_back'):
     with tx() as conn:
         conn.execute('update payments set status=%s where id=%s', (status, payment_id))
@@ -68,6 +76,7 @@ def _mark_paid(admin, payout, **extra):
 def _scenario(world, freeze):
     """Duas vendas do mesmo proprietário; a primeira já paga por Pix e depois estornada."""
     freeze(at(2, 7, 0))
+    _publish()
     owner = make_user('dono661', roles=('client', 'owner'))
     _console_do_dono(world, owner)
     player = login(make_user('jogador661'))
@@ -227,6 +236,7 @@ def test_historico_e_item_nao_sao_alterados(world, freeze):
 def _streamer_paid(world, freeze):
     """Comissão da primeira venda já paga por Pix."""
     admin, streamer = _setup(world, freeze)
+    _publish(at(1, 0, 0))
     player, first, _ = _buy(world, freeze)
     _play(freeze, player, first)
     _real_sale(first)
@@ -395,3 +405,74 @@ def test_acesso_exportacao_e_protecao_das_tabelas(world, freeze):
         rows = all_(conn, '''select relrowsecurity from pg_class where relnamespace='public'::regnamespace
             and relname in ('payout_discounts','payout_discount_events')''')
     assert [r['relrowsecurity'] for r in rows] == [True, True]
+
+
+def test_estorno_parcial_lancado_nao_impede_a_reversao_do_restante(world, freeze):
+    owner, admin, first, _, refund_id = _scenario(world, freeze)
+    paid = _payout(first)['amount_cents']
+    assert _create(admin, owner, first, refund_id, 200).status_code == 201
+    payment_id = _payment(first)['id']
+    _reversal(payment_id)
+
+    def rest(cents):
+        return admin.post('/admin/payout-discounts', json={
+            'beneficiary_kind': 'owner', 'beneficiary_id': str(owner['id']), 'reservation_id': first,
+            'source_type': 'payment_reversal', 'source_id': str(payment_id), 'amount_cents': cents,
+            'reason': 'Pagamento revertido depois do estorno parcial'})
+
+    assert rest(paid - 199).json()['code'] == 'amount_exceeds_paid'
+    r = rest(paid - 200)
+    assert r.status_code == 201, r.text
+
+
+def test_so_alcanca_fatos_posteriores_a_publicacao(world, freeze):
+    owner, admin, first, _, refund_id = _scenario(world, freeze)
+    with tx() as conn:
+        conn.execute("delete from global_settings where key='payout_discounts_since'")
+    assert _create(admin, owner, first, refund_id, 100).json()['code'] == 'discounts_not_published'
+    url, body = '/admin/payout-discounts/publication', {'reason': 'Regras publicadas aos usuários'}
+    staff, _ = admin_api('admin661p', role='admin')
+    assert staff.post(url, json=body).status_code == 403
+    freeze(at(9, 9, 2))
+    published = admin.post(url, json=body)
+    assert published.status_code == 200, published.text
+    freeze(at(9, 9, 3))
+    assert admin.post(url, json=body).json() == published.json()     # o marco não muda
+    # Estorno posterior ao Pix, mas anterior à publicação.
+    assert _create(admin, owner, first, refund_id, 100).json()['code'] == 'event_before_publication'
+    assert _create(admin, owner, first, _refund(first, 1), 100).status_code == 201
+
+
+def _manual(api, item_id, cents, **extra):
+    body = {'amount_cents': cents, 'reason': 'Sem nova venda para devolver', 'proof': 'Pix E2E-TESTE-661', **extra}
+    return api.post(f'/admin/payout-discounts/{item_id}/manual-return', json=body)
+
+
+def test_acerto_manual_devolve_valor_retido_e_libera_a_exclusao(world, freeze):
+    owner, admin, first, _, refund_id = _scenario(world, freeze)
+    item_id = _create(admin, owner, first, refund_id, 200).json()['id']
+    _notify(item_id)
+    with tx() as conn:
+        payout_discounts.contest(conn, item_id, user_id=str(owner['id']), text='discordo do valor')
+        payout_discounts.apply(conn, 'owner', str(owner['id']), 150)
+    assert _manual(admin, item_id, 150).json()['code'] == 'nothing_to_return'      # retenção ainda devida
+    assert admin.post(f'/admin/payout-discounts/{item_id}/decision',
+                      json={'approved_cents': 50, 'note': 'parcial'}).status_code == 200
+    staff, _ = admin_api('admin661m', role='admin')
+    assert _manual(staff, item_id, 100).status_code == 403
+    assert _manual(admin, item_id, 100, proof=' ').status_code == 422
+    wrong = _manual(admin, item_id, 150)
+    assert wrong.json()['code'] == 'amount_changed' and wrong.json()['current_amount_cents'] == 100, wrong.text
+    ok = _manual(admin, item_id, 100)
+    assert ok.status_code == 200, ok.text
+    assert ok.json()['applied_cents'] == 50
+    assert _manual(admin, item_id, 100).json()['code'] == 'nothing_to_return'      # não devolve duas vezes
+    with tx() as conn:
+        event = one(conn, """select * from payout_discount_events where discount_id=%s
+                             order by seq desc limit 1""", (item_id,))
+        log = one(conn, """select * from audit_logs where action='payment.payout_discount_settled'
+                           and record_id=%s""", (item_id,))
+        assert 'payout_discounts' not in {i['code'] for i in account_deletion.impediments(conn, str(owner['id']))}
+    assert (event['event'], event['cents'], event['owner_payout_id']) == ('returned', 100, None)
+    assert log['actor_user_id'] and log['reason'] == 'Sem nova venda para devolver'
+    assert log['details'] == {'cents': 100, 'proof': 'Pix E2E-TESTE-661'}

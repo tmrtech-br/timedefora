@@ -1,4 +1,4 @@
-"""Card 661: rotas de Financeiro > descontos no repasse. Só superadministrador com MFA cria e decide."""
+"""Card 661: rotas de Financeiro > descontos no repasse. Só superadministrador com MFA grava."""
 from __future__ import annotations
 
 import uuid
@@ -61,3 +61,30 @@ def decide_payout_discount(item_id: uuid.UUID, body: DecisionIn, p: Principal = 
     with tx(p.user_id) as conn:
         return jsonable(payout_discounts.decide(conn, item_id, approved_cents=body.approved_cents,
                                                 note=body.note, by_user=p.user_id))
+
+
+class PublicationIn(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    reason: str = Field(min_length=5, max_length=500)
+
+
+class ManualReturnIn(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    amount_cents: StrictInt = Field(gt=0, le=2_147_483_647)
+    reason: str = Field(min_length=5, max_length=500)
+    proof: str = Field(min_length=5, max_length=200,
+                       description='Identificação do Pix enviado. Não inclua dados pessoais.')
+
+
+@router.post('/payout-discounts/publication')
+def publish_payout_discounts(body: PublicationIn, p: Principal = Depends(SUPER)):
+    _require_owner_of_money(p)
+    with tx(p.user_id) as conn:
+        return jsonable({'published_at': payout_discounts.publish(conn, reason=body.reason, by_user=p.user_id)})
+
+
+@router.post('/payout-discounts/{item_id}/manual-return')
+def return_payout_discount(item_id: uuid.UUID, body: ManualReturnIn, p: Principal = Depends(SUPER)):
+    _require_owner_of_money(p)
+    with tx(p.user_id) as conn:
+        return jsonable(payout_discounts.return_manually(conn, item_id, **body.model_dump(), by_user=p.user_id))
