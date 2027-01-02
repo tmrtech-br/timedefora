@@ -164,3 +164,21 @@ def test_estorno_escolhido_na_reposicao_sai_no_comprovante_dela(world, freeze):
     [row] = api.get(f'/me/refunds?reservation_id={new_id}').json()
     assert row['kind'] == 'platform_failure'
     assert (row['amount_cents'], row['used_cents']) == (2500, 2500) and _closes(row)
+
+
+def test_comprovante_do_incidente_por_obrigacao_sem_incident_id(world, freeze):
+    from app.core.db import insert
+    api, original, replacement = _half_used_replacement(world, freeze)
+    with tx() as conn:
+        payment = one(conn, 'select * from payments where reservation_id=%s', (original,))
+        incident = insert(conn, 'service_incidents', {'reservation_id': replacement,
+            'console_id': world['console']['id'], 'kind': 'console_failure', 'description': 'Teste'})
+        obligation = insert(conn, 'refund_obligations', {'payment_id': payment['id'],
+            'reservation_id': replacement, 'incident_id': incident['id'], 'amount_due_cents': 1000})
+        insert(conn, 'refunds', {'payment_id': payment['id'], 'reservation_id': original,
+            'obligation_id': obligation['id'], 'incident_id': None, 'legacy_uncertain': False, 'amount_cents': 1000,
+            'reason': 'Pagamento parcial', 'status': 'completed', 'provider_refund_id': 'teste-parcial'})
+    response = api.get(f'/me/refunds?reservation_id={replacement}')
+    assert response.status_code == 200, response.text
+    [row] = response.json()
+    assert row['kind'] == 'platform_failure' and row['amount_cents'] == 1000

@@ -95,7 +95,7 @@ def test_estorno_admin_abate_direito_proporcional_do_cliente(world, freeze, monk
 
 
 @pytest.mark.parametrize('choice', ['platform-refund', 'reschedule'])
-def test_estorno_proporcional_recusado_permite_nova_escolha(world, freeze, monkeypatch, choice):
+def test_estorno_proporcional_recusado_bloqueia_remarcacao(world, freeze, monkeypatch, choice):
     api, rid, payment = _falhou_durante_sessao(world, freeze)
     with monkeypatch.context() as patch:
         _estado_estorno(patch, 'failed')
@@ -104,8 +104,9 @@ def test_estorno_proporcional_recusado_permite_nova_escolha(world, freeze, monke
     options = api.get(f'/reservations/{rid}/recovery')
     assert options.status_code == 200, options.text
     assert options.json()['minutes'] == 30 and options.json()['refund_cents'] == 5000
-    response = api.post(f'/reservations/{rid}/{choice}', json={})
-    assert response.status_code == 200, response.text
+    body = {'obligation_id': options.json()['retry_obligation_id']} if choice == 'platform-refund' else {}
+    response = api.post(f'/reservations/{rid}/{choice}', json=body)
+    assert response.status_code == (200 if choice == 'platform-refund' else 409), response.text
 
 
 @pytest.mark.parametrize('partial', [False, True])
@@ -137,7 +138,7 @@ def test_estorno_admin_pendente_bloqueia_remarcacao(world, freeze, monkeypatch, 
         assert opts.json()['refund_cents'] == payment['amount_cents'] - amount
 
 
-def test_estorno_definitivamente_recusado_permite_nova_escolha(world, freeze, monkeypatch):
+def test_estorno_definitivamente_recusado_bloqueia_remarcacao(world, freeze, monkeypatch):
     from app.core.errors import AppError
     from app.services.payment_providers import SimulatedProvider
 
@@ -146,7 +147,7 @@ def test_estorno_definitivamente_recusado_permite_nova_escolha(world, freeze, mo
         raise AppError(502, 'mp_refund_error', 'Recusa definitiva em teste')
     monkeypatch.setattr(SimulatedProvider, 'refund', rejected)
     assert api.post(f'/reservations/{rid}/platform-refund').json()['status'] == 'failed'
-    assert api.post(f'/reservations/{rid}/reschedule', json={}).status_code == 200
+    assert api.post(f'/reservations/{rid}/reschedule', json={}).status_code == 409
 
 
 def test_estorno_nao_usa_credito_ja_remarcado(world, freeze):

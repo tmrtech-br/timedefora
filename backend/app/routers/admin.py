@@ -37,7 +37,7 @@ from .common import DeleteIn, Number, SupportMessageIn, jsonable
 from . import psn_accounts
 from ..services import psapp_cleanup, psapp_flow, ps5_cloud, title_catalog, diagnostics
 from ..services import catalog as catalog_service
-from ..services import payment_config, stripe_accounts, stripe_reconciliation, stripe_payouts, stripe_provider, stripe_splits, auth as auth_service
+from ..services import payment_config, stripe_accounts, stripe_gateway, stripe_reconciliation, stripe_payouts, stripe_provider, stripe_splits, auth as auth_service
 
 router = APIRouter(prefix='/admin', tags=['admin'])
 OPERATOR = require_role('operator')
@@ -87,7 +87,7 @@ def _resolve_affected(conn, affected: list[dict], resolution: str | None, reason
         scheduling.release_reservation(conn, full, 'cancelled', f'Alteração operacional: {reason}', actor)
         pay, refundable = _refund_balance(conn, full)   # nunca devolve de novo o que já foi devolvido
         if refundable:
-            payments.create_refund(conn, pay['id'], refundable, f'Alteração operacional: {reason}', actor)
+            payments.create_refund(conn, pay['id'], refundable, f'Alteração operacional: {reason}', actor, staff_message=True)
         notifications.notify(conn, str(r['user_id']), 'schedule_changed', {'codigo': r['code'], 'motivo': reason},
                              dedupe=f"schedule_changed:{r['id']}", link='/sessoes')
         audit_event(conn, 'reservation.cancelled_by_admin', 'reservations', r['id'], reason=reason)
@@ -2674,7 +2674,7 @@ def admin_cancel(rid: uuid.UUID, body: AdminCancelIn, background: BackgroundTask
             scheduling.release_reservation(conn, r, 'cancelled', body.reason, p.user_id)
         pay, refundable = _refund_balance(conn, r) if body.refund else (None, 0)
         if refundable:
-            payments.create_refund(conn, pay['id'], refundable, body.reason, p.user_id)
+            payments.create_refund(conn, pay['id'], refundable, body.reason, p.user_id, staff_message=True)
         notifications.notify(conn, str(r['user_id']), 'reservation_cancelled', {'codigo': r['code']}, dedupe=f'admin_cancel:{rid}', link='/sessoes')
         audit_event(conn, 'reservation.admin_cancel', 'reservations', rid, reason=body.reason, details={'refund': body.refund})
     if not s:
@@ -2728,6 +2728,10 @@ def admin_reschedule(rid: uuid.UUID, body: RescheduleIn, background: BackgroundT
         owner_terms.lock(conn)
         maintenance.lock(conn, shared=True)
         hint = one(conn, 'select * from reservations where id=%s', (rid,))
+        if hint:
+            from ..services import refund_obligations
+            if refund_obligations.chain_blocked(conn, rid, include_original=True):
+                raise conflict('replacement_under_review', 'Há um reembolso ou contestação em análise. Confira o financeiro antes de remarcar.')
         r = recovery.lock_reservation(conn, hint) if hint else None
         if not r or r['status'] not in ('confirmed', 'needs_resolution'):
             raise conflict('not_reschedulable', 'Reserva não pode ser remarcada neste estado.')
@@ -2992,8 +2996,16 @@ def resolve_incident(iid: uuid.UUID, body: ResolveIncidentIn, p: Principal = Dep
             ceiling = (owner_settlements.settlement_base(r) * r['owner_share_bps'] + 5000) // 10000
             if body.owner_fault != 'console' or body.owner_approved_cents > ceiling:
                 raise unprocessable('invalid_settlement_amount', 'O valor aprovado deve respeitar a parcela da reserva e a causa do incidente.')
-        refund = one(conn, "select * from refunds where incident_id=%s and status <> 'failed'", (iid,))
-        if refund and (compensation != 'refund' or (body.refund_cents and body.refund_cents != refund['amount_cents'])):
+        refund = one(conn, """select rf.* from refunds rf left join refund_obligations ob on ob.id=rf.obligation_id
+            where coalesce(rf.incident_id, ob.incident_id)=%s and rf.status<>'failed'
+            order by rf.created_at desc, rf.id desc limit 1""", (iid,))
+        if refund and (refund.get('legacy_uncertain') or not refund.get('obligation_id')):
+            raise conflict('refund_obligation_ambiguous', 'O reembolso está em análise pela equipe.')
+        refund_due = refund['amount_cents'] if refund else None
+        if refund and refund.get('obligation_id'):
+            obligation = one(conn, 'select * from refund_obligations where id=%s for update', (refund['obligation_id'],))
+            refund_due = obligation['amount_due_cents'] if obligation else None
+        if refund and (compensation != 'refund' or (body.refund_cents and body.refund_cents != refund_due)):
             raise conflict('incident_refund_exists', 'Já existe um estorno para este incidente. Confira o valor antes de confirmar.')
         if refund and refund['status'] != 'completed':
             payments.refund_after_commit(conn, refund)
@@ -3017,7 +3029,13 @@ def resolve_incident(iid: uuid.UUID, body: ResolveIncidentIn, p: Principal = Dep
                 if amount > 0:
                     forced_end.require_confirmation(conn, pay['id'], amount, body.confirm_active_session)
                     refund = payments.create_refund(conn, pay['id'], amount, 'Compensação de incidente',
-                                                    p.user_id, incident_id=iid, **claimant)
+                                                    p.user_id, incident_id=iid, staff_message=True, **claimant)
+        if refund and refund['status'] == 'completed' and refund.get('obligation_id'):
+            from ..services import refund_obligations
+            obligation = one(conn, 'select * from refund_obligations where id=%s for update', (refund['obligation_id'],))
+            attempts = all_(conn, 'select * from refunds where obligation_id=%s order by id for update', (refund['obligation_id'],))
+            if not obligation or not refund_obligations.may_release(obligation['amount_due_cents'], attempts, False, False):
+                return {'ok': False, 'message': 'O estorno ainda não foi confirmado. O incidente permanece aberto.'}
         if refund is None or refund['status'] == 'completed':
             _record_incident_resolution(conn, iid, i, body, compensation, owned)
             return {'ok': True}
@@ -3027,6 +3045,12 @@ def resolve_incident(iid: uuid.UUID, body: ResolveIncidentIn, p: Principal = Dep
     with tx() as conn:
         current, _ = _lock_incident_resolution(conn, iid)
         if current and current['resolved_at'] is None:
+            if refund.get('obligation_id'):
+                from ..services import refund_obligations
+                obligation = one(conn, 'select * from refund_obligations where id=%s for update', (refund['obligation_id'],))
+                attempts = all_(conn, 'select * from refunds where obligation_id=%s order by id for update', (refund['obligation_id'],))
+                if not obligation or not refund_obligations.may_release(obligation['amount_due_cents'], attempts, False, False):
+                    return {'ok': False, 'message': 'O estorno ainda não foi confirmado. O incidente permanece aberto.'}
             _record_incident_resolution(conn, iid, current, body, compensation, owned)
     return {'ok': True}
 
@@ -3079,17 +3103,383 @@ class RefundIn(BaseModel):
     reason: str = Field(min_length=5, max_length=500)
     intent_id: uuid.UUID | None = None
     cancellation_request_id: uuid.UUID | None = None
+    obligation_id: uuid.UUID | None = None
+    obligation_due_cents: int | None = Field(default=None, gt=0)
     confirm_active_session: bool = False
 
 
 @router.post('/payments/{pid}/refund')
 def admin_refund(pid: uuid.UUID, body: RefundIn, p: Principal = Depends(ADMIN)):
+    if body.obligation_id and not body.intent_id:
+        raise unprocessable('refund_intent_required', 'Informe o identificador da solicitação de reembolso.')
     with tx() as conn:
         # Card 475: a reserva fica travada até o estorno ser gravado; ninguém conecta entre a checagem e o pedido.
         payments._lock_payment_reservation(conn, pid)
         forced_end.require_confirmation(conn, pid, body.amount_cents, body.confirm_active_session)
-        refund = payments.create_refund(conn, pid, body.amount_cents, body.reason, p.user_id, intent_id=body.intent_id, cancellation_request_id=body.cancellation_request_id)
+        obligation = one(conn, 'select * from refund_obligations where id=%s and payment_id=%s',
+                         (body.obligation_id, pid)) if body.obligation_id else None
+        if body.obligation_id and not obligation:
+            raise conflict('refund_obligation_invalid', 'Não foi possível vincular o reembolso.')
+        refund = payments.create_refund(conn, pid, body.amount_cents, body.reason, p.user_id,
+            intent_id=body.intent_id, cancellation_request_id=body.cancellation_request_id,
+            obligation_id=body.obligation_id, incident_id=obligation['incident_id'] if obligation else None,
+            claimant_id=obligation['reservation_id'] if obligation else None,
+            obligation_due_cents=body.obligation_due_cents, staff_message=True)
     return jsonable(refund)
+
+
+def _refund_resolution_reason_valid(reason: str) -> bool:
+    """Justificativa operacional, sem email ou identificador pessoal numérico."""
+    return (len(reason.strip()) >= 5 and not re.search(r'\b[^\s@]+@[^\s@]+\.[^\s@]+\b', reason)
+            and not re.search(r'(?<!\d)\d{3}[. -]?\d{3}[. -]?\d{3}[- ]?\d{2}(?!\d)', reason))
+
+
+def _refund_provider_evidence_valid(value: str) -> bool:
+    """Referência técnica não pode conter CPF, mesmo com separadores."""
+    for match in re.finditer(r'(?<!\d)\d{3}[._: -]?\d{3}[._: -]?\d{3}[._: -]?\d{2}(?!\d)', value):
+        digits = [int(c) for c in match.group() if c.isdigit()]
+        if len(set(digits)) == 1:
+            return False
+        check1 = (sum(digits[i] * (10 - i) for i in range(9)) * 10 % 11) % 10
+        check2 = (sum(digits[i] * (11 - i) for i in range(10)) * 10 % 11) % 10
+        if digits[-2:] == [check1, check2]:
+            return False
+    return True
+
+
+class RefundLegacyResolutionIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    reservation_id: uuid.UUID
+    incident_id: uuid.UUID | None = None
+    amount_due_cents: int = Field(gt=0)
+    provider_amount_cents: int = Field(gt=0)
+    provider_evidence_at: AwareDatetime
+    provider_evidence: str = Field(min_length=3, max_length=200, pattern=r'^[A-Za-z0-9_.:-]+$')
+    confirm_no_active_reversal: StrictBool
+    confirm_attempt_amount_difference: StrictBool = False
+    reason: str = Field(min_length=5, max_length=500)
+
+    @field_validator('provider_evidence')
+    @classmethod
+    def evidence_without_cpf(cls, value: str) -> str:
+        if not _refund_provider_evidence_valid(value):
+            raise ValueError('Informe somente a referência técnica do provedor.')
+        return value
+
+
+@router.get('/refund-obligations/legacy')
+def list_refund_legacy(p: Principal = Depends(SUPER), paged: bool = False,
+                       page_size: int = PageSize, offset: int = Offset):
+    query = '''select rf.id, rf.payment_id, rf.reservation_id,
+        coalesce(rf.incident_id, ob.incident_id) incident_id, rf.obligation_id,
+        rf.status, rf.amount_cents, rf.created_at from refunds rf
+        left join refund_obligations ob on ob.id=rf.obligation_id
+        left join refund_obligation_resolutions rs on rs.obligation_id=rf.obligation_id
+        where rf.obligation_id is null or (rf.status='failed' and rs.id is null)'''
+    with tx(p.user_id) as conn:
+        return _paged(conn, query, [], 'rf.created_at, rf.id', paged, page_size, offset, 300)
+
+
+@router.post('/refund-obligations/legacy/{refund_id}/resolve')
+def resolve_refund_legacy(refund_id: uuid.UUID, body: RefundLegacyResolutionIn, p: Principal = Depends(SUPER)):
+    if (not body.confirm_no_active_reversal or not _refund_resolution_reason_valid(body.reason) or len(body.provider_evidence.strip()) < 3
+            or body.provider_evidence_at > timeutil.now()
+            or body.provider_amount_cents > body.amount_due_cents):
+        raise unprocessable('invalid_evidence', 'Confira o comprovante, o valor e a justificativa.')
+    with tx(p.user_id) as conn:
+        hint = one(conn, 'select payment_id from refunds where id=%s', (refund_id,))
+        if not hint:
+            raise not_found('Reembolso não encontrado.')
+        root = payments._lock_payment_reservation(conn, hint['payment_id'])
+        pay = one(conn, 'select * from payments where id=%s for update', (hint['payment_id'],))
+        refund = one(conn, 'select * from refunds where id=%s for update', (refund_id,))
+        if (not pay or pay['is_duplicate'] or pay['status'] not in ('approved', 'refunded') or not refund
+                or refund['status'] not in ('failed', 'completed')
+                or body.provider_amount_cents > pay['amount_cents']):
+            raise conflict('refund_resolution_unavailable', 'Reembolso indisponível para esta análise.')
+        linked = (one(conn, 'select * from refund_obligations where id=%s for update', (refund['obligation_id'],))
+                  if refund['obligation_id'] else None)
+        actual_incident = refund['incident_id'] or (linked['incident_id'] if linked else None)
+        if (str(actual_incident) != str(body.incident_id)
+                or (refund['provider_refund_id'] and refund['provider_refund_id'].lower() != body.provider_evidence.strip().lower())):
+            raise conflict('refund_resolution_unavailable', 'Reembolso indisponível para esta análise.')
+        first_attempt = one(conn, """select min(created_at) earliest from refunds where payment_id=%s and
+            (id=%s or (%s::uuid is not null and incident_id=%s::uuid)
+             or (%s::uuid is not null and obligation_id=%s::uuid))""",
+            (pay['id'], refund_id, body.incident_id, body.incident_id, refund['obligation_id'], refund['obligation_id']))
+        if not first_attempt or not first_attempt['earliest'] or body.provider_evidence_at < first_attempt['earliest']:
+            raise unprocessable('invalid_evidence', 'Confira a data do comprovante.')
+        if one(conn, "select 1 from refunds where payment_id=%s and status in ('requested','processing') limit 1", (pay['id'],)):
+            raise conflict('refund_resolution_pending', 'Há uma análise financeira pendente.')
+        if one(conn, 'select 1 from refund_external_uncertainties where payment_id=%s and cleared_at is null', (pay['id'],)):
+            raise conflict('refund_resolution_pending', 'Há uma análise financeira pendente.')
+        if not one(conn, '''with recursive tree(id) as (select id from reservations where id=%s
+            union select r.id from reservations r join tree t on r.rescheduled_from=t.id)
+            select id from tree where id=%s''', (pay['reservation_id'], body.reservation_id)):
+            raise conflict('refund_resolution_unavailable', 'Reembolso indisponível para esta análise.')
+        if body.incident_id and not one(conn, 'select id from service_incidents where id=%s and reservation_id=%s',
+                                        (body.incident_id, body.reservation_id)):
+            raise conflict('refund_resolution_unavailable', 'Reembolso indisponível para esta análise.')
+        verified = one(conn, """select * from refunds where payment_id=%s and lower(provider_refund_id)=lower(%s)
+            and status='completed' for update""", (pay['id'], body.provider_evidence.strip()))
+        verified_obligation = (one(conn, 'select incident_id from refund_obligations where id=%s',
+                                   (verified['obligation_id'],)) if verified and verified['obligation_id'] else None)
+        verified_incident = ((verified['incident_id'] or (verified_obligation['incident_id'] if verified_obligation else None))
+                             if verified else None)
+        if verified and (verified['amount_cents'] != body.provider_amount_cents
+                or str(verified_incident) != str(body.incident_id)):
+            raise conflict('refund_evidence_used', 'Este comprovante já foi utilizado em outra análise.')
+        if refund['amount_cents'] != body.provider_amount_cents and not (verified and refund['status'] == 'failed'):
+            raise unprocessable('invalid_evidence', 'Confira o valor do comprovante.')
+        if not verified and refund['status'] == 'completed' and not refund['provider_refund_id']:
+            verified = refund
+        if pay['status'] == 'refunded' and not verified:
+            raise conflict('refund_resolution_unavailable', 'Reembolso indisponível para esta análise.')
+        completed = one(conn, "select coalesce(sum(amount_cents),0) amount from refunds where payment_id=%s and status='completed'", (pay['id'],))['amount']
+        if not verified and completed + body.provider_amount_cents > pay['amount_cents']:
+            raise conflict('refund_resolution_unavailable', 'Reembolso indisponível para esta análise.')
+        obligation = None
+        if refund['obligation_id']:
+            obligation = one(conn, 'select * from refund_obligations where id=%s for update', (refund['obligation_id'],))
+        elif verified and verified['obligation_id']:
+            obligation = one(conn, 'select * from refund_obligations where id=%s for update', (verified['obligation_id'],))
+        elif body.incident_id:
+            obligation = one(conn, 'select * from refund_obligations where incident_id=%s for update', (body.incident_id,))
+        else:
+            candidates = all_(conn, '''select * from refund_obligations where payment_id=%s
+                and reservation_id=%s and incident_id is null order by id for update''', (pay['id'], body.reservation_id))
+            if len(candidates) > 1:
+                raise conflict('refund_resolution_unavailable', 'Há mais de uma obrigação para análise no Financeiro.')
+            obligation = candidates[0] if candidates else None
+        if obligation and (str(obligation['payment_id']) != str(pay['id'])
+                or str(obligation['reservation_id']) != str(body.reservation_id)
+                or str(obligation['incident_id']) != str(body.incident_id)
+                or obligation['amount_due_cents'] != body.amount_due_cents):
+            raise conflict('refund_resolution_unavailable', 'Reembolso indisponível para esta análise.')
+        if not obligation:
+            obligation = insert(conn, 'refund_obligations', {'payment_id': pay['id'], 'reservation_id': body.reservation_id,
+                'incident_id': body.incident_id, 'amount_due_cents': body.amount_due_cents})
+        if refund['status'] == 'failed' and verified and refund['amount_cents'] != body.provider_amount_cents:
+            if refund['amount_cents'] > obligation['amount_due_cents'] or not body.confirm_attempt_amount_difference:
+                raise conflict('refund_resolution_unavailable', 'Confira o valor da tentativa antes de vinculá-la.')
+        already_resolved = one(conn, 'select * from refund_obligation_resolutions where obligation_id=%s for update', (obligation['id'],))
+        if already_resolved:
+            if (not verified or str(verified['obligation_id']) != str(obligation['id'])
+                    or already_resolved['provider_evidence'].lower() != body.provider_evidence.strip().lower()
+                    or (refund['status'] != 'failed' and str(refund['id']) != str(verified['id']))):
+                raise conflict('refund_evidence_used', 'Este comprovante já foi utilizado em outra análise.')
+            conn.execute('update refunds set obligation_id=%s, legacy_uncertain=false where id=%s', (obligation['id'], refund_id))
+            audit_event(conn, 'refund.legacy_resolved', 'refunds', refund_id, reason=body.reason.strip(),
+                        details={'obligation_id': str(obligation['id']), 'linked_only': True})
+            return {'ok': True}
+        if body.incident_id:
+            if one(conn, """select 1 from refunds where payment_id=%s and incident_id=%s and status='completed'
+                and provider_refund_id is null and id<>%s limit 1""", (pay['id'], body.incident_id, refund_id)):
+                raise conflict('refund_resolution_unavailable', 'Concilie primeiro a tentativa concluída sem referência.')
+            conn.execute("""update refunds set obligation_id=%s, legacy_uncertain=false
+                where payment_id=%s and incident_id=%s and obligation_id is null and status='completed'""",
+                (obligation['id'], pay['id'], body.incident_id))
+        obligation_completed = one(conn, "select coalesce(sum(amount_cents),0) amount from refunds where obligation_id=%s and status='completed'", (obligation['id'],))['amount']
+        if not verified and obligation_completed + body.provider_amount_cents > obligation['amount_due_cents']:
+            raise conflict('refund_resolution_unavailable', 'O valor confirmado já cobre esta obrigação.')
+        if one(conn, '''select 1 from refund_obligation_resolutions where obligation_id=%s or lower(provider_evidence)=lower(%s)
+            union all select 1 from refunds rf join payments pm on pm.id=rf.payment_id
+            where pm.provider=%s and lower(rf.provider_refund_id)=lower(%s)
+              and rf.status='completed' and rf.payment_id<>%s limit 1''',
+               (obligation['id'], body.provider_evidence.strip(), pay['provider'], body.provider_evidence.strip(), pay['id'])):
+            raise conflict('refund_evidence_used', 'Este comprovante já foi utilizado em outra análise.')
+        if verified and verified['obligation_id'] and str(verified['obligation_id']) != str(obligation['id']):
+            raise conflict('refund_evidence_used', 'Este comprovante já foi utilizado em outra análise.')
+        if verified and not verified['provider_refund_id']:
+            conn.execute('update refunds set provider_refund_id=%s where id=%s', (body.provider_evidence.strip(), verified['id']))
+        if verified and verified['obligation_id'] is None:
+            conn.execute('update refunds set obligation_id=%s, legacy_uncertain=false where id=%s',
+                         (obligation['id'], verified['id']))
+        conn.execute('update refunds set obligation_id=%s, legacy_uncertain=false where id=%s', (obligation['id'], refund_id))
+        if refund['status'] == 'failed' and not verified:
+            if body.incident_id and one(conn, "select 1 from refunds where incident_id=%s and id<>%s and status<>'failed'",
+                                        (body.incident_id, refund_id)):
+                conn.execute('update refunds set incident_id=null where id=%s', (refund_id,))
+            refund = one(conn, 'select * from refunds where id=%s for update', (refund_id,))
+            result = payments._finish_refund(conn, root, pay, refund, body.provider_evidence.strip())
+            if result['status'] != 'completed':
+                raise conflict('refund_resolution_unavailable', 'Reembolso indisponível para esta análise.')
+        confirmed = one(conn, "select coalesce(sum(amount_cents),0) amount from refunds where obligation_id=%s and status='completed'", (obligation['id'],))['amount']
+        if confirmed >= obligation['amount_due_cents']:
+            insert(conn, 'refund_obligation_resolutions', {'obligation_id': obligation['id'], 'payment_id': pay['id'], 'resolved_by': p.user_id,
+                'reason': body.reason.strip(), 'provider_evidence': body.provider_evidence.strip(),
+                'provider_evidence_at': body.provider_evidence_at, 'provider_amount_cents': body.provider_amount_cents})
+        audit_event(conn, 'refund.legacy_resolved', 'refunds', refund_id,
+                    reason=body.reason.strip(), details={'obligation_id': str(obligation['id']),
+                    'provider_amount_cents': body.provider_amount_cents,
+                    'provider_evidence_at': body.provider_evidence_at.isoformat(), 'confirmed_no_active_reversal': True})
+    return {'ok': True}
+
+
+class ExternalRefundResolutionIn(RefundLegacyResolutionIn):
+    obligation_id: uuid.UUID | None = None
+
+
+@router.post('/payments/{payment_id}/external-refund')
+def record_external_refund(payment_id: uuid.UUID, body: ExternalRefundResolutionIn, p: Principal = Depends(SUPER)):
+    """Registra confirmação existente, sem solicitar outra devolução ao provedor."""
+    if (not body.confirm_no_active_reversal or not _refund_resolution_reason_valid(body.reason)
+            or body.provider_evidence_at > timeutil.now() or body.provider_amount_cents > body.amount_due_cents):
+        raise unprocessable('invalid_evidence', 'Confira o comprovante, o valor e a justificativa.')
+    with tx(p.user_id) as conn:
+        hint = one(conn, '''select pm.*, u.revision, u.detected_at,
+            (select coalesce(sum(amount_cents),0) from refunds rf
+             where rf.payment_id=pm.id and rf.status='completed') refunded
+            from payments pm join refund_external_uncertainties u on u.payment_id=pm.id
+            where pm.id=%s and u.cleared_at is null''', (payment_id,))
+        mp_config = payments._effective_mp_config(conn) if hint and hint['provider'] == 'mercadopago' else None
+    if (not hint or hint['provider'] not in ('stripe', 'mercadopago') or hint['status'] != 'approved'
+            or hint['is_duplicate'] or body.provider_evidence_at < hint['created_at']
+            or hint['refunded'] + body.provider_amount_cents > hint['amount_cents']):
+        raise conflict('refund_resolution_unavailable', 'Pagamento indisponível para esta análise.')
+    confirmed = False
+    if hint['provider'] == 'stripe':
+        confirmed = stripe_gateway.confirm_external_refund(str(payment_id), hint['provider_payment_id'],
+            body.provider_evidence, body.provider_amount_cents, hint['refunded'] + body.provider_amount_cents)
+    elif mp_config and hint['provider_environment'] == mp_config.environment and hint['provider_payment_id']:
+        provider = payments.get_provider('mercadopago', mp_config)
+        info = provider.get_payment(hint['provider_payment_id'])
+        confirmed = bool(info and info.provider_payment_id == hint['provider_payment_id']
+            and str(info.external_reference) == str(payment_id) and info.raw_status in ('approved', 'refunded')
+            and info.amount_cents == hint['amount_cents']
+            and info.refunded_cents == hint['refunded'] + body.provider_amount_cents
+            and provider.confirm_external_refund(hint['provider_payment_id'], body.provider_evidence, body.provider_amount_cents))
+    if not confirmed:
+        raise conflict('refund_resolution_unavailable', 'Pagamento indisponível para esta análise.')
+    from ..services import refund_obligations
+    with tx(p.user_id) as conn:
+        reservations, chain_payments = refund_obligations.lock_chain(conn, hint['reservation_id'])
+        pay = next((row for row in chain_payments if str(row['id']) == str(payment_id)), None)
+        uncertainty = one(conn, 'select * from refund_external_uncertainties where payment_id=%s for update', (payment_id,))
+        totals = one(conn, '''select coalesce(sum(amount_cents) filter (where status='completed'),0) refunded,
+            coalesce(bool_or(status in ('requested','processing')),false) pending from refunds where payment_id=%s''', (payment_id,))
+        if (not pay or pay['status'] != 'approved' or pay['provider'] != hint['provider']
+                or pay['provider_payment_id'] != hint['provider_payment_id'] or pay['amount_cents'] != hint['amount_cents']
+                or pay['provider_environment'] != hint['provider_environment']
+                or (mp_config is not None and payments._effective_mp_config(conn) != mp_config)
+                or not uncertainty or uncertainty['cleared_at'] is not None or uncertainty['revision'] != hint['revision']
+                or uncertainty['detected_at'] != hint['detected_at'] or totals['pending'] or totals['refunded'] != hint['refunded']
+                or any(row['status'] == 'charged_back' for row in chain_payments)):
+            raise conflict('refund_resolution_pending', 'Há uma análise financeira pendente.')
+        chain_ids = [row['id'] for row in chain_payments]
+        if one(conn, "select 1 from refunds where payment_id=any(%s) and status in ('requested','processing') limit 1", (chain_ids,)):
+            raise conflict('refund_resolution_pending', 'Há uma análise financeira pendente.')
+        if not any(str(row['id']) == str(body.reservation_id) for row in reservations):
+            raise conflict('refund_resolution_unavailable', 'Reserva indisponível para esta análise.')
+        if body.incident_id and not one(conn, 'select id from service_incidents where id=%s and reservation_id=%s',
+                                        (body.incident_id, body.reservation_id)):
+            raise conflict('refund_resolution_unavailable', 'Incidente indisponível para esta análise.')
+        if one(conn, '''select 1 from refund_obligation_resolutions where lower(provider_evidence)=lower(%s)
+            union all select 1 from refunds where lower(provider_refund_id)=lower(%s) limit 1''',
+               (body.provider_evidence, body.provider_evidence)):
+            raise conflict('refund_evidence_used', 'Este comprovante já foi utilizado em outra análise.')
+        if one(conn, 'select 1 from refunds where payment_id=%s and (obligation_id is null or legacy_uncertain) limit 1', (payment_id,)):
+            raise conflict('refund_resolution_pending', 'Há uma análise financeira pendente.')
+        obligation = (one(conn, 'select * from refund_obligations where id=%s for update', (body.obligation_id,))
+                      if body.obligation_id else
+                      one(conn, 'select * from refund_obligations where incident_id=%s for update', (body.incident_id,))
+                      if body.incident_id else None)
+        if body.obligation_id and not obligation:
+            raise conflict('refund_resolution_unavailable', 'Obrigação indisponível para esta análise.')
+        if not obligation and not body.incident_id and one(conn, '''select 1 from refund_obligations
+            where payment_id=%s and reservation_id=%s and incident_id is null limit 1''',
+            (payment_id, body.reservation_id)):
+            raise conflict('refund_resolution_unavailable', 'Obrigação indisponível para esta análise.')
+        if obligation:
+            if (str(obligation['payment_id']) != str(payment_id) or str(obligation['reservation_id']) != str(body.reservation_id)
+                    or str(obligation['incident_id']) != str(body.incident_id) or obligation['amount_due_cents'] != body.amount_due_cents
+                    or one(conn, 'select 1 from refund_obligation_resolutions where obligation_id=%s', (obligation['id'],))):
+                raise conflict('refund_resolution_unavailable', 'Obrigação indisponível para esta análise.')
+            done = one(conn, "select coalesce(sum(amount_cents),0) amount from refunds where obligation_id=%s and status='completed'", (obligation['id'],))['amount']
+            if done + body.provider_amount_cents > obligation['amount_due_cents']:
+                raise conflict('refund_resolution_unavailable', 'Valor indisponível para esta análise.')
+        else:
+            if body.amount_due_cents > pay['amount_cents'] - totals['refunded']:
+                raise conflict('refund_resolution_unavailable', 'Valor indisponível para esta análise.')
+            obligation = insert(conn, 'refund_obligations', {'payment_id': payment_id, 'reservation_id': body.reservation_id,
+                'incident_id': body.incident_id, 'amount_due_cents': body.amount_due_cents})
+        refund = insert(conn, 'refunds', {'payment_id': payment_id, 'reservation_id': pay['reservation_id'],
+            'obligation_id': obligation['id'], 'legacy_uncertain': False, 'amount_cents': body.provider_amount_cents,
+            'reason': body.reason.strip(), 'status': 'processing', 'requested_by': p.user_id})
+        root = next(row for row in reservations if str(row['id']) == str(pay['reservation_id']))
+        result = payments._finish_refund(conn, root, pay, refund, body.provider_evidence)
+        if result['status'] != 'completed':
+            raise conflict('refund_resolution_unavailable', 'Reembolso indisponível para esta análise.')
+        confirmed = one(conn, "select coalesce(sum(amount_cents),0) amount from refunds where obligation_id=%s and status='completed'", (obligation['id'],))['amount']
+        if confirmed >= obligation['amount_due_cents']:
+            insert(conn, 'refund_obligation_resolutions', {'obligation_id': obligation['id'], 'payment_id': payment_id,
+                'resolved_by': p.user_id, 'reason': body.reason.strip(), 'provider_evidence': body.provider_evidence,
+                'provider_evidence_at': body.provider_evidence_at, 'provider_amount_cents': body.provider_amount_cents})
+        conn.execute('update refund_external_uncertainties set cleared_at=%s where payment_id=%s', (timeutil.now(), payment_id))
+        audit_event(conn, 'refund.legacy_resolved', 'refunds', refund['id'], reason=body.reason.strip(),
+                    details={'obligation_id': str(obligation['id']), 'external_refund': True})
+    return {'ok': True}
+
+
+class RefundUncertaintyResolutionIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    provider_refunded_cents: int = Field(ge=0)
+    provider_evidence: str = Field(min_length=3, max_length=200, pattern=r'^[A-Za-z0-9_.:-]+$')
+    provider_evidence_at: AwareDatetime
+    reason: str = Field(min_length=5, max_length=500)
+    confirm_no_active_reversal: StrictBool
+
+    @field_validator('provider_evidence')
+    @classmethod
+    def evidence_without_cpf(cls, value: str) -> str:
+        if not _refund_provider_evidence_valid(value):
+            raise ValueError('Informe somente a referência técnica do provedor.')
+        return value
+
+
+@router.post('/refund-obligations/uncertainties/{payment_id}/resolve')
+def resolve_refund_uncertainty(payment_id: uuid.UUID, body: RefundUncertaintyResolutionIn, p: Principal = Depends(SUPER)):
+    if not body.confirm_no_active_reversal or not _refund_resolution_reason_valid(body.reason) or body.provider_evidence_at > timeutil.now():
+        raise unprocessable('invalid_evidence', 'Confira o comprovante e a justificativa.')
+    with tx(p.user_id) as conn:
+        hint = one(conn, '''select pm.provider, pm.provider_payment_id, pm.provider_environment, pm.amount_cents, u.revision
+            from payments pm join refund_external_uncertainties u on u.payment_id=pm.id
+            where pm.id=%s and u.cleared_at is null''', (payment_id,))
+        mp_config = payments._effective_mp_config(conn) if hint and hint['provider'] == 'mercadopago' else None
+    # Verificação externa fora das travas; a revisão é revalidada depois da consulta.
+    confirmed = False
+    if hint and hint['provider'] == 'stripe':
+        confirmed = stripe_gateway.confirm_no_active_reversal(str(payment_id), hint['provider_payment_id'], body.provider_refunded_cents)
+    elif (hint and hint['provider'] == 'mercadopago' and hint['provider_payment_id'] and mp_config
+          and hint['provider_environment'] == mp_config.environment):
+        info = payments.get_provider('mercadopago', mp_config).get_payment(hint['provider_payment_id'])
+        confirmed = bool(info and info.provider_payment_id == hint['provider_payment_id']
+                         and str(info.external_reference) == str(payment_id) and info.raw_status == 'approved'
+                         and info.amount_cents == hint['amount_cents'] and info.refunded_cents == body.provider_refunded_cents)
+    if not confirmed:
+        raise conflict('refund_resolution_unavailable', 'Pagamento indisponível para esta análise.')
+    with tx(p.user_id) as conn:
+        root = payments._lock_payment_reservation(conn, payment_id)
+        pay = one(conn, 'select * from payments where id=%s for update', (payment_id,))
+        if (not root or not pay or pay['is_duplicate'] or pay['status'] != 'approved'
+                or pay['provider'] != hint['provider'] or pay['provider_environment'] != hint['provider_environment']
+                or (mp_config is not None and payments._effective_mp_config(conn) != mp_config)):
+            raise conflict('refund_resolution_unavailable', 'Pagamento indisponível para esta análise.')
+        uncertainty = one(conn, 'select * from refund_external_uncertainties where payment_id=%s for update', (payment_id,))
+        if (not uncertainty or uncertainty['cleared_at'] is not None or uncertainty['revision'] != hint['revision']
+                or pay['provider_payment_id'] != hint['provider_payment_id']
+                or body.provider_evidence_at < uncertainty['detected_at']):
+            raise conflict('refund_resolution_unavailable', 'Comprovante indisponível para esta análise.')
+        totals = one(conn, """select coalesce(sum(amount_cents) filter (where status='completed'),0) refunded,
+            coalesce(bool_or(status in ('requested','processing')),false) pending from refunds where payment_id=%s""", (payment_id,))
+        if totals['pending'] or totals['refunded'] != body.provider_refunded_cents:
+            raise conflict('refund_resolution_pending', 'Há uma análise financeira pendente.')
+        conn.execute('update refund_external_uncertainties set cleared_at=%s where payment_id=%s', (timeutil.now(), payment_id))
+        audit_event(conn, 'refund.external_uncertainty_resolved', 'payments', payment_id,
+            reason=body.reason.strip(), details={'provider_evidence': body.provider_evidence,
+                'provider_evidence_at': body.provider_evidence_at.isoformat(),
+                'provider_refunded_cents': body.provider_refunded_cents, 'confirmed_no_active_reversal': True})
+    return {'ok': True}
 
 
 @router.post('/payments/{pid}/reconcile')
@@ -3108,8 +3498,15 @@ def refunds(view: Literal['real', 'test', 'unpaid'] = 'real', p: Principal = Dep
             paged: bool = False, page_size: int = PageSize, offset: int = Offset):
     with tx() as conn:
         scope = _report_payment_scope('pm', view)
-        return _paged(conn, f'''select rf.*, r.code reservation_code from refunds rf join reservations r on r.id=rf.reservation_id
-                                join payments pm on pm.id=rf.payment_id where {scope}''', [], 'rf.created_at desc, rf.id', paged, page_size, offset, 300)
+        return _paged(conn, f'''select rf.*, r.code reservation_code,
+                                case when ob.id is not null and rs.id is null then greatest(0, ob.amount_due_cents -
+                                  coalesce((select sum(x.amount_cents) from refunds x where x.obligation_id=ob.id
+                                    and x.status='completed'), 0)) else 0 end retry_remaining_cents
+                                from refunds rf join reservations r on r.id=rf.reservation_id
+                                join payments pm on pm.id=rf.payment_id
+                                left join refund_obligations ob on ob.id=rf.obligation_id
+                                left join refund_obligation_resolutions rs on rs.obligation_id=ob.id
+                                where {scope}''', [], 'rf.created_at desc, rf.id', paged, page_size, offset, 300)
 
 
 @router.get('/webhooks')
@@ -3179,7 +3576,7 @@ def decide(crid: uuid.UUID, body: DecideIn, background: BackgroundTasks, p: Prin
             if r['status'] in ('confirmed', 'pending_payment') or (r['status'] == 'active' and not active_session):
                 scheduling.release_reservation(conn, r, 'cancelled', cr['reason'], p.user_id)
             if pay and amount > 0:
-                payments.create_refund(conn, pay['id'], amount, body.notes, p.user_id, cancellation_request_id=crid)
+                payments.create_refund(conn, pay['id'], amount, body.notes, p.user_id, cancellation_request_id=crid, staff_message=True)
                 if body.refund_cents is not None:
                     preparation.notify_staff(conn, 'staff_incident', {
                         'incidente': 'Estorno parcial definido pela operação',

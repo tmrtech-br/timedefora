@@ -158,7 +158,7 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
     n = timeutil.now()
     with tx() as conn:
         r0 = conn.execute('''select r.user_id, r.console_id, r.starts_at, r.ends_at, r.status, p.status p_status,
-                             (to_jsonb(r)->>'direct_only_sale')::boolean direct from reservations r
+                             (to_jsonb(r)->>'direct_only_sale')::boolean direct, r.rescheduled_from from reservations r
                              left join console_preparations p on p.reservation_id=r.id where r.id=%s''', (reservation_id,)).fetchone()
         if r0 and str(r0['user_id']) == user.user_id:
             from .spectator_authority import revoke
@@ -171,6 +171,14 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
         with tx() as conn:
             if not in_progress(conn, user.user_id, reservation_id):
                 legal.require_accepted(conn, user.user_id)
+    if r0 and str(r0['user_id']) == user.user_id and r0['rescheduled_from']:
+        from . import refund_obligations
+        with tx(user.user_id) as conn:
+            blocked = refund_obligations.chain_blocked(conn, reservation_id)
+            if blocked:
+                audit_event(conn, 'reservation.replacement_entry_blocked', 'reservations', reservation_id)
+        if blocked:
+            raise conflict('replacement_under_review', 'Sua reserva está em análise. Fale com o suporte.')
     # Card 422: em venda direta, guarda que o dono tentou entrar no horário pago, mesmo que a entrada falhe
     # adiante. Transação própria para a recusa não desfazer o registro.
     if (r0 and r0.get('direct') is True and str(r0['user_id']) == user.user_id
@@ -195,6 +203,13 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
     with tx() as conn:
         if input_device == 'keyboard_mouse':
             require_enabled(conn, 'keyboard_mouse_enabled', 'Jogar com teclado e mouse está desativado no momento. Use um controle.')
+        if r0 and str(r0['user_id']) == user.user_id and r0['rescheduled_from']:
+            from . import refund_obligations
+            if refund_obligations.chain_blocked(conn, reservation_id):
+                # Auditoria em transação própria para sobreviver ao rollback da recusa.
+                with tx(user.user_id) as audit_conn:
+                    audit_event(audit_conn, 'reservation.replacement_entry_blocked', 'reservations', reservation_id)
+                raise conflict('replacement_under_review', 'Sua reserva está em análise. Fale com o suporte.')
         r = conn.execute('select * from reservations where id=%s for update', (reservation_id,)).fetchone()
         if not r or str(r['user_id']) != user.user_id:
             raise not_found('Reserva não encontrada.')
@@ -227,11 +242,12 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
         s = conn.execute('select * from game_sessions where id=%s for update', (s['id'],)).fetchone()
         if s['status'] not in ('ready', 'active') or (s['forced_end_at'] and s['forced_end_at'] <= n):
             raise forbidden('Sessão encerrada.', code='session_over')
-        # Revoga tokens anteriores (reconexão/outra aba): somente um controlador ativo.
-        conn.execute("""update session_input_tokens set revoked_at=%s, revoke_reason='reconnected'
-                        where session_id=%s and revoked_at is null""", (n, s['id']))
-        conn.execute("update session_connections set disconnected_at=%s, disconnect_reason='replaced' where session_id=%s and disconnected_at is null",
-                     (n, s['id']))
+        # Em reposição, preservar o controle anterior até confirmar a nova entrada.
+        if not r.get('rescheduled_from'):
+            conn.execute("""update session_input_tokens set revoked_at=%s, revoke_reason='reconnected'
+                            where session_id=%s and revoked_at is null""", (n, s['id']))
+            conn.execute("update session_connections set disconnected_at=%s, disconnect_reason='replaced' where session_id=%s and disconnected_at is null",
+                         (n, s['id']))
         token = security.new_token()
         insert(conn, 'session_input_tokens', {'session_id': s['id'], 'user_id': user.user_id, 'reservation_id': r['id'],
                                               'console_id': r['console_id'], 'token_hash': security.sha256(token),
@@ -282,22 +298,37 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
                    'Não foi possível iniciar a transmissão. O suporte foi notificado; '
                    'o tempo perdido por falha da plataforma será compensado conforme a política.')
         raise AppError(503, 'stream_unavailable', message)
-    with tx() as conn:
+    with tx(user.user_id) as conn:
+        # A chamada ao adaptador ocorreu fora da transação; revalidar antes de entregar o token.
+        finance_blocked = False
+        if r.get('rescheduled_from'):
+            from . import refund_obligations
+            finance_blocked = refund_obligations.chain_blocked(conn, reservation_id)
         # Serializa com encerramento e substituição de aba durante a chamada ao agente.
         current = lock_session(conn, s['id'])
         n = timeutil.now()
         authorized = conn.execute('''select 1 from session_input_tokens where session_id=%s and token_hash=%s
                                      and revoked_at is null and expires_at>%s''',
                                   (s['id'], security.sha256(token), n)).fetchone()
-        rejected = (not current or current['status'] not in ('ready', 'active') or not authorized
+        rejected = (finance_blocked or not current or current['status'] not in ('ready', 'active') or not authorized
                     or current['contract_ends_at'] <= n or current.get('profile_interrupted_at')
                     or (current['forced_end_at'] and current['forced_end_at'] <= n))
         if rejected:
             _cancel_join_attempt(conn, s, connection['id'], token, n)
+            if finance_blocked:
+                audit_event(conn, 'reservation.replacement_entry_blocked', 'reservations', reservation_id)
         else:
+            if r.get('rescheduled_from'):
+                conn.execute("""update session_input_tokens set revoked_at=%s, revoke_reason='reconnected'
+                    where session_id=%s and token_hash<>%s and revoked_at is null""",
+                    (n, s['id'], security.sha256(token)))
+                conn.execute("""update session_connections set disconnected_at=%s, disconnect_reason='replaced'
+                    where session_id=%s and id<>%s and disconnected_at is null""", (n, s['id'], connection['id']))
             _event(conn, s['id'], 'initial_stream_confirmed')
     # Confirma a limpeza antes de propagar o erro ao cliente.
     if rejected:
+        if finance_blocked:
+            raise conflict('replacement_under_review', 'Sua reserva está em análise. Fale com o suporte.')
         raise conflict('input_revoked', 'Entrada substituída ou sessão encerrada durante a conexão.')
     return {'session_id': str(s['id']), 'input_token': token, 'connection_id': str(connection['id']), 'contract_ends_at': r['ends_at'].isoformat(),
             'server_time': n.isoformat(), 'simulated': adapter.simulated, 'stream': stream.to_dict()}

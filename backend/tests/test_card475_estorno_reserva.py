@@ -217,9 +217,8 @@ def test_estorno_sem_resposta_encaminhado_ao_suporte(world, freeze, monkeypatch,
     else:
         for detalhe in detalhes:
             assert 'sem retentativa automática' in detalhe
-            assert 'estorne manualmente no mercado pago' in detalhe
-            assert 'não estorne manualmente' not in detalhe
-        assert 'cancele a reserva no painel' in detalhes[1]
+            assert 'mercado pago' in detalhe and 'verifique todos os movimentos' in detalhe
+            assert 'não envie outro reembolso' in detalhe and 'estorne manualmente' not in detalhe
     freeze(at(2, 9, 1))
     response = api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
     assert response.status_code == 409 and 'suporte' in response.json()['detail'].lower()
@@ -293,7 +292,8 @@ def test_mensagem_de_conciliacao_e_orientacao_equipe(world, freeze, monkeypatch)
     assert 'expiração' not in texto.lower()
     detalhe_retido = avisos[0]['detalhe'].lower()
     assert 'sem retentativa automática' in detalhe_retido
-    assert 'estorne manualmente no mercado pago' in detalhe_retido and 'cancele' in detalhe_retido
+    assert 'mercado pago' in detalhe_retido and 'verifique todos os movimentos' in detalhe_retido
+    assert 'não envie outro reembolso' in detalhe_retido and 'estorne manualmente' not in detalhe_retido
 
     # Com retentativa ativa (ex.: queda do Mercado Pago), o aviso proíbe estorno manual.
     api2 = login(make_user('mensagem475retry'))

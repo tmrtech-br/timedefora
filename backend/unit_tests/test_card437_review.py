@@ -32,6 +32,8 @@ def test_duplicate_refund_not_blocked_by_rescheduled_credit(monkeypatch):
         elif 'coalesce(sum' in query: result = {'s': 0}
         else: result = None
         return SimpleNamespace(fetchone=lambda: result)
+    from app.services import refund_obligations
+    monkeypatch.setattr(refund_obligations, 'for_new_attempt', lambda *a, **k: {'id': 'obligation'})
     monkeypatch.setattr(payments, '_lock_payment_reservation', lambda *a: None)
     monkeypatch.setattr(payments, 'insert', lambda conn, table, data: data)
     monkeypatch.setattr(owner_settlements, 'refresh', lambda *a: None)

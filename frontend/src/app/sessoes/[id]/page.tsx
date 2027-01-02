@@ -101,6 +101,7 @@ function Room() {
     try {
       const res = await post<{ message: string }>(`/reservations/${id}/cancel`, {
         reason: reason.trim(), request_kind: requestKind, expected_refund_cents: quote?.automatic ? quote.refund_cents : undefined,
+        obligation_id: quote?.retry_obligation_id || undefined,
       });
       setMsg(res.message);
       reload();

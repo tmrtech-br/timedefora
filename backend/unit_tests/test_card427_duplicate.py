@@ -85,7 +85,7 @@ def test_internal_full_refund_does_not_resolve_for_duplicate(monkeypatch, duplic
     queries = []
     def execute(query, args):
         queries.append(query)
-        return SimpleNamespace(fetchone=lambda: {'s': 0})
+        return SimpleNamespace(fetchone=lambda: None if 'refund_obligation_resolutions' in query else {'s': 0})
 
     monkeypatch.setattr(payments.forced_end, 'sync', lambda *a, **k: None)   # banco simulado: sem sessões
     monkeypatch.setattr(payments, 'insert', lambda *a, **k: None)

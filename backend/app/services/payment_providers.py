@@ -35,6 +35,8 @@ class ProviderPayment:
     amount_cents: int
     method: str
     approved_at: datetime | None = None     # horário de aprovação informado pelo provedor (não o da chegada do aviso)
+    raw_status: str | None = None
+    refunded_cents: int | None = None
 
 
 class PaymentProvider(Protocol):
@@ -220,9 +222,34 @@ class MercadoPagoProvider:
             approved = datetime.fromisoformat(d['date_approved']) if d.get('date_approved') else None
         except (TypeError, ValueError):
             approved = None
+        refunded = None
+        if d.get('transaction_amount_refunded') is not None:
+            try:
+                value = Decimal(str(d['transaction_amount_refunded'])) * 100
+                if value.is_finite() and value >= 0 and value == value.to_integral_value():
+                    refunded = int(value)
+            except (ValueError, TypeError, DecimalException):
+                pass
         return ProviderPayment(str(d['id']), MP_STATUS.get(d.get('status'), 'pending'), d.get('status_detail') or '',
                                d.get('external_reference'), int(round(float(d.get('transaction_amount') or 0) * 100)),
-                               'pix' if ptype == 'bank_transfer' else ('card' if 'card' in ptype else 'unknown'), approved)
+                               'pix' if ptype == 'bank_transfer' else ('card' if 'card' in ptype else 'unknown'), approved,
+                               raw_status=d.get('status'), refunded_cents=refunded)
+
+    def confirm_external_refund(self, provider_payment_id: str, refund_id: str, amount_cents: int) -> bool:
+        """Consulta uma devolução existente sem criar operação financeira."""
+        if not str(provider_payment_id).isdigit() or not str(refund_id).isdigit():
+            return False
+        try:
+            response = httpx.get(f'{MP_API}/v1/payments/{provider_payment_id}/refunds/{refund_id}',
+                                 headers=self._headers(), timeout=15)
+            data = response.json() if response.status_code == 200 else None
+            amount = Decimal(str(data.get('amount'))) * 100 if isinstance(data, dict) else None
+        except (httpx.HTTPError, ValueError, TypeError, DecimalException):
+            return False
+        return bool(isinstance(data, dict) and str(data.get('id')) == str(refund_id)
+                    and str(data.get('payment_id')) == str(provider_payment_id)
+                    and data.get('status') == 'approved' and amount.is_finite()
+                    and amount == amount_cents)
 
     def search_payment_ids(self, external_reference: str) -> list[str]:
         """Procura todos os pagamentos da referência; nunca aceita uma resposta truncada."""

@@ -37,7 +37,7 @@ def test_receipt_block_without_stuck_session_alerts_staff(monkeypatch):
 
 
 def test_options_keep_refund_but_hide_slots_while_cleanup_is_pending(monkeypatch):
-    monkeypatch.setattr(recovery, 'eligibility', lambda *a: {'minutes': 10, 'refund_cents': 500})
+    monkeypatch.setattr(recovery, 'eligibility', lambda *a: {'minutes': 10, 'refund_cents': 500, 'payment_id': None})
     monkeypatch.setattr(recovery, 'preparation_cleanup_pending', lambda *a: True)
     def no_slots(*args):
         raise AssertionError('Não consultar vagas que não podem ser oferecidas')

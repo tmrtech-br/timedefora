@@ -289,10 +289,18 @@ def _console_busy(conn, r) -> bool:
 
 def _claim(conn, reservation_id, n):
     maintenance.lock(conn, shared=True)
-    hint = conn.execute('select console_id from reservations where id=%s', (reservation_id,)).fetchone()
+    hint = conn.execute('select console_id, rescheduled_from from reservations where id=%s', (reservation_id,)).fetchone()
     if not hint:
         return 'failed'
-    conn.execute('select id from consoles where id=%s for update', (hint['console_id'],))
+    if hint['rescheduled_from']:
+        from . import refund_obligations
+        if refund_obligations.chain_blocked(conn, reservation_id):
+            return 'pending'
+        # Não esperar pelo console com a cadeia travada, evitando inversão com quem já o possui.
+        if not conn.execute('select id from consoles where id=%s for update skip locked', (hint['console_id'],)).fetchone():
+            return 'pending'
+    else:
+        conn.execute('select id from consoles where id=%s for update', (hint['console_id'],))
     r = conn.execute('select * from reservations where id=%s for update skip locked', (reservation_id,)).fetchone()
     if not r or r['console_id'] != hint['console_id']:
         return 'pending'

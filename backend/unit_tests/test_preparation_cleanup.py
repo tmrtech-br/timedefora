@@ -131,7 +131,7 @@ def test_reservation_end_terminates_even_while_agent_cleanup_is_pending(monkeypa
     r = dict(id='reservation', console_id='console', status='confirmed', starts_at=now-timedelta(minutes=1), ends_at=now)
     p = dict(id='prep', status='pending', last_message='PS5: tela não reconhecida')
     conn = Mock()
-    conn.execute.return_value.fetchone.side_effect = [dict(console_id='console'), r]
+    conn.execute.return_value.fetchone.side_effect = [dict(console_id='console', rescheduled_from=None), r]
     monkeypatch.setattr(preparation.maintenance, 'lock', Mock())
     monkeypatch.setattr(preparation, '_row', lambda *a: p)
     monkeypatch.setattr(preparation, 'grace', lambda *a: timedelta(minutes=3))

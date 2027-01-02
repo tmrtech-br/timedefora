@@ -63,7 +63,7 @@ def test_late_prepare_result_is_discarded_after_reservation_cancelled(monkeypatc
 def test_busy_preparation_never_updates_row_or_revokes_existing_spectators(monkeypatch):
     from app.services import psapp_flow
     now = datetime(2026, 12, 27, tzinfo=timezone.utc)
-    r = {'id': 'r', 'console_id': 'c', 'status': 'confirmed', 'starts_at': now, 'code': 'R'}
+    r = {'id': 'r', 'console_id': 'c', 'status': 'confirmed', 'starts_at': now, 'code': 'R', 'rescheduled_from': None}
     p = {'id': 'p', 'status': 'pending', 'last_message': 'erro anterior', 'attempt_until': None}
     sql = []
     conn = Mock()

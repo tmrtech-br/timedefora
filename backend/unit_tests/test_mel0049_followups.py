@@ -127,12 +127,12 @@ def test_worker_failure_isolated_and_next_item_runs(monkeypatch):
     from datetime import datetime, timedelta, timezone
     from app import worker
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    rows = [{'id': 'bad'}, {'id': 'good'}]
+    rows = [{'id': 'bad', 'reservation_id': 'bad'}, {'id': 'good', 'reservation_id': 'good'}]
     processed, alerts = [], []
     class Conn:
         def transaction(self): return nullcontext()
         def execute(self, sql, args=()):
-            return SimpleNamespace(fetchall=lambda: rows if 'from game_sessions where status' in sql else [])
+            return SimpleNamespace(fetchone=lambda: None, fetchall=lambda: rows if 'from game_sessions where status' in sql else [])
     monkeypatch.setattr(worker, 'lock_session', lambda conn, sid, **kw: {
         'id': sid, 'status': 'active', 'contract_ends_at': now-timedelta(seconds=1),
         'console_down_since': None, 'first_connected_at': now, 'reservation_id': sid})
