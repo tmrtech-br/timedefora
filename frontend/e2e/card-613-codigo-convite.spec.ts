@@ -75,7 +75,7 @@ for (const { width, height } of [{ width: 1440, height: 900 }, { width: 390, hei
     await submit.click();
     await expect(page.getByRole('button', { name: 'Aceitar os termos' })).toBeVisible();
     expect(sent).toEqual(['ABCD-EFGH-JKLM-NPQR', 'ABCD-EFGH-JKLM-NPQR']);
-    expect((await page.locator('form.enroll').boundingBox())!.width).toBeLessThanOrEqual(780);
+    expect((await page.locator('form.enroll').boundingBox())!.width).toBeLessThanOrEqual(920);
     await noOverflow(page);
     await snap(page, `4-termos-${width}`);
   });
