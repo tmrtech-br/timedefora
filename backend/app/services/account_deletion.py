@@ -11,7 +11,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import STAFF_ROLES
 from ..core.errors import AppError, bad_request, conflict, not_found
-from . import auth, consoles, deletion_email, streamers, support_attachments, stripe_accounts
+from . import auth, consoles, deletion_email, payout_discounts, streamers, support_attachments, stripe_accounts
 from .owner_payouts import TEST_ONLY_SETTLEMENT
 
 
@@ -308,6 +308,7 @@ def _minimize(conn, u: dict, did):
         conn.execute(f'delete from {table} where user_id=%s', (uid,))
     conn.execute('delete from ps_app_link_authorizations where actor_user_id=%s', (uid,))
     stripe_accounts.forget(conn, uid)   # card 597
+    payout_discounts.scrub_user(conn, uid)   # card 661: antes de desvincular o streamer
     streamers.release_account(conn, uid, u['email'],   # card 597: antes de o e-mail da conta ser trocado
                               email_verified=u['email_verified_at'] is not None)
     conn.execute('update role_assignments set revoked_at=%s,revoked_by=%s where user_id=%s and revoked_at is null', (now, uid, uid))

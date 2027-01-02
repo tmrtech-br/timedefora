@@ -10,7 +10,7 @@ import psycopg
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, update
 from ..core.errors import AppError, conflict, not_found, unprocessable
-from . import notifications, owner_payouts, payout_deadline, scheduling, streamer_link
+from . import notifications, owner_payouts, payout_deadline, payout_discounts, scheduling, streamer_link
 from .settings_store import get_settings
 from .streamer_commissions import PAYABLE
 
@@ -598,8 +598,9 @@ def export_data(conn, user_id) -> dict:
                 created_at from coupons where streamer_id = any(%s) order by created_at''', (mine,)),
         'streamer_comissoes': all_(conn, '''select base_cents, share_bps, amount_cents, status, created_at, updated_at
             from streamer_commissions where streamer_id = any(%s) order by created_at''', (mine,)),
-        'streamer_repasses_pix': all_(conn, '''select amount_cents, destination_masked, paid_on, created_at
+        'streamer_repasses_pix': all_(conn, '''select amount_cents, discount_cents, destination_masked, paid_on, created_at
             from streamer_payouts where streamer_id = any(%s) order by created_at''', (mine,)),
+        'descontos_no_repasse': payout_discounts.export_for_user(conn, user_id),
     }
 
 
@@ -684,23 +685,32 @@ def pay(conn, streamer_id, *, expected_amount_cents: int, expected_pix_updated_a
         join game_sessions s on s.id=st.session_id
         where st.streamer_id=%(id)s and {_available()} order by st.id for update of st''',
         {'id': streamer['id'], **_deadlines(conn)})
-    total = sum(r['amount_cents'] for r in rows)
-    if not total:
+    gross = sum(r['amount_cents'] for r in rows)
+    test = any(r['is_test'] for r in rows)
+    # Card 661: o Pix é o líquido; repasse de teste não consome desconto real.
+    discount = 0
+    if not test:
+        payout_discounts.lock(conn, 'streamer', streamer['id'])
+        discount = payout_discounts.preview(conn, 'streamer', streamer['id'], gross)
+    total = gross - discount
+    if not gross and discount >= 0:
         raise conflict('nothing_to_pay', 'Não há comissão liberada para repasse.')
     if total != expected_amount_cents:
         raise conflict('amount_changed', 'O valor liberado mudou. Atualize a tela e confira antes de pagar.',
-                       current_amount_cents=total)
-    test = any(r['is_test'] for r in rows)
+                       current_amount_cents=total, discount_cents=discount)
     if test:
         if not all(r['is_test'] for r in rows):
             raise conflict('mixed_origin', 'Há comissão real e de teste juntas; o repasse de teste não mistura as duas.')
         proof_url = proof_url or owner_payouts.TEST_PROOF_URL
     payout = insert(conn, 'streamer_payouts', {
-        'streamer_id': streamer['id'], 'amount_cents': total, 'destination_masked': streamer['destination_masked'],
+        'streamer_id': streamer['id'], 'amount_cents': total, 'discount_cents': discount,
+        'destination_masked': streamer['destination_masked'],
         'paid_on': paid_on, 'proof_url': proof_url, 'notes': notes, 'paid_by': by_user,
         'idempotency_key': idempotency_key})
     conn.execute('''update streamer_commissions set status='paid', payout_id=%s, version=version+1
                     where id = any(%s)''', (payout['id'], [r['id'] for r in rows]))
+    if discount:
+        payout_discounts.apply(conn, 'streamer', streamer['id'], gross, streamer_payout_id=payout['id'])
     audit_event(conn, 'streamer.payout_paid', 'streamer_payouts', payout['id'],
                 details={'streamer_id': str(streamer['id']), 'amount_cents': total, 'commissions': len(rows),
                          **({'test': True} if test else {})})
