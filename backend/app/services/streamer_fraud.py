@@ -57,7 +57,8 @@ def open_hold(conn, streamer_id, reservation_id, *, actor, reason: str, key: str
     hold = insert(conn, 'streamer_fraud_holds', {
         'streamer_id': streamer_id, 'reservation_id': reservation_id, 'reason': reason, 'opened_by': actor,
         'opened_at': now, 'decision_due': business_deadline(now, DECISION_BUSINESS_DAYS), 'idempotency_key': key})
-    audit_event(conn, 'streamer.fraud_hold_opened', 'streamer_fraud_holds', hold['id'], reason=reason,
+    # Sem o motivo: ele é só do superadministrador, e a auditoria é lida também por admin.
+    audit_event(conn, 'streamer.fraud_hold_opened', 'streamer_fraud_holds', hold['id'],
                 details={'streamer_id': str(streamer_id), 'reservation_id': str(reservation_id)})
     streamer_commissions.refresh(conn, reservation_id)
     streamer_retention._resplit(conn, reservation_id)
@@ -93,7 +94,7 @@ def decide(conn, hold_id, *, actor, decision: str, reason: str, key: str) -> dic
                 'commission_id': row['id'], 'action': 'reject', 'reason': reason, 'actor_user_id': actor,
                 'idempotency_key': key, 'expected_version': row['version'], 'decided_cause': 'fraud_review',
                 'amount_cents': row['amount_cents'], 'status_after': 'rejected', 'created_at': timeutil.now()})
-    audit_event(conn, f'streamer.fraud_hold_{status}', 'streamer_fraud_holds', hold_id, reason=reason,
+    audit_event(conn, f'streamer.fraud_hold_{status}', 'streamer_fraud_holds', hold_id,
                 details={'reservation_id': str(root)})
     streamer_commissions.refresh(conn, root)
     streamer_retention._resplit(conn, root)

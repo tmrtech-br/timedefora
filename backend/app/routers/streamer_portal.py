@@ -279,7 +279,6 @@ def _own_streamer(p: Principal = Depends(verified_user)) -> tuple[Principal, dic
 class ExitIn(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
 
-    reason: str = Field(default='', max_length=300)
     idempotency_key: str = Field(min_length=8, max_length=128)
 
 
@@ -303,7 +302,7 @@ def request_exit(body: ExitIn, access: tuple[Principal, dict] = Depends(_own_str
     security.rate_limit(f'streamer-exit:{principal.user_id}', 5, 900)
     with tx(principal.user_id) as conn:
         return jsonable(streamer_partnership.request_exit(conn, mine['id'], actor=principal.user_id,
-                                                          reason=body.reason, key=body.idempotency_key))
+                                                          key=body.idempotency_key))
 
 
 @router.post('/partnership/exit/cancel')

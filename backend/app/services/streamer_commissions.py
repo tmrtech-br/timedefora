@@ -239,6 +239,26 @@ def _outcome(reservation, session, facts: dict, share_bps: int, released: set[st
     return amount, 'held' if cause else 'eligible', cause
 
 
+def held_only_by_fraud(conn, root_id) -> bool:
+    """A comissão só está retida pela análise de fraude: a parte do proprietário pode seguir."""
+    from . import owner_settlements as os_
+    if not one(conn, "select 1 from streamer_fraud_holds where reservation_id=%s and status='open'", (root_id,)):
+        return False
+    row = one(conn, 'select * from streamer_commissions where reservation_id=%s', (root_id,))
+    if not row or row['status'] != 'held':
+        return False
+    reservation = one(conn, 'select * from reservations where id=%s', (root_id,))
+    session = one(conn, """select s.id, s.reservation_id, s.ended_at, s.end_reason,
+        exists (select 1 from session_events e where e.session_id=s.id
+                and e.event_type='absence_policy_657') absence_policy_657
+        from game_sessions s where s.id=%s""", (row['session_id'],))
+    session = _apply_absence_terms(conn, session)      # a apuração que reteve já gravou a decisão
+    facts = {**_facts(conn, root_id, _chain(conn, root_id)), 'fraud': None}
+    released = set(row['released_causes'])
+    failed = os_._uncovered_failed_refunds(conn, root_id, released)
+    return _outcome(reservation, session, facts, row['share_bps'], released, bool(failed))[1] != 'held'
+
+
 def refresh(conn, reservation_id, *, refund_refused: bool = False) -> None:
     """Recalcula a comissão da venda. Idempotente; chamado junto da apuração do proprietário."""
     from . import owner_settlements as os_

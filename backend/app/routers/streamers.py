@@ -310,13 +310,22 @@ class FraudDecisionIn(BaseModel):
     idempotency_key: str = Field(min_length=8, max_length=128)
 
 
+def _is_owner_level(p: Principal) -> bool:
+    try:
+        streamer_partnership.require_owner_level(p)
+    except AppError:
+        return False
+    return True
+
+
 def _owner_action(p: Principal) -> None:
     streamer_partnership.require_owner_level(p)
     security.rate_limit(f'streamer-write:{p.user_id}', 15, 60)
 
 
 @router.get('/streamers/{sid}/partnership')
-def streamer_partnership_state(sid: uuid.UUID, p: Principal = Depends(ADMIN)):
+def streamer_partnership_state(sid: uuid.UUID, p: Principal = Depends(SUPER)):
+    streamer_partnership.require_owner_level(p)      # traz anotações internas
     with tx() as conn:
         return jsonable(streamer_partnership.state(conn, sid, staff=True))
 
@@ -332,9 +341,10 @@ def pause_streamer(sid: uuid.UUID, body: _PartnershipIn, p: Principal = Depends(
 @router.post('/streamers/{sid}/partnership/resume')
 def resume_streamer(sid: uuid.UUID, body: _PartnershipIn, p: Principal = Depends(SUPER)):
     _owner_action(p)
+    token = streamer_partnership.receiving_token(sid)
     with tx(p.user_id) as conn:
         return jsonable(streamer_partnership.resume(conn, sid, actor=p.user_id, reason=body.reason, note=body.note,
-                                                    key=body.idempotency_key))
+                                                    key=body.idempotency_key, stripe_token=token))
 
 
 @router.post('/streamers/{sid}/partnership/terminate')
@@ -343,6 +353,14 @@ def terminate_streamer(sid: uuid.UUID, body: TerminateIn, p: Principal = Depends
     with tx(p.user_id) as conn:
         return jsonable(streamer_partnership.terminate(conn, sid, actor=p.user_id, reason=body.reason, note=body.note,
                                                        immediate=body.immediate, key=body.idempotency_key))
+
+
+@router.post('/streamers/{sid}/partnership/terminate/cancel')
+def cancel_streamer_termination(sid: uuid.UUID, body: _PartnershipIn, p: Principal = Depends(SUPER)):
+    _owner_action(p)
+    with tx(p.user_id) as conn:
+        return jsonable(streamer_partnership.cancel_termination(conn, sid, actor=p.user_id, reason=body.reason,
+                                                                note=body.note, key=body.idempotency_key))
 
 
 @router.get('/streamers/{sid}/fraud-holds')
@@ -407,12 +425,8 @@ def patch_streamer(sid: uuid.UUID, body: StreamerPatch, p: Principal = Depends(A
     try:
         with tx(p.user_id) as conn:
             owner_terms.lock(conn)
-            if 'status' in data:      # card 666: pausar e reativar é só do superadministrador
-                current = one(conn, 'select status from streamers where id=%s', (sid,))
-                if current and current['status'] != data['status']:
-                    streamer_partnership.require_owner_level(p)
             return jsonable(streamers.edit(conn, sid, data, pix, clear_pix, include_owner_match=owner_match_visible(p),
-                                           stripe_token=token, actor=p.user_id))
+                                           stripe_token=token, actor=p.user_id, owner_level=_is_owner_level(p)))
     except psycopg.errors.UniqueViolation:
         raise conflict('name_taken', 'Já existe um streamer com este nome.')
 
@@ -421,12 +435,7 @@ def patch_streamer(sid: uuid.UUID, body: StreamerPatch, p: Principal = Depends(A
 def delete_streamer(sid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)):
     try:
         with tx(p.user_id) as conn:
-            try:
-                streamer_partnership.require_owner_level(p)
-                owner_level = True
-            except AppError:
-                owner_level = False
-            return streamers.remove(conn, sid, body.reason, owner_level=owner_level, actor=p.user_id)
+            return streamers.remove(conn, sid, body.reason, owner_level=_is_owner_level(p), actor=p.user_id)
     except psycopg.errors.ForeignKeyViolation:
         raise conflict('streamer_in_use', 'O streamer acabou de ter movimento. Atualize e exclua novamente para arquivar.')
 

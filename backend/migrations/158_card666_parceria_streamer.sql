@@ -14,6 +14,8 @@ create table public.streamer_partnerships (
   email_delivery_id uuid,
   email_sent_at timestamptz,
   effective_date date,
+  -- Encerramento decidido com a pausa em andamento: o aviso contado levanta essa pausa (e não uma posterior).
+  from_pause boolean not null default false,
   ended_at timestamptz,
   updated_at timestamptz not null default now(),
   check ((paused_at is null) = (pause_until is null)),
@@ -28,7 +30,7 @@ create table public.streamer_partnership_events (
   id uuid primary key default gen_random_uuid(),
   streamer_id uuid not null references public.streamers(id) on delete restrict,
   event text not null check (event in ('paused','resumed','pause_expired','exit_requested','termination_requested',
-    'exit_cancelled','notice_scheduled','ended','reactivated')),
+    'exit_cancelled','termination_cancelled','notice_scheduled','return_held','ended','reactivated')),
   actor_role text not null check (actor_role in ('streamer','superadmin','system')),
   actor_user_id uuid references public.users(id) on delete restrict,
   public_reason text not null check (length(btrim(public_reason)) between 5 and 300),

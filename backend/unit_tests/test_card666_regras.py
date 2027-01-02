@@ -7,6 +7,7 @@ import pytest
 from app.core.errors import AppError
 from app.services import streamer_commissions as commissions
 from app.services import streamer_partnership as partnership
+from app.services import stripe_splits
 
 
 def _at(day, hour=15, month=12, year=2026):
@@ -72,3 +73,12 @@ def test_sem_fraude_as_retencoes_existentes_continuam():
 def test_fraude_confirmada_ou_estorno_total_nao_pagam():
     assert _outcome('confirmed') == (0, 'cancelled', None)
     assert _outcome('open', refunded=1000) == (0, 'cancelled', None)
+
+
+def test_retencao_por_fraude_nao_segura_a_parte_do_proprietario():
+    shares = {'u': {'owner_cents': 300, 'streamer_cents': 100}}
+    assert stripe_splits._entries(shares, {}, False, True) == [
+        ('u', {'owner_cents': 300, 'streamer_cents': 0}, None),
+        ('u', {'owner_cents': 0, 'streamer_cents': 100}, 'parte_em_analise')]
+    assert stripe_splits._entries(shares, {}, False) == [('u', shares['u'], None)]
+    assert stripe_splits._entries(shares, {}, True)[1][2] == 'sem_pix'

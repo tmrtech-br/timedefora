@@ -361,7 +361,7 @@ def _changes_holder(conn, before: dict, changed: dict) -> bool:
 
 def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: bool, *,
          include_owner_match: bool = True, stripe_token=None, pix_only_self_service: bool = False,
-         actor=None, record_status: bool = True) -> dict:
+         actor=None, record_status: bool = True, owner_level: bool = False) -> dict:
     if pix_only_self_service and (data or not pix or clear_pix):
         raise ValueError("pix_only_self_service exige somente uma chave válida")
     before = _lock(conn, streamer_id)
@@ -376,7 +376,8 @@ def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: 
         _check_owner(conn, changed['owner_user_id'])
     if _changes_holder(conn, before, changed) and one(conn, '''select 1 where
             exists (select 1 from streamer_commissions where streamer_id=%(id)s)
-            or exists (select 1 from streamer_payouts where streamer_id=%(id)s)''', {'id': before['id']}):
+            or exists (select 1 from streamer_payouts where streamer_id=%(id)s)
+            or exists (select 1 from streamer_partnership_events where streamer_id=%(id)s)''', {'id': before['id']}):
         raise conflict('recipient_has_history', 'Este cadastro já tem comissões ou repasses: o e-mail e a conta '
                        'vinculada não podem ser trocados. Arquive-o e crie um cadastro novo.')
     if email_changed:           # endereço novo ainda não recebeu as boas-vindas; o envio antigo fica na auditoria
@@ -388,6 +389,9 @@ def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: 
     if pix:
         changed['payout_blocked_at'] = None      # chave cadastrada de novo: o Pix manual volta a sair
     if 'status' in changed and record_status:      # quem já registra a própria transição desliga
+        # Card 666: conferido depois da trava, contra o status que está mesmo gravado.
+        if not owner_level:
+            raise forbidden('Somente superadministrador com MFA confirmado pode pausar ou reativar.')
         from . import streamer_partnership
         streamer_partnership.sync_panel(conn, before, changed['status'], actor)
     prospective = {**before, **changed}
@@ -569,7 +573,7 @@ def release_account(conn, user_id, email: str, *, email_verified: bool) -> None:
             status=case when status='active' then 'paused' else status end
         where {mine} returning id''', params)
     # Card 666: conta excluída não volta sozinha ao fim da pausa; o cadastro segue pausado até a equipe decidir.
-    conn.execute(f'''update streamer_partnerships set paused_at=null, pause_until=null,
+    conn.execute(f'''update streamer_partnerships set paused_at=null, pause_until=null, from_pause=false,
             state=case when state='paused' then 'active' else state end
         where streamer_id in (select id from streamers where {mine})''', params)
     # Card 601: nada do que a pessoa escreveu fica no cadastro que veio de candidatura, nem a candidatura dele.

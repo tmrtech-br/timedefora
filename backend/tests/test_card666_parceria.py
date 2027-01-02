@@ -39,8 +39,14 @@ def _state(streamer, staff=False):
         return streamer_partnership.state(conn, streamer['id'], staff=staff)
 
 
+@pytest.fixture(autouse=True)
+def canal_de_aviso(monkeypatch):
+    monkeypatch.setattr(streamer_partnership, 'NOTICE_CHANNEL_READY', True)
+
+
 def _email(streamer, status='sent', sent=True):
     with tx() as conn:
+        streamer_partnership.mark_portal_notice(conn, streamer['id'])
         row = insert(conn, 'notification_deliveries', {
             'channel': 'email', 'event_code': 'streamer_retention', 'template_code': 'streamer_retention',
             'dedupe_key': f'teste666:{uuid.uuid4()}', 'to_address': 'canal666@exemplo.com', 'payload': Jsonb({}),
@@ -127,7 +133,7 @@ def test_fim_do_prazo_encerra_desativa_cupom_e_preserva_comissao(world, freeze):
     _, user = _linked(streamer)
     freeze(at(2, 9))
     with tx() as conn:
-        streamer_partnership.request_exit(conn, streamer['id'], actor=user['id'], reason=None, key='saida-666-2')
+        streamer_partnership.request_exit(conn, streamer['id'], actor=user['id'], key='saida-666-2')
     _email(streamer)
     streamer_partnership.run()
     freeze(at(11, 20))
@@ -161,7 +167,6 @@ def test_pausado_pede_saida_e_encerramento_imediato_e_do_superadmin(world, freez
     assert _post(admin, streamer, 'pause').status_code == 200
     assert person.post('/streamer/partnership/exit', json={'idempotency_key': 'saida-666-3'}).status_code == 200
     assert _status(streamer) == 'paused'
-    assert admin.patch(f"/admin/streamers/{streamer['id']}", json={'status': 'active'}).status_code == 409
     assert _post(admin, streamer, 'terminate', immediate=True).status_code == 200
     assert _status(streamer) == 'archived'
 
@@ -200,6 +205,82 @@ def test_conta_excluida_durante_a_pausa_nao_volta_sozinha(world, freeze):
     freeze(at(2, 9, month=1, year=2027))
     streamer_partnership.run()
     assert _status(streamer) == 'paused' and _state(streamer)['state'] == 'paused'
+
+
+def test_pausa_continua_disponivel_com_saida_pendente_sem_data(world, freeze):
+    admin, streamer = _setup(world, freeze)
+    person, _ = _linked(streamer)
+    assert person.post('/streamer/partnership/exit', json={'idempotency_key': 'saida-666-4'}).status_code == 200
+    assert _post(admin, streamer, 'pause').status_code == 200
+    assert _status(streamer) == 'paused' and _state(streamer)['state'] == 'exit_requested'
+    assert _post(admin, streamer, 'resume').status_code == 200
+    assert admin.patch(f"/admin/streamers/{streamer['id']}", json={'status': 'paused'}).status_code == 200
+    assert _status(streamer) == 'paused' and _state(streamer)['state'] == 'exit_requested'
+
+
+def test_superadmin_desiste_do_encerramento_mas_nao_da_saida_do_streamer(world, freeze):
+    admin, streamer = _setup(world, freeze)
+    assert _post(admin, streamer, 'terminate').status_code == 200
+    assert _post(admin, streamer, 'pause').status_code == 200
+    assert _post(admin, streamer, 'terminate/cancel').status_code == 200
+    assert _status(streamer) == 'paused' and _state(streamer)['state'] == 'paused'
+    assert _post(admin, streamer, 'terminate/cancel').status_code == 409
+
+
+def test_pausa_feita_depois_do_pedido_nao_e_levantada_pelo_aviso(world, freeze):
+    admin, streamer = _setup(world, freeze)
+    assert _post(admin, streamer, 'terminate').status_code == 200
+    assert _post(admin, streamer, 'pause').status_code == 200
+    _email(streamer)
+    streamer_partnership.run()
+    assert _status(streamer) == 'paused' and _state(streamer)['state'] == 'exit_scheduled'
+
+
+def test_pausa_nao_volta_sozinha_sem_recebimento_valido(world, freeze, monkeypatch):
+    admin, streamer = _setup(world, freeze)
+    assert _post(admin, streamer, 'pause').status_code == 200
+
+    def refuse(*args, **kwargs):
+        raise AppError(409, 'pix_required', 'sem recebimento')
+
+    monkeypatch.setattr(streamers, '_require_receiving', refuse)
+    freeze(at(2, 9, month=1, year=2027))
+    streamer_partnership.run()
+    streamer_partnership.run()
+    assert _status(streamer) == 'paused'
+    assert [e['event'] for e in _state(streamer)['history']].count('return_held') == 1
+
+
+def test_motivo_da_exclusao_fica_so_com_a_equipe(world, freeze):
+    admin, streamer = _setup(world, freeze)
+    _, user = _linked(streamer)
+    assert _post(admin, streamer, 'pause').status_code == 200
+    r = admin.delete(f"/admin/streamers/{streamer['id']}", json={'reason': 'SEGREDO-INTERNO-666'})
+    assert r.status_code == 200 and r.json()['archived'], r.text
+    assert 'SEGREDO' not in str(_state(streamer))
+    assert 'SEGREDO' in str(_state(streamer, staff=True))
+    with tx() as conn:
+        assert 'SEGREDO' not in str(streamers.export_data(conn, user['id']))
+
+
+def test_saida_pelo_portal_fica_fechada_ate_existir_o_aviso(world, freeze, monkeypatch):
+    _, streamer = _setup(world, freeze)
+    person, _ = _linked(streamer)
+    monkeypatch.setattr(streamer_partnership, 'NOTICE_CHANNEL_READY', False)
+    r = person.post('/streamer/partnership/exit', json={'idempotency_key': 'saida-666-5'})
+    assert r.status_code == 409 and r.json()['code'] == 'exit_unavailable', r.text
+
+
+def test_mesma_chave_com_outro_motivo_e_recusada_e_estado_exige_mfa(world, freeze):
+    admin, streamer = _setup(world, freeze)
+    url = f"/admin/streamers/{streamer['id']}/partnership/pause"
+    body = _body()
+    assert admin.post(url, json=body).status_code == 200
+    assert admin.post(url, json={**body, 'reason': 'Outro motivo qualquer'}).status_code == 409
+    common, _ = admin_api('admin666b', role='admin')
+    assert common.get(f"/admin/streamers/{streamer['id']}/partnership").status_code == 403
+    no_mfa = login(make_user('super_sem_mfa', roles=('client', 'superadmin')))
+    assert no_mfa.get(f"/admin/streamers/{streamer['id']}/partnership").status_code == 403
 
 
 def _hold(api, streamer, rid, key='fraude-666-1'):
