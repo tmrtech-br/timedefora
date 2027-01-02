@@ -195,6 +195,8 @@ test('Card 599: dual (chaves diferentes, aviso informativo, mesma chave respeita
   await ownerBtn.click();
   const ownerPanel = page.locator('#pix-painel');
   await expect(ownerPanel).toContainText('Segurança da chave Pix');
+  await expect(ownerPanel).toContainText('Repasse por Pix');
+  await expect(ownerPanel).toContainText('Chave Pix sempre obrigatória');
   await expect(ownerPanel.locator('dt svg')).toHaveCount(3);
   await expect(ownerPanel.getByRole('button', { name: 'Alterar chave Pix' })).toBeVisible();
   await streamerBtn.click();

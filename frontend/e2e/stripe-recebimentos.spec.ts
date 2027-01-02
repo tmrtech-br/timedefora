@@ -306,8 +306,9 @@ test('Portal do proprietário > Configurações de recebimento: coluna única em
   await page.keyboard.press('Space');
 
   await expect(pixCard).toContainText('Segurança da chave Pix');
+  await expect(pixCard).toContainText('nunca substitui o Pix');
   const toggle = page.getByRole('button', { name: 'Alterar chave Pix' });
-  await expectActionFollowsContent(pixCard, toggle, 'fale com o Suporte');
+  await expectActionFollowsContent(pixCard, toggle, 'nunca substitui o Pix');
 
   // Abrir um fecha o outro.
   await stripeHeader(page).click();

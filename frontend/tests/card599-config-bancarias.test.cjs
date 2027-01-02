@@ -560,6 +560,9 @@ test('Card 599: renderização de PayoutSetup para proprietário puro, duplo (di
   assert.doesNotMatch(ownerActiveHtml, /Seus repasses ficam no fim do/);
   assert.match(ownerActiveHtml, /box details detailsWide/);
   assert.match(ownerActiveHtml, /Segurança da chave Pix/);
+  assert.match(ownerActiveHtml, /Repasse por Pix/);
+  assert.match(ownerActiveHtml, /aria-label="Regra de repasse"/);
+  assert.match(ownerActiveHtml, /Chave Pix sempre obrigatória/);
   assert.match(ownerActiveHtml, /Alterar chave Pix/);
   assert.match(ownerActiveHtml, /20\/12\/2026/);
   assert.ok(
