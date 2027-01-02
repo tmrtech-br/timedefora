@@ -1,7 +1,7 @@
 """Permissões administrativas derivadas das rotas e limitadas pelo papel."""
 
 ADMIN_MENUS = {
-    'overview turn-budget': ('', 'Visão geral', 'operator'),
+    'overview turn-budget stripe-balance': ('', 'Visão geral', 'operator'),
     'games platforms': ('jogos', 'Jogos', 'operator'),
     'consoles connection-methods console-onboardings console-now': ('consoles', 'Consoles e conexão', 'operator'),
     'psn-accounts': ('contas-psn', 'Contas PSN', 'admin'),
