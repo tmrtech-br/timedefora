@@ -71,9 +71,11 @@ class PublicationIn(BaseModel):
 class ManualReturnIn(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     amount_cents: StrictInt = Field(gt=0, le=2_147_483_647)
-    reason: str = Field(min_length=5, max_length=500)
+    reason: str = Field(min_length=5, max_length=500,
+                        description='Não inclua e-mail, documento, telefone ou chave Pix.')
     proof: str = Field(min_length=5, max_length=200,
-                       description='Identificação do Pix enviado. Não inclua dados pessoais.')
+                       description='EndToEndId do Pix enviado. Antes de enviar, confira que não há repasse pendente '
+                                   'da pessoa e registre logo em seguida.')
 
 
 @router.post('/payout-discounts/publication')
