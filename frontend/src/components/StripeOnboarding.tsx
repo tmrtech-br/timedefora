@@ -298,7 +298,7 @@ export function StripeOnboardingStep({ status, stepNumber, onReload, renew = fal
   const rules = (
     <>
       <ul aria-label="Regra de repasse pelo Stripe">
-        <li><b>Quando:</b> automático, uma vez por semana, no dia e horário definidos pela Time de Fora. O prazo vigente após a aprovação vale para repasses pendentes, inclusive de vendas anteriores, e exige no mínimo 24 horas depois de a sessão terminar sem incidente.</li>
+        <li><b>Quando:</b> automático, uma vez por semana, no dia e horário definidos pela Time de Fora. O prazo vigente após a aprovação vale para repasses pendentes, inclusive de vendas anteriores, e exige pelo menos 24 horas depois de a sessão terminar sem incidente.</li>
         <li><b>Como:</b> transferência para a sua conta Stripe. Sua parte de cada sessão segue o percentual vigente na data da venda; se a mesma pessoa for proprietário e streamer da venda, as duas partes vão juntas.</li>
         <li><b>O que trava:</b> com a conta Stripe incompleta ou restrita, os valores ficam retidos e identificados até regularizar. Venda estornada não é repassada.</li>
       </ul>
