@@ -75,6 +75,8 @@ DEFAULTS = {
     'spectator_requires_screen_guard': True, # desligar pode expor telas sensíveis do jogo à fila
     'spectator_max_per_console': 1,          # padrão 1; aceita de 1 a 50 (acima de 10 sem capacidade validada)
     'streamer_applications_enabled': False,   # card 601: formulário público de candidatura de streamer
+    'streamer_partnership_notices_enabled': False,  # card 666: avisos de pausa e encerramento (portal e e-mail)
+    'streamer_exit_request_enabled': False,   # card 666: pedido de saída; só com termo 11.2, aviso e novo aceite
     'streamer_confirmation_daily_limit': 30,  # card 601: e-mails de confirmação de candidatura por 24 h
     'streamer_digest_hour': 9,                # card 612: hora do resumo diário de candidaturas, America/Fortaleza
     'support_tickets_enabled': True,          # abertura de novos chamados (mensagens em chamados abertos continuam)

@@ -378,7 +378,7 @@ def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: 
             exists (select 1 from streamer_commissions where streamer_id=%(id)s)
             or exists (select 1 from streamer_payouts where streamer_id=%(id)s)
             or exists (select 1 from streamer_partnership_events where streamer_id=%(id)s)''', {'id': before['id']}):
-        raise conflict('recipient_has_history', 'Este cadastro já tem comissões ou repasses: o e-mail e a conta '
+        raise conflict('recipient_has_history', 'Este cadastro já tem comissões, repasses ou histórico de parceria: o e-mail e a conta '
                        'vinculada não podem ser trocados. Arquive-o e crie um cadastro novo.')
     if email_changed:           # endereço novo ainda não recebeu as boas-vindas; o envio antigo fica na auditoria
         changed.update(email_sent_at=None, email_sent_by=None)
@@ -563,6 +563,13 @@ def release_account(conn, user_id, email: str, *, email_verified: bool) -> None:
                                'streamer_review:'||e.id::text||':external:email')
           and d.event_code in ('streamer_review_held','streamer_review_released',
                                'streamer_review_rejected','streamer_review_cancelled')""", params)
+    # Card 666: o mesmo para os avisos da parceria; a chave leva o id do cadastro ou o do evento.
+    conn.execute("""update notification_deliveries d set status=case when d.status in ('pending','failed','sending')
+            then 'skipped' else d.status end, to_address=null, payload='{}'::jsonb
+        where d.user_id is null and starts_with(d.event_code, 'streamer_partnership_')
+          and split_part(d.dedupe_key, ':', 2) in (
+              select s.id::text from streamers s where s.id=any(%(mine)s)
+              union select e.id::text from streamer_partnership_events e where e.streamer_id=any(%(mine)s))""", params)
     # Cupons antes do streamer: mesma ordem de travas de `_lock`.
     conn.execute(f'''update coupons set active=false
         where active and streamer_id in (select id from streamers where {mine})''', params)

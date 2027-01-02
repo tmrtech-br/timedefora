@@ -17,6 +17,7 @@ import {
 import { BarList, Donut, KpiCard, moneyAxis, SERIES, STATUS_TONE, TrendChart, VizCard } from '@/components/admin/charts';
 import { DataTable, Pager } from '@/components/admin/common';
 import DateFilter from '@/components/DateFilter';
+import { PartnershipBanner, PartnershipCard, type PartnershipData } from '@/components/streamer/Partnership';
 import type { StripeView } from '@/components/StripeOnboarding';
 import { toast } from '@/components/Toaster';
 import { Alert, BlockError, Skeleton } from '@/components/ui';
@@ -140,6 +141,9 @@ export default function StreamerDashboard({
   const salesApi = useApi<StreamerSalesPage>(`/streamer/sales${salesQs}`, 60000);
   const payoutsApi = useApi<StreamerPayoutsPage>(`/streamer/payouts?pagina=${payoutsPage}`, 60000);
   const stripeApi = useApi<StripeView>('/me/stripe-account');
+  // Card 666: responde também para parceria pausada ou encerrada e sem aceite pendente.
+  const partnershipApi = useApi<PartnershipData>('/streamer/partnership', 60000);
+  const partnership = { data: partnershipApi.data, onChanged: () => void partnershipApi.reload() };
 
   const balanceData = balanceApi.data;
   const periodData = summaryQs ? periodApi.data : balanceApi.data;
@@ -296,6 +300,8 @@ export default function StreamerDashboard({
 
   if (termsBlocked) {
     return (
+      <div className="stack">
+      <PartnershipBanner {...partnership} />
       <section className="card stack" aria-labelledby="streamer-terms-req-title">
         <h2 id="streamer-terms-req-title" style={{ margin: 0 }}>Aceite os termos do streamer para continuar</h2>
         <Alert inline kind="warn">
@@ -309,14 +315,18 @@ export default function StreamerDashboard({
           )}
         </div>
       </section>
+      </div>
     );
   }
 
   if (noHistoryBlocked) {
     return (
-      <Alert inline kind="info">
-        Não há histórico disponível para este cadastro de streamer.
-      </Alert>
+      <div className="stack">
+        <PartnershipBanner {...partnership} />
+        <Alert inline kind="info">
+          Não há histórico disponível para este cadastro de streamer.
+        </Alert>
+      </div>
     );
   }
 
@@ -331,6 +341,7 @@ export default function StreamerDashboard({
 
   return (
     <section className="stack" id="resumo-cupons" aria-label="Resumo de cupons">
+      <PartnershipBanner {...partnership} />
       {loadingSummary ? (
         <div role="status" aria-label="Carregando resumo de cupons" className="stack">
           <Skeleton h={104} />
@@ -533,6 +544,8 @@ export default function StreamerDashboard({
           />
         </div>
       )}
+
+      <PartnershipCard {...partnership} />
 
       {activeDebt && (
         <Alert inline kind="warn">

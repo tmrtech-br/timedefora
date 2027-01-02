@@ -6,9 +6,9 @@ anteriores não são tocadas. O histórico é somente-inserção.
 
 `streamers.status` continua mandando no cupom: pausado recusa, encerrado vira `archived`.
 
-Ganchos do próximo pacote: `mark_portal_notice` quando o aviso aparecer de fato no portal e `attach_notice_email`
-com o e-mail criado. Sem os dois a saída fica aguardando e a parceria não se encerra sozinha. A pausa continua
-disponível durante a saída.
+Encerramento pela plataforma fica sem data até o aviso estar no portal (`mark_portal_notice`) e o e-mail
+(`attach_notice_email`) ter saído; os avisos ficam em `streamer_partnership_notices`, desligados por parâmetro. No
+pedido do próprio streamer a data conta do pedido. A pausa continua disponível durante a saída.
 
 A volta da pausa só acontece se o cadastro ainda puder receber, como na reativação manual.
 """
@@ -21,7 +21,8 @@ from ..core import timeutil
 from ..core.db import all_, audit_event, insert, one, tx, update
 from ..core.errors import AppError, conflict, forbidden, not_found, unprocessable
 from ..core.permissions import is_allowed
-from . import notifications, owner_terms, refund_receipts, streamer_link, streamers, stripe_readiness
+from . import owner_terms, refund_receipts, streamer_link, streamers, stripe_readiness
+from . import streamer_partnership_notices as notices
 from .streamer_review_deadline import BRASILIA
 
 log = logging.getLogger(__name__)
@@ -29,10 +30,9 @@ log = logging.getLogger(__name__)
 NOTICE_BUSINESS_DAYS = 7
 PAUSE_DAYS = 30
 EXITING = ('exit_requested', 'exit_scheduled')
-# O pedido de saída pelo portal só abre quando o pacote dos avisos (portal e e-mail) existir.
-NOTICE_CHANNEL_READY = False
 EXIT_REASON = 'Saída pedida pelo streamer.'
 ARCHIVE_REASON = 'Parceria encerrada pela equipe.'
+NOTICE_HELD_REASON = 'O cupom segue pausado: o retorno depende de conferir os dados de recebimento.'
 HELD_REASON = 'O prazo da pausa terminou, mas o retorno depende de conferir os dados de recebimento.'
 # Usado quando o painel antigo pausa ou reativa sem informar motivo.
 PANEL_REASON = {'paused': 'Parceria pausada pela equipe. Fale com o suporte para saber o motivo.',
@@ -122,6 +122,7 @@ def _event(conn, streamer_id, event: str, reason: str, *, role: str, actor=None,
                      (row['id'], note.strip()))
     audit_event(conn, f'streamer.partnership_{event}', 'streamers', streamer_id,
                 details={'event_id': str(row['id']), 'by': role})
+    notices.announce(conn, streamer_id, row['id'], event, role, reason)
 
 
 def _replayed(conn, streamer_id, key: str, events: tuple, actor, reason: str, note: str | None = None) -> bool:
@@ -151,7 +152,20 @@ def state(conn, streamer_id, *, staff: bool = False) -> dict:
     current = row['state'] if row else fallback
     if current == 'active' and streamer['status'] == 'paused':
         current = 'paused'      # pausa sem prazo (anterior a este card ou por exclusão de conta)
+    notices_on, exit_on = notices.current(conn)
+    can_request = bool(exit_on and current in ('active', 'paused'))
+    profile = one(conn, '''select s.commission_bps, s.created_at,
+        (select c.code from coupons c where c.streamer_id=s.id order by c.active desc, c.created_at desc limit 1) code
+        from streamers s where s.id=%s''', (streamer_id,))
     return {'state': current,
+            'notices_enabled': notices_on,
+            'coupon_paused': streamer['status'] == 'paused',
+            'can_request_exit': can_request,
+            'exit_preview_date': business_deadline(timeutil.now(), NOTICE_BUSINESS_DAYS) if can_request else None,
+            'coupon_code': profile['code'], 'commission_bps': profile['commission_bps'], 'since': profile['created_at'],
+            'portal_notice_at': row['portal_notice_at'] if row else None,
+            'email_sent_at': row['email_sent_at'] if row else None,
+            'ended_at': row['ended_at'] if row else None,
             'paused_at': row['paused_at'] if row else None,
             'pause_until': row['pause_until'] if row else None,
             'exit_origin': row['exit_origin'] if row else None,
@@ -170,15 +184,19 @@ def request_exit(conn, streamer_id, *, actor, key: str) -> dict:
     streamer = streamers._lock(conn, streamer_id)
     if _replayed(conn, streamer_id, key, ('exit_requested',), actor, EXIT_REASON):
         return state(conn, streamer_id)
-    if not NOTICE_CHANNEL_READY:
+    if not notices.current(conn)[1]:
         raise conflict('exit_unavailable', 'O pedido de saída ainda não está disponível aqui. Fale com o suporte.')
     row = _row(conn, streamer)
     if row['state'] == 'ended' or streamer['status'] == 'archived':
         raise conflict('partnership_ended', 'Esta parceria já foi encerrada.')
     if row['state'] in EXITING:
         raise conflict('exit_already_requested', 'Já existe uma saída em andamento.')
-    _save(conn, row, state='exit_requested', exit_origin='streamer', exit_requested_at=timeutil.now())
-    _event(conn, streamer_id, 'exit_requested', EXIT_REASON, role='streamer', actor=actor, key=key)
+    now = timeutil.now()
+    due = business_deadline(now, NOTICE_BUSINESS_DAYS)
+    _save(conn, row, state='exit_scheduled', exit_origin='streamer', exit_requested_at=now, portal_notice_at=now,
+          effective_date=due)
+    _event(conn, streamer_id, 'exit_requested', EXIT_REASON, role='streamer', actor=actor, key=key,
+           effective_date=due)
     return state(conn, streamer_id)
 
 
@@ -281,8 +299,8 @@ def terminate(conn, streamer_id, *, actor, reason: str, note: str | None, immedi
         if row['state'] in EXITING:
             raise conflict('exit_already_requested', 'Já existe uma saída em andamento.')
         # Pausa antiga (sem linha) também conta, salvo a de conta excluída.
-        from_pause = streamer['status'] == 'paused' and not one(
-            conn, 'select 1 from streamer_release_proofs where streamer_id=%s', (streamer_id,))
+        from_pause = streamer['status'] == 'paused' and (row['paused_at'] is not None or not one(
+            conn, 'select 1 from streamer_release_proofs where streamer_id=%s', (streamer_id,)))
         _save(conn, row, state='exit_requested', exit_origin='platform', exit_requested_at=timeutil.now(),
               from_pause=from_pause)
         _event(conn, streamer_id, 'termination_requested', reason, role='superadmin', actor=actor, key=key, note=note)
@@ -347,18 +365,10 @@ def _may_return(conn, streamer: dict, token) -> bool:
     return True
 
 
-def _hold_return(conn, streamer: dict) -> None:
+def _hold_return(conn, streamer: dict, reason: str = HELD_REASON) -> None:
     """A pausa não volta sozinha sem recebimento válido: registra e avisa a equipe."""
-    _event(conn, streamer['id'], 'return_held', HELD_REASON, role='system')
-    for user in all_(conn, """select distinct u.id from users u
-            join role_assignments ra on ra.user_id=u.id and ra.revoked_at is null
-            join roles r on r.id=ra.role_id and r.code='superadmin'
-            where u.status='active' and u.deleted_at is null"""):
-        notifications.notify(conn, str(user['id']), 'staff_incident',
-                             {'incidente': 'Parceria de streamer não voltou da pausa',
-                              'detalhe': f"{streamer['name']}: confira o recebimento antes de reativar."},
-                             dedupe=f"streamer-return-held:{streamer['id']}:{timeutil.now().date()}:{user['id']}",
-                             link='/admin/streamers')
+    _event(conn, streamer['id'], 'return_held', reason, role='system')
+    notices.return_held(conn, streamer)
 
 
 def _count_notice(conn, streamer: dict, row: dict, token) -> dict:
@@ -377,7 +387,7 @@ def _count_notice(conn, streamer: dict, row: dict, token) -> dict:
             update(conn, 'streamers', streamer['id'], {'status': 'active'})
             changed.update(_NO_PAUSE)
         else:
-            _hold_return(conn, streamer)
+            _hold_return(conn, streamer, NOTICE_HELD_REASON)
     row = _save(conn, row, **changed)
     _event(conn, streamer['id'], 'notice_scheduled', 'Aviso entregue: a data de encerramento foi definida.',
            role='system', effective_date=due)
@@ -423,6 +433,10 @@ def receiving_token(streamer_id):
 
 
 def run(limit: int = 100) -> int:
+    try:
+        notices.sweep(limit)
+    except Exception as exc:      # aviso com defeito não pode segurar o fim da pausa nem o encerramento
+        log.warning('Falha na varredura dos avisos da parceria (%s)', type(exc).__name__)
     with tx() as conn:
         ids = [r['streamer_id'] for r in all_(conn, '''select p.streamer_id from streamer_partnerships p
             where p.state<>'ended' and (p.pause_until<=%(now)s
