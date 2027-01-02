@@ -15,14 +15,16 @@ log = logging.getLogger(__name__)
 
 CACHE_TTL = timedelta(seconds=60)
 BALANCE_TIMEOUT_SECONDS = 5.0
+LOCK_WAIT_SECONDS = 1.0
 
-_lock = threading.Lock()
+_cache_lock = threading.Lock()
+_fetch_lock = threading.Lock()
 _cache: dict = {}
 
 
 def clear_cache() -> None:
     """Limpa o cache em memória (útil em testes)."""
-    with _lock:
+    with _cache_lock:
         _cache.clear()
 
 
@@ -79,15 +81,8 @@ def _unavailable(now, payments_live: bool, *, cached: bool = False) -> dict:
     }
 
 
-def get_balance(*, payments_live: bool = False) -> dict:
-    """Retorna o saldo BRL (modo teste) com cache de 60 s e falha segura."""
-    now = timeutil.now()
-    key = stripe_provider.secret_key()
-    if not key:
-        return _unavailable(now, payments_live, cached=False)
-
-    fingerprint = _key_fingerprint(key)
-    with _lock:
+def _cached_payload(fingerprint: str, now, payments_live: bool) -> dict | None:
+    with _cache_lock:
         if (
             _cache.get('fingerprint') == fingerprint
             and _cache.get('checked_at') is not None
@@ -97,6 +92,30 @@ def get_balance(*, payments_live: bool = False) -> dict:
             result['payments_live'] = bool(payments_live)
             result['cached'] = True
             return result
+    return None
+
+
+def get_balance(*, payments_live: bool = False) -> dict:
+    """Retorna o saldo BRL (modo teste) com cache de 60 s e falha segura."""
+    now = timeutil.now()
+    key = stripe_provider.secret_key()
+    if not key:
+        return _unavailable(now, payments_live, cached=False)
+
+    fingerprint = _key_fingerprint(key)
+    hit = _cached_payload(fingerprint, now, payments_live)
+    if hit is not None:
+        return hit
+
+    if not _fetch_lock.acquire(timeout=LOCK_WAIT_SECONDS):
+        log.warning('Saldo Stripe (teste) indisponível. motivo=lock_timeout')
+        return _unavailable(now, payments_live, cached=False)
+
+    try:
+        now = timeutil.now()
+        hit = _cached_payload(fingerprint, now, payments_live)
+        if hit is not None:
+            return hit
 
         try:
             body = stripe_provider.StripeProvider().request(
@@ -114,14 +133,20 @@ def get_balance(*, payments_live: bool = False) -> dict:
                 'cached': False,
                 'checked_at': now,
             }
-        except (AppError, ValueError, TypeError, KeyError) as exc:
-            code = exc.code if isinstance(exc, AppError) else 'invalid_balance'
-            log.warning('Saldo Stripe (teste) indisponível. motivo=%s', code)
+        except AppError as exc:
+            http_status = exc.extra.get('http') if isinstance(exc.extra, dict) else None
+            log.warning('Saldo Stripe (teste) indisponível. motivo=%s http=%s', exc.code, http_status)
             payload = _unavailable(now, payments_live, cached=False)
-        except Exception:
-            log.warning('Saldo Stripe (teste) indisponível. motivo=unexpected')
+        except (ValueError, TypeError, KeyError) as exc:
+            log.warning('Saldo Stripe (teste) indisponível. motivo=invalid_balance tipo=%s', type(exc).__name__)
+            payload = _unavailable(now, payments_live, cached=False)
+        except Exception as exc:
+            log.warning('Saldo Stripe (teste) indisponível. motivo=unexpected tipo=%s', type(exc).__name__)
             payload = _unavailable(now, payments_live, cached=False)
 
-        _cache.clear()
-        _cache.update({'fingerprint': fingerprint, 'checked_at': now, 'payload': dict(payload)})
+        with _cache_lock:
+            _cache.clear()
+            _cache.update({'fingerprint': fingerprint, 'checked_at': now, 'payload': dict(payload)})
         return dict(payload)
+    finally:
+        _fetch_lock.release()

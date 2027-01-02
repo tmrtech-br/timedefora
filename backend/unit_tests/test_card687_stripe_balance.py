@@ -263,3 +263,54 @@ def test_router_passes_payments_live_setting(monkeypatch):
     assert out['pending_cents'] == 1200
     assert out['connect_reserved_cents'] == 0
     assert isinstance(out['checked_at'], str)
+
+
+def test_lock_timeout_and_safe_diagnostic_logs(monkeypatch, caplog):
+    monkeypatch.setattr(stripe_balance, 'LOCK_WAIT_SECONDS', 0.01)
+
+    # 1) Se outra chamada já estiver consultando o Stripe, falha com timeout de trava sem bloquear nem chamar HTTP.
+    def must_not_call(*args, **kwargs):
+        raise AssertionError('Não deveria chamar HTTP quando a trava está ocupada')
+
+    monkeypatch.setattr(stripe_provider.httpx, 'request', must_not_call)
+    assert stripe_balance._fetch_lock.acquire(blocking=False)
+    try:
+        with caplog.at_level('WARNING', logger=stripe_balance.log.name):
+            busy = stripe_balance.get_balance(payments_live=False)
+    finally:
+        stripe_balance._fetch_lock.release()
+    assert busy['status'] == 'unavailable'
+    assert any('motivo=lock_timeout' in rec.getMessage() for rec in caplog.records)
+
+    # 2) HTTP 403 (chave restrita sem permissão de saldo) registra código e status HTTP sem vazar mensagem/segredo.
+    caplog.clear()
+    stripe_balance.clear_cache()
+    monkeypatch.setattr(
+        stripe_provider.httpx,
+        'request',
+        lambda *a, **kw: SimpleNamespace(
+            status_code=403,
+            json=lambda: {'error': {'message': 'secret_raw_error sk_test_card687_secret_token'}},
+        ),
+    )
+    with caplog.at_level('WARNING', logger=stripe_balance.log.name):
+        r403 = stripe_balance.get_balance(payments_live=False)
+    assert r403['status'] == 'unavailable'
+    joined_403 = '\n'.join(rec.getMessage() for rec in caplog.records)
+    assert 'motivo=stripe_error' in joined_403 and 'http=403' in joined_403
+    assert 'secret_raw_error' not in joined_403 and 'sk_test_card687_secret_token' not in joined_403
+
+    # 3) Erro inesperado registra apenas tipo da exceção, nunca a mensagem.
+    caplog.clear()
+    stripe_balance.clear_cache()
+
+    def unexpected_fail(*args, **kwargs):
+        raise RuntimeError('payload_sensivel_nunca_logar')
+
+    monkeypatch.setattr(stripe_provider.httpx, 'request', unexpected_fail)
+    with caplog.at_level('WARNING', logger=stripe_balance.log.name):
+        r_err = stripe_balance.get_balance(payments_live=False)
+    assert r_err['status'] == 'unavailable'
+    joined_err = '\n'.join(rec.getMessage() for rec in caplog.records)
+    assert 'motivo=unexpected' in joined_err and 'tipo=RuntimeError' in joined_err
+    assert 'payload_sensivel_nunca_logar' not in joined_err

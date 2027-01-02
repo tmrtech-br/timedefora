@@ -23,15 +23,14 @@ export function StripeBalanceRow() {
   const { data, error, loading } = useApi<StripeBalance>(isSuper ? '/admin/stripe-balance' : null, 60_000);
   if (!isSuper) return null;
 
-  const isTest = !data || data.payments_live !== true || data.mode === 'test';
   const ready = Boolean(data && !error && data.status === 'ok' && data.available_cents != null && data.pending_cents != null);
 
   return (
-    <section className="viz-stripe-balance" aria-label={isTest ? 'Saldo Stripe (teste)' : 'Saldo Stripe'}>
+    <section className="viz-stripe-balance" aria-label="Saldo Stripe (teste)">
       <div className="viz-stripe-balance-head">
         <span className="viz-stripe-balance-icon"><Landmark size={16} aria-hidden /></span>
-        <strong>{isTest ? 'Saldo Stripe (teste)' : 'Saldo Stripe'}</strong>
-        {isTest && <span className="pill amber">Teste</span>}
+        <strong>Saldo Stripe (teste)</strong>
+        <span className="pill amber">Teste</span>
         <span className="viz-stripe-balance-note">Somente leitura</span>
       </div>
       <div className="viz-stripe-balance-values">
