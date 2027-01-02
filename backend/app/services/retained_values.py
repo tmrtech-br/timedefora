@@ -73,7 +73,7 @@ def _streamer_items(conn, user_id=None) -> list[dict]:
                ({streamers._REFUND_IN_FLIGHT} or {_DIVERGENT}) blocked, {_STRIPE} stripe
         from streamer_commissions st
         join streamers sm on sm.id=st.streamer_id
-        join game_sessions s on s.id=st.session_id
+        left join game_sessions s on s.id=st.session_id
         where st.status='eligible' and st.amount_cents>0 and sm.user_id is not null
           and (%(user)s::uuid is null or sm.user_id=%(user)s)
           and {streamers._MATURE} and {streamers._payable()}
@@ -91,9 +91,9 @@ def _owner_items(conn, user_id=None) -> list[dict]:
                (select d.destination_enc from owner_payout_destinations d
                  where d.user_id=st.owner_user_id and d.kind='pix') destination_enc,
                ({streamers._REFUND_IN_FLIGHT} or {_DIVERGENT}) blocked, {_STRIPE} stripe
-        from owner_settlements st join game_sessions s on s.id=st.session_id
+        from owner_settlements st left join game_sessions s on s.id=st.session_id
         where st.status='eligible' and st.owner_cents>0 and (%s::uuid is null or st.owner_user_id=%s)
-          and s.ended_at <= %s and {owner_payouts.with_test_payable(PAYABLE_SETTLEMENT)}
+          and (case when st.origin='late_cancel' then st.reference_at else s.ended_at end) <= %s and {owner_payouts.with_test_payable(PAYABLE_SETTLEMENT)}
           and {owner_payouts.MATURE_PAYMENT}
           and not exists (select 1 from owner_payouts p where p.settlement_id=st.id
                           and p.status in ('processing','paid'))

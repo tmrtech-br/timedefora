@@ -34,7 +34,7 @@ _MISSING_APPROVAL = """exists (select 1 from payments p
 _PAID_AT = """(select max(p.approved_at) from payments p
     where p.reservation_id=st.reservation_id and not p.is_duplicate
     and p.status in ('approved','refunded','charged_back'))"""
-_MATURE = f's.ended_at <= %(cutoff)s and not {_RECENT_PAYMENT}'
+_MATURE = f"(case when st.origin='late_cancel' then st.reference_at else s.ended_at end) <= %(cutoff)s and not {_RECENT_PAYMENT}"
 
 
 def _available_sql(payable: str) -> str:
@@ -502,7 +502,7 @@ def _money(conn, streamer_ids: list) -> dict:
               coalesce(sum(st.amount_cents) filter (where st.status='held' and {test}), 0) test_held_cents,
               coalesce(sum(st.amount_cents) filter (where st.status='paid'
                   and {owner_payouts.TEST_ONLY_SETTLEMENT}), 0) test_paid_cents
-            from streamer_commissions st join game_sessions s on s.id=st.session_id
+            from streamer_commissions st left join game_sessions s on s.id=st.session_id
             where st.streamer_id = any(%(ids)s) group by st.streamer_id''',
             {**_deadlines(conn), 'ids': streamer_ids}):
         out[row.pop('streamer_id')] = row
@@ -701,7 +701,7 @@ def pay(conn, streamer_id, *, expected_amount_cents: int, expected_pix_updated_a
                                            'chave Pix de novo antes de registrar o repasse.')
     test_column = owner_payouts.TEST_ONLY_SETTLEMENT if owner_payouts.test_allowed(streamer['id']) else 'false'
     rows = all_(conn, f'''select st.id, st.amount_cents, {test_column} is_test from streamer_commissions st
-        join game_sessions s on s.id=st.session_id
+        left join game_sessions s on s.id=st.session_id
         where st.streamer_id=%(id)s and {_available()} order by st.id for update of st''',
         {'id': streamer['id'], **_deadlines(conn)})
     gross = sum(r['amount_cents'] for r in rows)
