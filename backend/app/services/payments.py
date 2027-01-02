@@ -467,7 +467,9 @@ def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident
               where done.obligation_id=ob.id and done.status='completed'
                 and done.provider_refund_id is not null), 0) < ob.amount_due_cents)
         limit 1''', (payment_id,)).fetchone():
-        raise conflict('refund_obligation_ambiguous', 'Há reembolso recusado pendente. Retente ou resolva a obrigação no Financeiro antes de continuar.')
+        message = ('Há reembolso recusado pendente. Retente ou resolva a obrigação no Financeiro antes de continuar.'
+                   if by_user else 'O reembolso está em análise pela equipe.')
+        raise conflict('refund_obligation_ambiguous', message)
     allocated = conn.execute("""with recursive replacements as (
         select id, status, resolution_notes from reservations where rescheduled_from=%s
         union all

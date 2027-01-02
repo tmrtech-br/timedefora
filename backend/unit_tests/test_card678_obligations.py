@@ -175,6 +175,22 @@ def test_rota_admin_tem_gateway_de_conciliacao_disponivel():
     assert callable(admin.stripe_gateway.confirm_no_active_reversal)
 
 
+def test_stripe_aceita_refund_documentado_sem_livemode(monkeypatch):
+    from app.services import stripe_gateway
+    data = {'id': 're_678', 'status': 'succeeded', 'payment_intent': 'pi_678', 'amount': 500, 'currency': 'brl'}
+    monkeypatch.setattr(stripe_gateway.StripeProvider, 'request', lambda *args, **kwargs: data)
+    monkeypatch.setattr(stripe_gateway, 'confirm_no_active_reversal', lambda *args: True)
+    assert stripe_gateway.confirm_external_refund('p', 'pi_678', 're_678', 500, 500)
+
+
+def test_confirmacao_financeira_aceita_id_numerico_nao_cpf():
+    from app.routers.admin import RefundLegacyResolutionIn
+    obj = RefundLegacyResolutionIn(reservation_id='00000000-0000-0000-0000-000000000001', amount_due_cents=500,
+        provider_amount_cents=500, provider_evidence_at='2026-12-02T11:00:00Z', provider_evidence='12345678901',
+        reason='Comprovante conferido', confirm_no_active_reversal=True)
+    assert obj.provider_evidence == '12345678901'
+
+
 def test_mp_confirma_reembolso_externo_individual_e_pagamento(monkeypatch):
     from types import SimpleNamespace
     from app.services import payment_providers
@@ -183,6 +199,15 @@ def test_mp_confirma_reembolso_externo_individual_e_pagamento(monkeypatch):
     monkeypatch.setattr(payment_providers.httpx, 'get', lambda *a, **k: SimpleNamespace(
         status_code=200, json=lambda: {'id': 12, 'payment_id': 34, 'amount': 5, 'status': 'approved'}))
     assert provider.confirm_external_refund('34', '12', 500)
+
+
+def test_mp_resposta_nao_objeto_nao_confirma_reembolso(monkeypatch):
+    from types import SimpleNamespace
+    from app.services import payment_providers
+    provider = payment_providers.MercadoPagoProvider()
+    monkeypatch.setattr(provider, '_headers', lambda: {})
+    monkeypatch.setattr(payment_providers.httpx, 'get', lambda *a, **k: SimpleNamespace(status_code=200, json=lambda: [1]))
+    assert not provider.confirm_external_refund('34', '12', 500)
 
 
 @pytest.mark.parametrize('change', [{'status': 'in_process'}, {'payment_id': 35},

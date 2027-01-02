@@ -246,7 +246,7 @@ class MercadoPagoProvider:
             amount = Decimal(str(data.get('amount'))) * 100 if isinstance(data, dict) else None
         except (httpx.HTTPError, ValueError, TypeError, DecimalException):
             return False
-        return bool(data and str(data.get('id')) == str(refund_id)
+        return bool(isinstance(data, dict) and str(data.get('id')) == str(refund_id)
                     and str(data.get('payment_id')) == str(provider_payment_id)
                     and data.get('status') == 'approved' and amount.is_finite()
                     and amount == amount_cents)

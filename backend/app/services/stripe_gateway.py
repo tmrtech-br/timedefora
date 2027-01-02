@@ -288,7 +288,7 @@ def confirm_external_refund(payment_id: str, provider_payment_id: str, refund_id
         return False
     refund = StripeProvider().request('GET', f'/refunds/{refund_id}')
     if not (isinstance(refund, dict) and refund.get('id') == refund_id
-            and refund.get('livemode') is False and refund.get('status') == 'succeeded'
+            and refund.get('livemode') is not True and refund.get('status') == 'succeeded'
             and refund.get('payment_intent') == provider_payment_id
             and refund.get('currency') == 'brl' and type(refund.get('amount')) is int
             and refund['amount'] == amount_cents):

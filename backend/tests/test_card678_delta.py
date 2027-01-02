@@ -48,6 +48,21 @@ def test_cancelamento_equipe_apos_recusa_orienta_retentativa(world, freeze):
         assert result.status_code == 200, result.text
 
 
+def test_cancelamento_jogador_nao_expoe_informacoes_financeiras_internas(world, freeze):
+    from test_card657_refund_policy import _bought
+    api, rid = _bought(world, freeze, name='c678d2jogador')
+    with tx() as conn:
+        p = one(conn, 'select * from payments where reservation_id=%s', (rid,))
+        ob = insert(conn, 'refund_obligations', {'payment_id': p['id'], 'reservation_id': rid, 'amount_due_cents': 500})
+        insert(conn, 'refunds', {'payment_id': p['id'], 'reservation_id': rid, 'obligation_id': ob['id'],
+            'legacy_uncertain': False, 'amount_cents': 500, 'reason': 'Recusa', 'status': 'failed'})
+    result = api.post(f'/reservations/{rid}/cancel', json={'reason': 'Imprevisto'})
+    assert result.status_code == 409, result.text
+    detail = result.json()['detail'].lower()
+    assert 'análise' in detail and 'equipe' in detail
+    assert 'financeiro' not in detail and 'recusado' not in detail
+
+
 @pytest.mark.parametrize('first_completed', [True, False])
 def test_falhas_legadas_irmas_podem_ser_vinculadas_sem_duplica(world, freeze, first_completed):
     _, rid = _falhou(world, freeze, 'c678delta3')
@@ -94,6 +109,60 @@ def test_resolucao_manual_parcela_restante_respeita_valor_devido(world, freeze):
         assert one(conn, "select sum(amount_cents) s from refunds where payment_id=%s and status='completed'", (p['id'],))['s'] == 1000
 
 
+def test_resolucao_parcial_mantem_obrigacao_aberta_e_saldo_cobravel(world, freeze):
+    from app.services import refund_obligations
+    _, rid = _falhou(world, freeze, 'c678delta2_parcial')
+    admin, _ = admin_api('c678delta2_parcial_admin')
+    with tx() as conn:
+        p = one(conn, 'select * from payments where reservation_id=%s', (rid,))
+        ob = insert(conn, 'refund_obligations', {'payment_id': p['id'], 'reservation_id': rid, 'amount_due_cents': 1000})
+        failed = insert(conn, 'refunds', {'payment_id': p['id'], 'reservation_id': rid, 'obligation_id': ob['id'],
+            'legacy_uncertain': False, 'amount_cents': 500, 'reason': 'Falhou', 'status': 'failed', 'created_at': at(2, 8)})
+    response = admin.post(f"/admin/refund-obligations/legacy/{failed['id']}/resolve", json=_body(rid, 500, 'parcial-delta2', due=1000))
+    assert response.status_code == 200, response.text
+    with tx() as conn:
+        assert not one(conn, 'select 1 from refund_obligation_resolutions where obligation_id=%s', (ob['id'],))
+        assert refund_obligations.chain_blocked(conn, rid, include_original=True)
+        assert refund_obligations.for_new_attempt(conn, p, 500, obligation_id=ob['id'])['id'] == ob['id']
+
+
+def test_irma_concluida_sem_vinculo_impede_contagem_duplicada(world, freeze):
+    _, rid = _falhou(world, freeze, 'c678delta2_irma')
+    admin, _ = admin_api('c678delta2_irma_admin')
+    with tx() as conn:
+        p = one(conn, 'select * from payments where reservation_id=%s', (rid,))
+        incident = insert(conn, 'service_incidents', {'reservation_id': rid, 'console_id': world['console']['id'],
+            'kind': 'console_failure', 'description': 'Teste'})
+        common = {'payment_id': p['id'], 'reservation_id': rid, 'incident_id': incident['id'],
+                  'amount_cents': 500, 'created_at': at(2, 8)}
+        failed = insert(conn, 'refunds', {**common, 'reason': 'Falhou', 'status': 'failed'})
+        done = insert(conn, 'refunds', {**common, 'reason': 'Confirmado', 'status': 'completed', 'provider_refund_id': 'irma-confirmada'})
+    response = admin.post(f"/admin/refund-obligations/legacy/{failed['id']}/resolve", json=_body(rid, 500, 'outro-comprovante', incident['id']))
+    assert response.status_code == 409, response.text
+    with tx() as conn:
+        assert one(conn, "select count(*) n from refunds where payment_id=%s and status='completed'", (p['id'],))['n'] == 1
+
+
+@pytest.mark.parametrize('first_completed', [True, False])
+@pytest.mark.parametrize('failed_amount', [300, 500])
+def test_legado_sem_incidente_vincula_irma_sem_duplicar(world, freeze, first_completed, failed_amount):
+    _, rid = _falhou(world, freeze, 'c678delta2_sem_incidente')
+    admin, _ = admin_api('c678d2sem_admin')
+    with tx() as conn:
+        p = one(conn, 'select * from payments where reservation_id=%s', (rid,))
+        common = {'payment_id': p['id'], 'reservation_id': rid, 'amount_cents': 500, 'created_at': at(2, 8)}
+        failed = insert(conn, 'refunds', {**common, 'amount_cents': failed_amount, 'reason': 'Falhou', 'status': 'failed'})
+        done = insert(conn, 'refunds', {**common, 'reason': 'Confirmado', 'status': 'completed', 'provider_refund_id': 'sem-incidente-confirmado'})
+    for row in ((done, failed) if first_completed else (failed, done)):
+        response = admin.post(f"/admin/refund-obligations/legacy/{row['id']}/resolve", json=_body(rid, 500, 'sem-incidente-confirmado'))
+        assert response.status_code == 200, response.text
+    with tx() as conn:
+        rows = conn.execute('select * from refunds where payment_id=%s', (p['id'],)).fetchall()
+        assert len({str(r['obligation_id']) for r in rows}) == 1
+        assert not any(r['legacy_uncertain'] for r in rows)
+        assert sum(r['amount_cents'] for r in rows if r['status'] == 'completed') == 500
+
+
 
 def test_reembolso_externo_sem_linha_local_e_registrado_e_nao_duplicado(world, freeze, monkeypatch):
     from app.services import stripe_gateway
@@ -126,3 +195,25 @@ def test_reembolso_externo_sem_linha_local_e_registrado_e_nao_duplicado(world, f
         assert len(rows) == 1 and rows[0]['status'] == 'completed' and rows[0]['amount_cents'] == 500
         assert rows[0]['provider_refund_id'] == 're_678delta'
     assert admin.post(f"/admin/payments/{payment['id']}/external-refund", json=body).status_code == 409
+
+
+def test_reembolso_externo_parcial_preserva_saldo_e_bloqueio(world, freeze, monkeypatch):
+    from app.services import refund_obligations, stripe_gateway
+    from app.core import timeutil
+    _, rid = _falhou(world, freeze, 'c678d2externo')
+    admin, _ = admin_api('c678d2externoa')
+    with tx() as conn:
+        payment = one(conn, 'select * from payments where reservation_id=%s', (rid,))
+        conn.execute("update payments set provider='stripe', provider_payment_id='pi_678delta', created_at=%s where id=%s",
+                     (at(2, 8), payment['id']))
+        insert(conn, 'refund_external_uncertainties', {'payment_id': payment['id'], 'detected_at': timeutil.now()})
+    monkeypatch.setattr(stripe_gateway, 'confirm_external_refund', lambda *args: True)
+    body = _body(rid, 500, 're_678parte', due=1000)
+    body['provider_evidence_at'] = timeutil.now().isoformat()
+    response = admin.post(f"/admin/payments/{payment['id']}/external-refund", json=body)
+    assert response.status_code == 200, response.text
+    with tx() as conn:
+        obligation = one(conn, 'select * from refund_obligations where payment_id=%s', (payment['id'],))
+        assert not one(conn, 'select 1 from refund_obligation_resolutions where obligation_id=%s', (obligation['id'],))
+        assert refund_obligations.chain_blocked(conn, rid, include_original=True)
+        assert refund_obligations.for_new_attempt(conn, payment, 500, obligation_id=obligation['id'])['id'] == obligation['id']
