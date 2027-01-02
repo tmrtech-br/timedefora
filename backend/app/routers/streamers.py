@@ -105,7 +105,7 @@ class StreamerPatch(_StreamerFields):
 class StreamerPayoutIn(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
 
-    expected_amount_cents: Number = Field(gt=0, le=2_147_483_647)
+    expected_amount_cents: Number = Field(ge=0, le=2_147_483_647)   # zero: desconto consome tudo (card 661)
     expected_pix_updated_at: datetime | None
     paid_on: date | None = None
     proof_url: str | None = Field(default=None, max_length=500)

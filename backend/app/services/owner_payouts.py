@@ -16,7 +16,7 @@ from ..config import settings
 from ..core import security, timeutil
 from ..core.db import audit_event, insert
 from ..core.errors import conflict, not_found
-from . import notifications, payout_deadline
+from . import notifications, payout_deadline, payout_discounts
 from .settings_store import get_settings
 
 log = logging.getLogger('locaplay.payouts')
@@ -273,9 +273,15 @@ def dispatch(conn, n=None) -> int:
             cancel_stale(conn, n, settlement_id=p['settlement_id'])
             continue
         d = destination(conn, p['owner_user_id'])
-        sender = PROVIDERS['manual'] if is_test_payout(conn, p['settlement_id'], p['owner_user_id']) else prov
+        test = is_test_payout(conn, p['settlement_id'], p['owner_user_id'])
+        sender = PROVIDERS['manual'] if test else prov
+        # Card 661: o mesmo cálculo serve para o valor enviado e para o registro.
+        moves = [] if test else payout_discounts.prepare(conn, 'owner', p['owner_user_id'], p['amount_cents'])
+        net = p['amount_cents'] - sum(cents for _, cents in moves)
         try:
-            status, ref = sender.send(p, d)
+            # Líquido zero: não há ordem a enviar ao provedor (o manual segue aguardando a confirmação).
+            status, ref = (('paid', None) if not net and d and sender.name != 'manual'
+                           else sender.send({**p, 'amount_cents': net}, d))
         except Exception as e:  # provedor fora do ar: tenta de novo no próximo ciclo
             conn.execute('''update owner_payouts set attempts=attempts+1, last_error=%s, status=case when attempts >= 5 then 'failed' else status end,
                             updated_at=%s where id=%s''', (str(e)[:300], n, p['id']))
@@ -283,11 +289,11 @@ def dispatch(conn, n=None) -> int:
         conn.execute('update owner_payouts set status=%s, provider=%s, provider_ref=%s, attempts=attempts+1, updated_at=%s where id=%s',
                      (status, sender.name, ref, n, p['id']))
         if status == 'paid':
-            _settle(conn, p, n, None)
+            _settle(conn, p, n, None, moves)
     return len(rows)
 
 
-def _settle(conn, p: dict, n, by_user) -> None:
+def _settle(conn, p: dict, n, by_user, moves: list) -> None:
     conn.execute("update owner_payouts set status='paid', paid_at=%s, paid_by=%s, updated_at=%s where id=%s", (n, by_user, n, p['id']))
     conn.execute("update owner_settlements set status='paid', updated_at=%s where id=%s", (n, p['settlement_id']))
     sale = conn.execute('''select g.title, c.name console, r.code, r.starts_at, r.ends_at, r.minutes, r.total_cents, st.owner_share_bps
@@ -295,10 +301,17 @@ def _settle(conn, p: dict, n, by_user) -> None:
                            join games g on g.id=r.game_id left join consoles c on c.id=r.console_id where st.id=%s''',
                         (p['settlement_id'],)).fetchone()
     test = is_test_payout(conn, p['settlement_id'], p['owner_user_id'])
-    variables = {'valor': timeutil.money(p['amount_cents']) + (f' ({TEST_LABEL})' if test else ''),
+    # Card 661: grava o que foi conferido (teste chega sem movimentos). O registrado é o líquido enviado.
+    discount = payout_discounts.record(conn, moves, owner_payout_id=p['id'])
+    net = p['amount_cents'] - discount
+    if discount:
+        conn.execute('update owner_payouts set amount_cents=%s, discount_cents=%s where id=%s', (net, discount, p['id']))
+    variables = {'valor': timeutil.money(net) + (f' ({TEST_LABEL})' if test else ''),
                  'destino': p['destination_masked'] or 'sua conta', 'jogo': sale['title'] if sale else ''}
     if test:
         variables['marca_teste'] = TEST_LABEL  # marca o assunto e o texto inteiro
+    if not net:
+        return      # card 661: nada foi enviado; o aviso de desconto é do pacote de avisos
     if sale and get_settings(conn).get('owner_sale_email_enabled', True):
         # E-mail completo da venda concluída (valor, sessão e confirmação do envio); o aviso curto fica só no site.
         notifications.notify(conn, str(p['owner_user_id']), 'owner_sale_completed', {
@@ -313,7 +326,8 @@ def _settle(conn, p: dict, n, by_user) -> None:
                              dedupe=f"owner_payout_paid:{p['id']}", link='/proprietario#recebimento')
 
 
-def mark_paid(conn, payout_id, by_user, proof_url: str | None, notes: str) -> dict:
+def mark_paid(conn, payout_id, by_user, proof_url: str | None, notes: str,
+              expected_net_cents: int | None = None) -> dict:
     payout_deadline.lock(conn)
     p = conn.execute('select * from owner_payouts where id=%s for update', (payout_id,)).fetchone()
     if not p:
@@ -334,11 +348,21 @@ def mark_paid(conn, payout_id, by_user, proof_url: str | None, notes: str) -> di
         raise conflict('settlement_changed', 'A apuração mudou depois do agendamento (estorno, incidente ou valor). Atualize a lista.')
     n = timeutil.now()
     test = is_test_payout(conn, p['settlement_id'], p['owner_user_id'])
+    moves = []
     if test:
         proof_url = proof_url or TEST_PROOF_URL
+    else:
+        # Card 661: quem paga à mão precisa ter visto o líquido; sem isso o Pix sairia pelo valor cheio.
+        moves = payout_discounts.prepare(conn, 'owner', p['owner_user_id'], p['amount_cents'])
+    discount = sum(cents for _, cents in moves)
+    net = p['amount_cents'] - discount
+    if (discount or expected_net_cents is not None) and expected_net_cents != net:
+        raise conflict('discount_pending', f'Há desconto neste repasse: o Pix deve ser de {timeutil.money(net)}. '
+                       'Atualize a lista e confirme o valor líquido.', current_net_cents=net, discount_cents=discount)
     conn.execute('update owner_payouts set proof_url=%s, notes=%s where id=%s', (proof_url, notes, p['id']))
-    _settle(conn, p, n, by_user)
+    _settle(conn, p, n, by_user, moves)
     # Mesma ação (mesma retenção financeira); o teste fica marcado nos detalhes.
     audit_event(conn, 'owner.payout_paid', 'owner_payouts', p['id'], reason=notes,
-                details={'amount_cents': p['amount_cents'], 'proof_url': proof_url, **({'test': True} if test else {})})
-    return {**p, 'status': 'paid'}
+                details={'amount_cents': net, 'proof_url': proof_url, **({'discount_cents': discount} if discount else {}),
+                         **({'test': True} if test else {})})
+    return {**p, 'status': 'paid', 'amount_cents': net}

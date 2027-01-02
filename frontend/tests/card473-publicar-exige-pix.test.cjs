@@ -75,9 +75,10 @@ function renderOwnerReviewPanel(payoutData) {
 }
 
 async function renderPayments(destinationData) {
-  const [onboarding, bankingConfig] = await Promise.all([
+  const [onboarding, bankingConfig, streamerPix] = await Promise.all([
     import('../src/lib/stripeOnboarding.mjs'),
     import('../src/lib/bankingConfig.mjs'),
+    import('../src/lib/streamerPix.mjs'),
   ]);
   const source = fs.readFileSync(path.join(__dirname, '../src/components/StripeOnboarding.tsx'), 'utf8');
   const formSource = fs.readFileSync(path.join(__dirname, '../src/components/owner/PayoutForm.tsx'), 'utf8');
@@ -88,8 +89,10 @@ async function renderPayments(destinationData) {
       if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'Fragment' };
       if (name === 'lucide-react') return new Proxy({}, { get: (_, prop) => String(prop) });
       if (name === '@/components/ui') return { Alert: 'Alert', Field: 'Field' };
+      if (name === '@/components/streamer/StreamerPixCard') return { default: 'StreamerPixPanel', PixDetailsBox: 'PixDetailsBox', PixSecurityBox: 'PixSecurityBox' };
       if (name === '@/lib/stripeOnboarding.mjs') return onboarding;
       if (name === '@/lib/bankingConfig.mjs') return bankingConfig;
+      if (name === '@/lib/streamerPix.mjs') return streamerPix;
       if (name === './PayoutSetup.module.css') return { default: {} };
       if (name === '@/components/busy/Busy') return { BusyButton: 'button', BusyOverlay: () => null };
       if (name === '@/components/busy/useActing') return { useActing: () => ({ isActing: () => false, act: (_k, fn) => fn() }) };

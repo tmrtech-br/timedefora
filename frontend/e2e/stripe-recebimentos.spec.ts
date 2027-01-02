@@ -274,7 +274,8 @@ test('Portal do proprietário > Configurações de recebimento: coluna única em
   await expect(page.getByText(/Passo 1 concluído \(Pix ••••09\)/)).toBeVisible();
   const pixCard = page.getByRole('region', { name: 'Pix para receber aluguel (proprietário)' });
   const stripeCard = page.getByRole('region', { name: 'Conta Stripe de teste' });
-  await expect(page.getByText(/Seus repasses ficam no fim do Resumo, na grade Meus repasses do aluguel/)).toBeVisible();
+  await expect(page.getByText(/Seus repasses ficam no fim do Resumo/)).toHaveCount(0);
+  await expect(page.getByText(/Para publicar, mantenha uma chave Pix válida/)).toHaveCount(0);
   await expect(page.getByRole('region', { name: /^Meus repasses/ })).toHaveCount(0);
   const box = async (l: typeof pixCard) => (await l.boundingBox())!;
 
@@ -304,6 +305,7 @@ test('Portal do proprietário > Configurações de recebimento: coluna única em
   await expect(pixHeader(page)).toHaveAttribute('aria-expanded', 'false');
   await page.keyboard.press('Space');
 
+  await expect(pixCard).toContainText('Segurança da chave Pix');
   await expect(pixCard).toContainText('nunca substitui o Pix');
   const toggle = page.getByRole('button', { name: 'Alterar chave Pix' });
   await expectActionFollowsContent(pixCard, toggle, 'nunca substitui o Pix');
@@ -327,10 +329,10 @@ test('Portal do proprietário > Configurações de recebimento: coluna única em
   await toggle.click();
   const key = page.getByRole('textbox', { name: /^Chave Pix/ });
   await key.fill('123.456.789-09');
-  // Com o formulário, "Fechar edição" fica logo abaixo dele.
+  // Com o formulário, "Cancelar" fica junto de "Salvar chave Pix".
   const save = await box(page.getByRole('button', { name: 'Salvar chave Pix' }));
-  const close = await box(page.getByRole('button', { name: 'Fechar edição' }));
-  expect(close.y - (save.y + save.height)).toBeLessThan(24);
+  const close = await box(page.getByRole('button', { name: 'Cancelar' }));
+  expect(Math.abs(close.y - save.y)).toBeLessThan(24);
   for (const [width, height] of [[1440, 900], [1280, 800], [1024, 768], [390, 844]]) {
     await page.setViewportSize({ width, height });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -454,7 +456,8 @@ test('volta do Stripe relê a conta uma vez; link vencido exibe toast padrão (s
   await expect(page.getByRole('button', { name: 'Completar cadastro no Stripe' })).toHaveCount(0);
   await expect(stripeHeader(page)).toHaveAttribute('aria-expanded', 'true');
   await expect(pixHeader(page)).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByText(/Tudo pronto: chave Pix ativa/)).toBeVisible();
+  await expect(stripeHeader(page)).toContainText('Ativa');
+  await expect(page.getByText(/Tudo pronto: chave Pix ativa/)).toHaveCount(0);
   await expect(page.locator('.toaster .toast.ok')).toContainText('Cadastro concluído no Stripe de teste');
   await expect(page.getByText('Confirmando seu cadastro no Stripe...')).toHaveCount(0);
   expect(state.synced).toEqual(['returned=true']);
@@ -476,7 +479,8 @@ test('volta do Stripe ainda em conferência: relê sozinho até ativar', async (
   await expect(stripeHeader(page)).toContainText('Confirmando');
   await expect(page.getByText(/Passo 2 restrito/)).toHaveCount(0);
   await page.clock.runFor(4000);
-  await expect(page.getByText(/Tudo pronto: chave Pix ativa/)).toBeVisible();
+  await expect(stripeHeader(page)).toContainText('Ativa');
+  await expect(page.getByText(/Tudo pronto: chave Pix ativa/)).toHaveCount(0);
   expect(state.synced).toEqual(['returned=true', '']);
 });
 

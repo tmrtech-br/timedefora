@@ -16,7 +16,7 @@ from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, client_ip, current_user, optional_user
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
 from ..core.usernames import username_problem
-from ..services import auth, avatars, legal, owners, account_deletion, refund_receipts, streamers
+from ..services import auth, avatars, legal, owners, account_deletion, payout_discounts, refund_receipts, streamers
 from ..services import sessions as play_sessions
 from ..services.settings_store import require_enabled
 from .common import clear_session_cookies, jsonable, pick
@@ -536,6 +536,24 @@ def clear_notifications(p: Principal = Depends(current_user)):
 
 
 # ------------------------------------------------------------ LGPD
+class DiscountContestIn(BaseModel):
+    text: str = Field(min_length=5, max_length=500)
+
+
+@router.get('/payout-discounts')
+def my_payout_discounts(p: Principal = Depends(current_user)):
+    """Card 661: descontos no repasse já avisados à própria pessoa (proprietário ou streamer)."""
+    with tx() as conn:
+        return jsonable(payout_discounts.mine(conn, p.user_id))
+
+
+@router.post('/payout-discounts/{item_id}/contest')
+def contest_payout_discount(item_id: uuid.UUID, body: DiscountContestIn, p: Principal = Depends(current_user)):
+    with tx(p.user_id) as conn:
+        payout_discounts.contest(conn, item_id, user_id=p.user_id, text=body.text)
+    return {'ok': True}
+
+
 @router.get('/export')
 def export(p: Principal = Depends(current_user)):
     """Portabilidade/acesso: dados pessoais do titular em JSON (sem segredos)."""

@@ -225,7 +225,7 @@ test('S3/S4: isolamento do portal, saldos sem filtro (M1), tabela acessível (M3
   assert.match(streamerPortalSrc, /defaultSubject="Portal do streamer"/);
   assert.match(ownerDashSrc, /<MyPayouts title="Meus repasses do aluguel"/);
   assert.doesNotMatch(stripeSrc, /<MyPayouts/);
-  assert.match(stripeSrc, /Seus repasses ficam no fim do/);
+  assert.doesNotMatch(stripeSrc, /Seus repasses ficam no fim do/);
   // S2b: Configurações de recebimento consulta /streamer/pix (sem texto antigo "Cadastrada pela equipe Time de Fora").
   assert.match(stripeSrc, /'\/streamer\/pix'/);
   assert.doesNotMatch(stripeSrc, /Cadastrada pela equipe Time de Fora/);

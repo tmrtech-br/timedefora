@@ -16,6 +16,7 @@ def test_deadline_failure_keeps_tick_preparation_sessions_and_payments(monkeypat
     monkeypatch.setattr(worker.streamer_review_notices, 'run', lambda: 0)
     monkeypatch.setattr(worker.streamer_review_auto, 'run', lambda: 0)
     monkeypatch.setattr(worker.streamer_partnership, 'run', lambda: 0)
+    monkeypatch.setattr(worker.payout_discounts, 'advance_due', lambda: 0)
     connection = Mock()
     connection.execute.return_value.fetchall.return_value = []
     @contextmanager

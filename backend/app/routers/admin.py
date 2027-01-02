@@ -4905,7 +4905,7 @@ def owner_payouts_list(status: str = 'open', search: str = Query('', max_length=
                        p: Principal = Depends(ADMIN)):
     """Repasses. 'open' = aguardando pagamento manual, sem destino ou com falha; mostra o destino completo para pagar."""
     _require_money(p)
-    from ..services import owner_payouts as op
+    from ..services import owner_payouts as op, payout_discounts
     statuses = ['awaiting_manual', 'waiting_destination', 'failed', 'scheduled'] if status == 'open' else [status]
     start = datetime.combine(date_from, time.min, timeutil.TZ) if date_from else None
     end = datetime.combine(date_to, time.max, timeutil.TZ) if date_to else None
@@ -4934,6 +4934,11 @@ def owner_payouts_list(status: str = 'open', search: str = Query('', max_length=
             if row['status'] in ('awaiting_manual', 'failed'):
                 d = op.destination(conn, row['owner_user_id'])
                 row['destination'] = d['data'] if d else None
+            if row['status'] != 'paid' and view != 'test':
+                # Card 661: prévia do desconto se este repasse for o próximo a ser pago.
+                row['pending_discount_cents'] = payout_discounts.preview(
+                    conn, 'owner', row['owner_user_id'], row['amount_cents'])
+                row['net_cents'] = row['amount_cents'] - row['pending_discount_cents']
         if any(r['status'] in ('awaiting_manual', 'failed') for r in rows):
             audit_event(conn, 'owner.payout_destinations_viewed', 'owner_payouts', None, details={'count': len(rows)})
         return jsonable(rows)
@@ -5030,6 +5035,7 @@ def owner_payout_review_reject(
 class PayoutPaidIn(BaseModel):
     proof_url: str | None = Field(default=None, max_length=500)
     notes: str = Field(default='', max_length=500)
+    expected_net_cents: int | None = Field(default=None, ge=0, le=2_147_483_647)
 
 
 @router.post('/owner-payouts/{pid}/mark-paid')
@@ -5039,7 +5045,7 @@ def owner_payout_paid(pid: uuid.UUID, body: PayoutPaidIn, p: Principal = Depends
     if body.proof_url and not body.proof_url.lower().startswith('https://'):
         raise unprocessable('invalid_proof', 'Informe o link do comprovante (https).')
     with tx(p.user_id) as conn:
-        op.mark_paid(conn, pid, p.user_id, body.proof_url, body.notes)
+        op.mark_paid(conn, pid, p.user_id, body.proof_url, body.notes, body.expected_net_cents)
     return {'ok': True}
 
 
@@ -5057,6 +5063,7 @@ def download_diagnostics(hours: int = Query(24, ge=1, le=72), p: Principal = Dep
 # ================================================================== simulador de pagamentos
 from . import payment_lab  # noqa: E402,F401  (registra as rotas /admin/payment-lab no router acima)
 from . import streamers as streamer_routes  # noqa: E402,F401  (card 499: rotas /admin/streamers)
+from . import payout_discounts as payout_discount_routes  # noqa: E402,F401  (card 661)
 
 
 class MultiplayerDecisionIn(BaseModel):

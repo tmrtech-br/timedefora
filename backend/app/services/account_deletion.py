@@ -11,7 +11,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import STAFF_ROLES
 from ..core.errors import AppError, bad_request, conflict, not_found
-from . import auth, consoles, deletion_email, streamers, support_attachments, stripe_accounts
+from . import auth, consoles, deletion_email, payout_discounts, streamers, support_attachments, stripe_accounts
 from .owner_payouts import TEST_ONLY_SETTLEMENT
 
 
@@ -162,6 +162,9 @@ def impediments(conn, user_id: str) -> list[dict]:
         out.append({'code': 'streamer_commissions', 'message':
                     f"Há comissão de streamer ainda não paga: {timeutil.money(due['eligible'])} a receber e "
                     f"{timeutil.money(due['held'])} retido para análise. Fale com o suporte."})
+    if payout_discounts.pending_for_deletion(conn, user_id, mine):   # card 661
+        out.append({'code': 'payout_discounts', 'message':
+                    'Há desconto de repasse em contestação ou valor retido a devolver. Fale com o suporte.'})
     # Venda com o cupom ainda não jogada: a comissão só é apurada depois e nasceria para a conta excluída.
     if one(conn, f'''with recursive sale as (
             select cr.reservation_id root, cr.reservation_id id from coupon_redemptions cr
@@ -308,6 +311,7 @@ def _minimize(conn, u: dict, did):
         conn.execute(f'delete from {table} where user_id=%s', (uid,))
     conn.execute('delete from ps_app_link_authorizations where actor_user_id=%s', (uid,))
     stripe_accounts.forget(conn, uid)   # card 597
+    payout_discounts.scrub_user(conn, uid)   # card 661: antes de desvincular o streamer
     streamers.release_account(conn, uid, u['email'],   # card 597: antes de o e-mail da conta ser trocado
                               email_verified=u['email_verified_at'] is not None)
     conn.execute('update role_assignments set revoked_at=%s,revoked_by=%s where user_id=%s and revoked_at is null', (now, uid, uid))
