@@ -462,7 +462,8 @@ def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident
     if incident_id is None and obligation_id is None and (conn.execute('''select 1 from refund_obligations ob
         where ob.payment_id=%s and not exists (select 1 from refund_obligation_resolutions rs where rs.obligation_id=ob.id)
           and coalesce((select sum(done.amount_cents) from refunds done where done.obligation_id=ob.id
-              and done.status='completed' and done.provider_refund_id is not null),0) < ob.amount_due_cents
+              and (done.status in ('requested','processing') or
+                   (done.status='completed' and done.provider_refund_id is not null))),0) < ob.amount_due_cents
         limit 1''', (payment_id,)).fetchone() or conn.execute('''select 1 from refunds rf
         left join refund_obligations ob on ob.id=rf.obligation_id
         left join refund_obligation_resolutions rs on rs.obligation_id=rf.obligation_id
