@@ -9,17 +9,23 @@ Ganchos dos pacotes seguintes: `register_portal_notice` (aviso visível no porta
 from __future__ import annotations
 
 import logging
+import re
 from datetime import date, datetime
+
+from psycopg.types.json import Jsonb
 
 from ..core import timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.errors import conflict, not_found, unprocessable
-from .payout_discount_rules import can_contest, contest_due, decision_due, next_status, plan
+from .payout_discount_rules import can_contest, contest_due, decision_due, next_status, plan, target_cents
 from .streamer_review_deadline import BRASILIA
 from .settings_store import get_settings
 
 log = logging.getLogger('locaplay.payout_discounts')
 _BENEFICIARY = {'owner': 'owner_user_id', 'streamer': 'streamer_id'}
+# EndToEndId do Pix: E + ISPB (8) + data e hora (12) + sequencial (11).
+_PIX_PROOF = re.compile(r'E\d{20}[A-Za-z0-9]{11}')
+_DIGIT_RUN = re.compile(r'\d[\d().\- ]*')
 _MINE = '''(d.owner_user_id=%(user)s
     or d.streamer_id in (select id from streamers where user_id=%(user)s))'''
 
@@ -38,10 +44,32 @@ def _holidays(conn) -> set[date]:
         return set()        # calendário ilegível: nenhum prazo é calculado
 
 
-def _event(conn, item_id, event: str, *, actor=None, cents=None, owner_payout_id=None, streamer_payout_id=None) -> None:
+def published_at(conn) -> datetime | None:
+    """Marco de publicação das regras: descontos só alcançam fatos ocorridos depois dele."""
+    found = one(conn, "select value from global_settings where key='payout_discounts_since'")
+    return datetime.fromisoformat(found['value']) if found else None
+
+
+def publish(conn, *, reason: str, by_user) -> datetime:
+    """Grava o marco uma única vez, com a hora do servidor: não pode ser alterado nem antecipado."""
+    reason = (reason or '').strip()
+    if not 5 <= len(reason) <= 500:
+        raise unprocessable('validation_error', 'Informe um motivo em 5 a 500 caracteres.')
+    inserted = one(conn, """insert into global_settings(key,value,updated_by) values ('payout_discounts_since',%s,%s)
+        on conflict (key) do nothing returning key""", (Jsonb(timeutil.now().isoformat()), by_user))
+    at = published_at(conn)
+    if inserted:
+        audit_event(conn, 'payment.payout_discounts_published', 'global_settings', 'payout_discounts_since',
+                    reason=reason, details={'published_at': at.isoformat()})
+    return at
+
+
+def _event(conn, item_id, event: str, *, actor=None, cents=None, owner_payout_id=None, streamer_payout_id=None,
+           manual_reason=None, manual_proof=None) -> None:
     insert(conn, 'payout_discount_events', {
         'discount_id': item_id, 'event': event, 'actor_user_id': actor, 'cents': cents,
-        'owner_payout_id': owner_payout_id, 'streamer_payout_id': streamer_payout_id, 'occurred_at': timeutil.now()})
+        'owner_payout_id': owner_payout_id, 'streamer_payout_id': streamer_payout_id, 'occurred_at': timeutil.now(),
+        **({'manual_reason': manual_reason, 'manual_proof': manual_proof} if manual_proof else {})})
 
 
 def _set(conn, item: dict, **values) -> dict:
@@ -125,17 +153,19 @@ def _items(conn, kind: str, beneficiary_id, *, for_update: bool = False) -> list
 
 
 def _source(conn, source_type: str, source_id, chain: list) -> dict | None:
-    """Quando o fato aconteceu e a que pagamento ou incidente se refere. None: não é desta venda."""
+    """Quando o fato se concluiu (`at`, comparado com o Pix), quando começou (`fact_at`, comparado com a
+    publicação) e a que pagamento ou incidente se refere. None: não é desta venda."""
     queries = {
-        'refund': """select rf.completed_at at, rf.payment_id, rf.incident_id from refunds rf
+        'refund': """select rf.completed_at at, least(rf.created_at, rf.completed_at) fact_at,
+              rf.payment_id, rf.incident_id from refunds rf
             join payments p on p.id=rf.payment_id
             where rf.id=%s and rf.status='completed' and not p.is_duplicate and p.reservation_id=any(%s)""",
         'payment_reversal': """select (select min(e.created_at) from payment_events e where e.payment_id=p.id
                 and e.to_status in ('refunded','charged_back') and coalesce(e.details->>'ignored','')<>'true') at,
-              p.id payment_id, null::uuid incident_id
+              p.id payment_id, null::uuid incident_id, p.status payment_status
             from payments p where p.id=%s and not p.is_duplicate
               and p.status in ('refunded','charged_back') and p.reservation_id=any(%s)""",
-        'incident': """select i.resolved_at at, null::uuid payment_id, i.id incident_id
+        'incident': """select i.resolved_at at, i.started_at fact_at, null::uuid payment_id, i.id incident_id
             from service_incidents i where i.id=%s and i.reservation_id=any(%s)""",
     }
     found = one(conn, queries[source_type], (source_id, chain)) if source_type in queries else None
@@ -143,16 +173,17 @@ def _source(conn, source_type: str, source_id, chain: list) -> dict | None:
 
 
 def _same_fact(conn, column: str, beneficiary_id, source_type: str, source: dict) -> bool:
-    """O mesmo dinheiro por outro caminho: estorno x reversão do pagamento, ou estorno x incidente."""
+    """O mesmo dinheiro por outro caminho: estorno x reversão do pagamento, ou estorno x incidente.
+    Contestação do cartão/banco depois de um estorno parcial é aceita: o teto do valor pago limita o restante."""
     return bool(one(conn, f"""select 1 from payout_discounts d where d.{column}=%(who)s and d.status<>'released'
         and ((%(type)s='refund' and d.source_type='payment_reversal' and d.source_id=%(payment)s)
           or (%(type)s='refund' and d.source_type='incident' and d.source_id=%(incident)s)
-          or (%(type)s='payment_reversal' and d.source_type='refund'
+          or (%(type)s='payment_reversal' and %(status)s::text='refunded' and d.source_type='refund'
               and d.source_id in (select id from refunds where payment_id=%(payment)s))
           or (%(type)s='incident' and d.source_type='refund'
               and d.source_id in (select id from refunds where incident_id=%(incident)s)))
         limit 1""", {'who': beneficiary_id, 'type': source_type, 'payment': source['payment_id'],
-                     'incident': source['incident_id']}))
+                     'incident': source['incident_id'], 'status': source.get('payment_status')}))
 
 
 def _paid(conn, kind: str, beneficiary_id, chain: list) -> dict:
@@ -203,6 +234,11 @@ def create(conn, *, beneficiary_kind: str, beneficiary_id, reservation_id, sourc
         raise conflict('sale_not_paid', 'Não há repasse pago desta venda para esta pessoa.')
     if source['at'] <= paid['at']:
         raise conflict('event_before_payment', 'O evento é anterior ao Pix desta venda e já foi considerado nele.')
+    since = published_at(conn)
+    if not since:
+        raise conflict('discounts_not_published', 'As regras de desconto ainda não foram publicadas.')
+    if (source.get('fact_at') or source['at']) <= since:
+        raise conflict('event_before_publication', 'O evento é anterior à publicação das regras de desconto.')
     used = one(conn, f'''select coalesce(sum(case status when 'released' then 0 when 'decided' then approved_cents
                                                    else amount_cents end),0) n
                          from payout_discounts where {column}=%s and reservation_id=any(%s)''',
@@ -280,6 +316,35 @@ def decide(conn, item_id, *, approved_cents: int, note: str, by_user) -> dict:
     return item
 
 
+def return_manually(conn, item_id, *, amount_cents: int, reason: str, proof: str, by_user) -> dict:
+    """Devolução feita fora do repasse (a equipe já enviou o Pix): baixa o que está retido além do devido.
+    Motivo e comprovante ficam no histórico do desconto, que não expira como a auditoria."""
+    reason, proof = (reason or '').strip(), (proof or '').strip()
+    if not 5 <= len(reason) <= 500:
+        raise unprocessable('validation_error', 'Informe o motivo em 5 a 500 caracteres.')
+    if '@' in reason or any(sum(c.isdigit() for c in run) >= 10 for run in _DIGIT_RUN.findall(reason)):
+        raise unprocessable('validation_error', 'Não informe e-mail, documento, telefone ou chave Pix no motivo.')
+    if not _PIX_PROOF.fullmatch(proof):
+        raise unprocessable('validation_error', 'Informe o identificador da transação Pix (começa com E, 32 caracteres).')
+    item = _refresh(conn, _locked(conn, item_id))
+    excess = item['applied_cents'] - target_cents(item)
+    if excess <= 0:
+        raise conflict('nothing_to_return', 'Não há valor retido a devolver neste desconto.')
+    if amount_cents != excess:
+        raise conflict('amount_changed', 'O valor a devolver é diferente do informado.', current_amount_cents=excess)
+    # Um Pix pode cobrir vários descontos da mesma pessoa, nunca de pessoas diferentes.
+    conn.execute('select pg_advisory_xact_lock(hashtextextended(%s, 661))', (f'proof:{proof}',))
+    if one(conn, """select 1 from payout_discount_events e join payout_discounts d on d.id=e.discount_id
+                    where e.manual_proof=%s and coalesce(d.owner_user_id, d.streamer_id)<>%s limit 1""",
+           (proof, item['owner_user_id'] or item['streamer_id'])):
+        raise conflict('proof_in_use', 'Este comprovante já foi usado na devolução de outra pessoa.')
+    item = _set(conn, item, applied_cents=item['applied_cents'] - excess)
+    _event(conn, item['id'], 'returned', actor=by_user, cents=excess, manual_reason=reason, manual_proof=proof)
+    audit_event(conn, 'payment.payout_discount_settled', 'payout_discounts', item['id'], reason=reason,
+                details={'amount_cents': excess, 'proof': proof})
+    return item
+
+
 def preview(conn, kind: str, beneficiary_id, gross_cents: int) -> int:
     """Quanto o próximo repasse reteria (negativo: devolveria), sem gravar nada."""
     now = timeutil.now()
@@ -303,7 +368,7 @@ def record(conn, moves: list[tuple], *, owner_payout_id=None, streamer_payout_id
         _event(conn, item_id, 'applied' if cents > 0 else 'returned', cents=abs(cents),
                owner_payout_id=owner_payout_id, streamer_payout_id=streamer_payout_id)
         audit_event(conn, 'payment.payout_discount_applied', 'payout_discounts', item_id,
-                    details={'cents': cents})
+                    details={'amount_cents': cents})
     return sum(cents for _, cents in moves)
 
 
