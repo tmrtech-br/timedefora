@@ -132,6 +132,45 @@ def _add_history(streamer_id, amount, masked, admin_id, source_reservation):
                      (streamer_id, amount, payout['id'], source_reservation))
 
 
+_EXPORT_TIMESTAMP_KEYS = frozenset({'created_at', 'updated_at', 'occurred_at'})
+
+
+def _strip_timestamps(value):
+    if isinstance(value, dict):
+        return {k: _strip_timestamps(v) for k, v in value.items() if k not in _EXPORT_TIMESTAMP_KEYS}
+    if isinstance(value, list):
+        return [_strip_timestamps(item) for item in value]
+    return value
+
+
+def _collect_ints(value) -> set[int]:
+    if isinstance(value, bool):
+        return set()
+    if isinstance(value, int):
+        return {value}
+    if isinstance(value, dict):
+        out: set[int] = set()
+        for item in value.values():
+            out |= _collect_ints(item)
+        return out
+    if isinstance(value, list):
+        out = set()
+        for item in value:
+            out |= _collect_ints(item)
+        return out
+    return set()
+
+
+def _assert_export_no_leaks(data: dict, *, forbidden_texts: tuple[str, ...], forbidden_ints: tuple[int, ...]) -> None:
+    streamer_data = _strip_timestamps({k: v for k, v in data.items() if k.startswith('streamer_')})
+    ints = _collect_ints(streamer_data)
+    for value in forbidden_ints:
+        assert value not in ints, value
+    text = str(streamer_data)
+    for secret in forbidden_texts:
+        assert secret not in text, secret
+
+
 def test_exportacao_traz_so_os_dados_do_proprio_streamer(world, freeze):
     person, admin, streamer, rid = _commission_sale(world, freeze)
     other = _other_streamer_with_payout(admin)
@@ -151,14 +190,36 @@ def test_exportacao_traz_so_os_dados_do_proprio_streamer(world, freeze):
     assert [c['code'] for c in data['streamer_cupons']] == ['FULANA10']
     assert [(c['amount_cents'], c['status']) for c in data['streamer_comissoes']] == [(300, 'paid')]
     assert [p['amount_cents'] for p in data['streamer_repasses_pix']] == [300]
-    text = str({k: v for k, v in data.items() if k.startswith('streamer_')})
     buyer = _one('select u.id, u.username, u.email from users u join reservations r on r.user_id=u.id where r.id=%s', rid)
-    for secret in ('streamer@exemplo.com', 'nota interna', 'Ciclano', 'Beltrano', 'BELTRANO10', 'outro@exemplo.com',
-                   '••••zz', '777', str(buyer['id']), buyer['username'], buyer['email'], str(rid)):
-        assert secret not in text, secret
+    _assert_export_no_leaks(
+        data,
+        forbidden_texts=('streamer@exemplo.com', 'nota interna', 'Ciclano', 'Beltrano', 'BELTRANO10',
+                         'outro@exemplo.com', '••••zz', str(buyer['id']), buyer['username'], buyer['email'], str(rid)),
+        forbidden_ints=(777,),
+    )
 
     stranger = login(make_user('sem_parceria')).get('/me/export').json()
     assert not any(stranger[k] for k in stranger if k.startswith('streamer_'))
+
+
+def test_exportacao_validacao_ignora_microssegundos_e_pega_vazamento_real():
+    """Card 679: timestamp com .877766 nao gera falso positivo, mas vazamento real de 777 falha."""
+    base = {
+        'streamer_comissoes': [{'amount_cents': 300, 'status': 'paid',
+                                'created_at': '2026-12-31T12:29:31.877766-03:00',
+                                'updated_at': '2026-12-31T12:29:31.877766-03:00'}],
+        'streamer_repasses_pix': [{'amount_cents': 300, 'destination_masked': '••••om',
+                                   'paid_on': '2026-12-09',
+                                   'created_at': '2026-12-31T12:29:31.877766-03:00'}],
+        'streamer_parceria': [{'event': 'paused', 'occurred_at': '2026-12-31T12:29:31.877766-03:00'}],
+    }
+    _assert_export_no_leaks(base, forbidden_texts=('Beltrano', '••••zz'), forbidden_ints=(777,))
+    leaked = {
+        **base,
+        'streamer_repasses_pix': [*base['streamer_repasses_pix'], {'amount_cents': 777, 'destination_masked': '••••om'}],
+    }
+    with pytest.raises(AssertionError, match='777'):
+        _assert_export_no_leaks(leaked, forbidden_texts=('Beltrano', '••••zz'), forbidden_ints=(777,))
 
 
 def test_dono_de_console_que_tambem_e_streamer_exporta_e_libera(world, freeze):

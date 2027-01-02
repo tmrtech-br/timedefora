@@ -1,8 +1,10 @@
 """Infraestrutura de testes: banco PostgreSQL real (TEST_DATABASE_URL), migrations aplicadas do zero,
 relógio do servidor controlável e cliente HTTP com cookies + CSRF."""
 import os
-from pathlib import Path
+import threading
+import time
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import psycopg
 import pyotp
@@ -128,10 +130,56 @@ BUSINESS_TABLES += ['spectator_revocations', 'spectator_grants', 'spectator_atte
 BUSINESS_TABLES += ['streamer_application_events', 'streamer_applications']
 BUSINESS_TABLES += ['streamer_partnership_notes', 'streamer_partnership_events', 'streamer_partnerships', 'streamer_fraud_holds']
 BUSINESS_TABLES += ['streamer_commission_decisions', 'streamer_commissions', 'streamer_payouts', 'streamers']
+BUSINESS_TABLES += ['stripe_debt_offsets', 'stripe_recoveries', 'stripe_divergences',
+                    'stripe_batch_items', 'stripe_transfers', 'stripe_splits', 'stripe_batches', 'stripe_accounts']
+
+_BACKGROUND_THREAD_NAMES = ('stripe-reconcile', 'psapp-inventory-renew')
+
+
+class _NoBackgroundStripeGateway:
+    """Card 679: delega ao modulo real, mas impede worker.tick() de abrir thread daemon nos testes."""
+
+    def __init__(self, module):
+        self._module = module
+
+    def reconcile_in_background(self):
+        return None
+
+    def __getattr__(self, name):
+        return getattr(self._module, name)
+
+
+def _drain_background_threads(timeout: float = 10.0) -> None:
+    """Card 679: aguarda threads daemon que acessam o banco antes do teardown/TRUNCATE."""
+    deadline = time.monotonic() + timeout
+    while True:
+        alive = [t for t in threading.enumerate()
+                 if t is not threading.current_thread() and t.is_alive()
+                 and t.name.startswith(_BACKGROUND_THREAD_NAMES)]
+        if not alive:
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            names = ', '.join(t.name for t in alive)
+            raise RuntimeError(f'Thread(s) de fundo ainda ativa(s) apos {timeout:.1f}s: {names}')
+        for thread in alive:
+            thread.join(timeout=max(0.01, deadline - time.monotonic()))
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_call(item):
+    try:
+        yield
+    finally:
+        _drain_background_threads()
 
 
 @pytest.fixture(autouse=True)
 def clean(database, monkeypatch):
+    from app import worker
+    from app.services import stripe_gateway
+
+    monkeypatch.setattr(worker, 'stripe_gateway', _NoBackgroundStripeGateway(stripe_gateway))
     original_set_now = timeutil.set_now
 
     def set_now(value):
@@ -142,10 +190,13 @@ def clean(database, monkeypatch):
 
     monkeypatch.setattr(timeutil, 'set_now', set_now)
     timeutil.set_now(TEST_NOW)
+    _drain_background_threads()
     with get_pool().connection() as c:
         c.execute('alter table audit_logs disable trigger audit_logs_no_update')
-        c.execute('truncate ' + ', '.join(BUSINESS_TABLES) + ', audit_logs restart identity cascade')
-        c.execute('alter table audit_logs enable trigger audit_logs_no_update')
+        try:
+            c.execute('truncate ' + ', '.join(BUSINESS_TABLES) + ', audit_logs restart identity cascade')
+        finally:
+            c.execute('alter table audit_logs enable trigger audit_logs_no_update')
     with tx() as conn:
         conn.execute("delete from policy_documents where kind='streamer_terms' and version='teste-660'")
         seed.base(conn)
@@ -155,8 +206,11 @@ def clean(database, monkeypatch):
     scheduling.clear_availability_cache()
     sim = _ADAPTERS['simulated']
     sim._streams.clear(); sim._revoked.clear(); sim.inputs.clear(); sim.fail_health.clear(); sim.fail_prepare.clear()
-    yield
-    original_set_now(None)
+    try:
+        yield
+    finally:
+        _drain_background_threads()
+        original_set_now(None)
 
 
 @pytest.fixture
