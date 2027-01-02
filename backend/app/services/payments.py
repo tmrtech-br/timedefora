@@ -677,7 +677,8 @@ def _resolve_held_reservation(conn, reservation):
             staff_payload = {
                 'incidente': 'Reembolso sem confirmação em sessão em andamento',
                 'detalhe': (f"Reserva {reservation['code']}: estorno retido sem retentativa automática; confira no "
-                            f'{label} e estorne manualmente apenas se não tiver sido feito. A sessão continua.'),
+                            f'{label} e verifique todos os movimentos antes de decidir. A sessão continua. '
+                            'Não envie outro reembolso enquanto houver dúvida sobre a situação.'),
             }
         preparation.notify_staff(conn, 'staff_incident', staff_payload,
                                  dedupe=f"refund-resolution:{reservation['id']}", link='/admin/sessoes')
@@ -807,8 +808,8 @@ def _dispatch_refund(refund_id):
                         preparation.notify_staff(conn, 'staff_incident', {
                             'incidente': 'Estorno retido sem confirmação do provedor',
                             'detalhe': (f"Reserva {reservation['code']}: o estorno {rf['id']} foi retido sem "
-                                        f"retentativa automática. Confira no {_provider_label(p['provider'])}; se não tiver "
-                                        f"sido feito, estorne manualmente no {_provider_label(p['provider'])}.")},
+                                        f"retentativa automática. Confira no {_provider_label(p['provider'])} e verifique todos "
+                                        'os movimentos antes de decidir. Não envie outro reembolso enquanto houver dúvida sobre a situação.')},
                             dedupe=f"refund-unconfirmed:{rf['id']}", link='/admin/financeiro')
                     else:
                         preparation.notify_staff(conn, 'staff_incident', {

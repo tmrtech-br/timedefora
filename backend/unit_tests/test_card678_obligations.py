@@ -234,6 +234,28 @@ def test_alerta_financeiro_nao_incentiva_estorno_manual(monkeypatch):
     assert 'verifique' in notices[0]['detalhe'].lower()
 
 
+def test_alerta_com_sessao_conectada_orienta_conciliacao_sem_derrubar(monkeypatch):
+    from types import SimpleNamespace
+    from app.services import payments
+    notices = []
+    class Conn:
+        def execute(self, sql, args=None):
+            if 'from game_sessions' in sql:
+                row = {'first_connected_at': 'connected'}
+            elif 'select p.provider' in sql:
+                row = {'provider': 'mercadopago'}
+            else:
+                row = None
+            return SimpleNamespace(fetchone=lambda: row)
+    monkeypatch.setattr(payments, '_has_retrying_refund', lambda *args: False)
+    monkeypatch.setattr(payments.preparation, 'notify_staff', lambda conn, kind, payload, **kw: notices.append(payload))
+    monkeypatch.setattr(payments, 'resolve_pending_refund_reservation', lambda *args: pytest.fail('sessão conectada deve continuar'))
+    payments._resolve_held_reservation(Conn(), {'id': 'r', 'console_id': 'c', 'code': 'R'})
+    detalhe = notices[0]['detalhe'].lower()
+    assert 'sessão continua' in detalhe and 'verifique todos os movimentos' in detalhe
+    assert 'não envie outro reembolso' in detalhe and 'estorne manualmente' not in detalhe
+
+
 def test_consulta_stripe_permita_cobranca_contestada_quando_todas_ganhas(monkeypatch):
     from app.config import settings
     from app.services import stripe_gateway
