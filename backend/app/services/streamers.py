@@ -356,8 +356,7 @@ def _changes_holder(conn, before: dict, changed: dict) -> bool:
     receiver = stripe_readiness.resolve_streamer_user(conn, before['owner_user_id'], before['email'])
     if receiver and receiver != stripe_readiness.resolve_streamer_user(conn, after['owner_user_id'], after['email']):
         return True
-    return bool(one(conn, """select 1 from audit_logs where action='streamer.account_released' and record_id=%s
-        limit 1""", (str(before['id']),)))
+    return bool(one(conn, 'select 1 from streamer_release_proofs where streamer_id=%s', (before['id'],)))
 
 
 def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: bool, *,

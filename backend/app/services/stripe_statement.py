@@ -104,16 +104,14 @@ def account_details(user_id) -> dict:
     O que o Stripe não devolver fica de fora; CPF, conta completa e IDs internos nunca entram na resposta."""
     with tx() as conn:
         stripe_accounts._require(conn, user_id)
-        row = one(conn, 'select account_id, status from stripe_accounts where user_id=%s', (user_id,))
+        row = one(conn, 'select account_id, status, activated_at from stripe_accounts where user_id=%s', (user_id,))
         if not row or not row['account_id']:
             return {'has_account': False}
         current = get_settings(conn)
         next_payout = stripe_payouts.next_slot(conn, timeutil.now(), int(current['stripe_payout_weekday']),
                                                int(current['stripe_payout_hour']))
-        # A ativação é a última passagem para "ativo" registrada na nossa trilha; sem registro, fica de fora.
-        activated = row['status'] == 'active' and one(conn, '''select max(occurred_at) as at from audit_logs
-            where table_name='stripe_accounts' and record_id=%s and action='payment.stripe_status_changed'
-              and details->>'to'='active' ''', (str(user_id),))['at']
+    # A ativação é a última passagem para "ativo" (gravada pelo banco); sem registro, fica de fora.
+    activated = row['status'] == 'active' and row['activated_at']
     result = {'has_account': True, 'status': row['status'], 'next_payout_at': next_payout.isoformat(),
               'activated_at': activated.isoformat() if activated else None,
               'name': None, 'email': None, 'created_at': None, 'bank': None, 'stripe_failed': False}
