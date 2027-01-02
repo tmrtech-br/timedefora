@@ -177,6 +177,7 @@ export default function KeyBindingsEditor() {
                 <h4 className={styles.sub}>Atalhos fixos</h4>
                 <div className="kb-row"><span>Ligar/desligar o som</span><span className="row" style={{ gap: 4 }}><kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.audio}</kbd></span></div>
                 <div className="kb-row"><span>Tela cheia</span><span className="row" style={{ gap: 4 }}><kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.fullscreen}</kbd></span></div>
+                <div className="kb-row"><span>Indicador de rede (Wi-Fi)</span><span className="row" style={{ gap: 4 }}><kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.quality}</kbd></span></div>
               </Group>}
               {g === 'Analógico direito (câmera)' && (
                 <Group {...group('Mouse (câmera)')} className={styles.mouse}>
