@@ -1,6 +1,6 @@
 'use client';
 
-import { KeyRound } from 'lucide-react';
+import { Check, KeyRound, LockKeyhole, ScrollText, Sparkles } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -71,7 +71,16 @@ function TermsForm({ terms, onDone, askRent = false }: { terms: Terms; onDone: (
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const needsAdult = me?.adult_confirmed === false;
-  const all = sections.length > 0 && accepted.every(Boolean) && (!needsAdult || adult);
+  const total = sections.length;
+  const done = accepted.filter(Boolean).length;
+  const allClauses = done === total && total > 0;
+  const all = allClauses && (!needsAdult || adult);
+  const remaining = total - done;
+  const confirmHint = all
+    ? 'Digite a senha da sua conta para registrar o aceite eletrônico (data, hora e IP ficam guardados).'
+    : !allClauses
+      ? `Aceite as ${remaining} cláusula(s) restante(s) para continuar.`
+      : 'Confirme ter 18 anos ou mais para continuar.';
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (busy || !all || !password) return;
@@ -93,26 +102,55 @@ function TermsForm({ terms, onDone, askRent = false }: { terms: Terms; onDone: (
     } finally { setPassword(''); setBusy(false); }
   }
   return <form className="enroll" onSubmit={submit}>
-    <header className="enroll-head"><h2>{terms.title}</h2><p className="small muted">Versão {terms.version}. Leia cada cláusula, marque o aceite e confirme com a senha da sua conta.</p></header>
-    {intro.map((p, i) => <p key={i} className="enroll-lead">{p}</p>)}
+    <header className="enroll-hero">
+      <span><ScrollText size={30} aria-hidden /></span>
+      <div>
+        <span className="legal-eyebrow">Parceria de streamer</span>
+        <h2>{terms.title}</h2>
+        <p>Versão {terms.version}. Leia cada cláusula e marque o aceite. No fim, confirme com a senha da sua conta.</p>
+      </div>
+    </header>
+    <div className="enroll-bar" role="status" aria-label={`${done} de ${total} cláusulas aceitas`}>
+      <b>{done}/{total}</b><span>cláusulas aceitas</span>
+      <meter min={0} max={Math.max(1, total)} value={done} aria-hidden />
+    </div>
+    {intro.length > 0 && <div className="enroll-intro">{intro.map((p, i) => <p key={i}>{p}</p>)}</div>}
     <ol className="enroll-list">
-      {sections.map((s, i) => <li key={s.title} className={`enroll-item${accepted[i] ? ' ok' : ''}`}>
-        <div className="enroll-item-head"><span className="enroll-num">{i + 1}</span><h3>{s.title.replace(/^\d+\.\s*/, '')}</h3></div>
+      {sections.map((s, i) => <li key={s.title} className={`enroll-item${accepted[i] ? ' ok' : ''}`} style={{ '--i': i } as React.CSSProperties}>
+        <div className="enroll-item-head">
+          <span className="enroll-num">{accepted[i] ? <Check size={16} aria-hidden /> : i + 1}</span>
+          <h3>{s.title.replace(/^\d+\.\s*/, '')}</h3>
+        </div>
         <div className="enroll-text">{s.paragraphs.map((p, j) => <p key={j}>{p}</p>)}</div>
         <Switch className="enroll-accept" checked={accepted[i]} label="Li e aceito esta cláusula"
           onChange={(v) => setAccepted((current) => current.map((x, k) => (k === i ? v : x)))} />
       </li>)}
     </ol>
-    {me?.has_password === false && <Alert inline kind="warn"><span>Sua conta entra com o Google e ainda não tem senha. <Link className="link-purple" href="/perfil">Crie uma senha no perfil</Link> e volte para aceitar.</span></Alert>}
-    {needsAdult && <Switch checked={adult} onChange={setAdult} label="Declaro ter 18 anos ou mais." />}
+    {needsAdult && (
+      <div className={`enroll-item${adult ? ' ok' : ''}`}>
+        <Switch className="enroll-accept" checked={adult} onChange={setAdult} label="Declaro ter 18 anos ou mais." />
+      </div>
+    )}
     {askRent && <section className="card stack" aria-labelledby="rent-title">
       <h3 id="rent-title">Você também tem um console?</h3>
       <Switch checked={wantsRent} onChange={setWantsRent} label="Também quero alugar meu console (opcional)" />
       <p className="small muted">Só registra o interesse, avisa a nossa equipe, que pode entrar em contato por e-mail, e leva você a “Alugue seu console”. Não libera acesso de proprietário. Para retirar o interesse, fale com o suporte.</p>
     </section>}
-    <PasswordField label="Senha da conta" value={password} onChange={setPassword} autoComplete="current-password" />
-    {error && <Alert inline kind="error">{error}</Alert>}
-    <div className="row"><BusyButton type="submit" className="btn primary" busy={busy} busyLabel="Confirmando…" disabled={busy || !all || !password}>Aceitar os termos</BusyButton></div>
+    <section className={`enroll-confirm${all ? ' ready' : ''}`}>
+      <div className="enroll-confirm-head">
+        <span>{all ? <KeyRound size={20} aria-hidden /> : <LockKeyhole size={20} aria-hidden />}</span>
+        <div>
+          <h3>Confirme que é você</h3>
+          <p>{confirmHint}</p>
+        </div>
+      </div>
+      {me?.has_password === false && <Alert inline kind="warn"><span>Sua conta entra com o Google e ainda não tem senha. <Link className="link-purple" href="/perfil">Crie uma senha no perfil</Link> e volte para aceitar.</span></Alert>}
+      <fieldset disabled={!all || busy} className="enroll-confirm-fields">
+        <PasswordField label="Senha da conta" value={password} onChange={setPassword} autoComplete="current-password" />
+      </fieldset>
+      {error && <Alert inline kind="error">{error}</Alert>}
+      <div className="row"><BusyButton type="submit" className="btn primary" busy={busy} busyLabel="Confirmando…" disabled={busy || !all || !password}><Sparkles size={16} aria-hidden />Aceitar os termos</BusyButton></div>
+    </section>
   </form>;
 }
 
@@ -175,7 +213,7 @@ function StreamerAccess() {
           <RedeemForm onDone={reload} />
         </div>
         {!data.terms.accepted_at
-          ? <div className="stack streamer-terms">
+          ? <div className="stack terms-shell streamer-terms">
               <TermsForm key={data.terms.text_hash} terms={data.terms} onDone={reload} askRent={!data.is_owner && !data.owner_authorized} />
             </div>
           : <StreamerPortal access={data} onReloadAccess={reload} />}
@@ -185,7 +223,7 @@ function StreamerAccess() {
   if (!data.terms.accepted_at) {
     if (!accepting) return <RestrictedPortal portal="streamer" onAccept={() => setAccepting(true)} />;
     return (
-      <div className="stack streamer-terms">
+      <div className="stack terms-shell streamer-terms">
         <PageHeader title="Parceria de streamer" subtitle="Vínculo da sua conta e termos da parceria." />
         <Alert inline kind="warn"><b>Sem aceitar, o portal do streamer fica bloqueado.</b></Alert>
         <TermsForm key={data.terms.text_hash} terms={data.terms} onDone={reload} askRent={!data.is_owner && !data.owner_authorized} />
