@@ -127,7 +127,7 @@ def test_preenchimento_inicial_e_igual_a_consulta_antiga_e_idempotente(world, fr
         conn.execute('update reservations set starts_at=%s, ends_at=%s, blocked_until=%s where id=%s',
                      (at(2, 7), at(2, 7, 30), at(2, 7, 30), rid))
     admin, _ = admin_api('chefe664')
-    streamer = admin.post('/admin/streamers', json={'name': 'Historico', 'platforms': ['twitch']})
+    streamer = admin.post('/admin/streamers', json={'name': 'Historico', 'platforms': ['twitch'], 'commission_bps': 1000})
     assert streamer.status_code == 201, streamer.text
     sid = streamer.json()['id']
     user = make_user('stripe664')
