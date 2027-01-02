@@ -469,7 +469,7 @@ def review_queue(conn) -> list[dict]:
     rows = all_(conn, f'''
         select st.id, st.streamer_id, sm.name streamer_name, st.reservation_id, r.code reservation_code,
                g.title game, st.base_cents, st.amount_cents, st.status, st.hold_reason, st.version,
-               s.ended_at session_ended_at, st.updated_at, b.basis review_basis,
+               (case when st.origin='late_cancel' then st.reference_at else s.ended_at end) session_ended_at, st.updated_at, b.basis review_basis,
                h.held_at review_held_at, h.original_days, h.original_external_days, h.original_day_type,
                {external_facts_sql('st')} review_external_now,
                exists(select 1 from streamer_review_history late where late.hold_id=h.id
@@ -479,7 +479,7 @@ def review_queue(conn) -> list[dict]:
         join streamers sm on sm.id=st.streamer_id
         join reservations r on r.id=st.reservation_id
         join games g on g.id=r.game_id
-        join game_sessions s on s.id=st.session_id
+        left join game_sessions s on s.id=st.session_id
         left join streamer_review_holds h on h.commission_id=st.id and h.ended_at is null
         left join streamer_review_basis b on b.hold_id=h.id
         left join lateral (select holidays from streamer_review_calendar_corrections

@@ -21,7 +21,6 @@ from ..services import (streamer_arts, streamer_commissions, streamer_email, str
 from ..services.email_quota import ADDRESS
 from .admin import ADMIN, SUPER, _check_range, _report_payment_scope, router
 from .common import DeleteIn, Number, jsonable
-from .owner import _pix_key_ok
 
 Platform = Literal['twitch', 'youtube', 'kick', 'instagram', 'tiktok', 'facebook', 'other']
 PixType = Literal['cpf', 'cnpj', 'email', 'phone', 'evp']
@@ -69,6 +68,9 @@ class _StreamerFields(BaseModel):
             return None
         if not self.pix_key_type:
             raise unprocessable('invalid_pix_key', 'Escolha o tipo da chave Pix.')
+        # A rota de proprietário importa admin, que registra esta rota; só importar
+        # o validador depois que os módulos estiverem inicializados.
+        from .owner import _pix_key_ok
         key = _pix_key_ok(self.pix_key, self.pix_key_type)
         if not key:
             raise unprocessable('invalid_pix_key', _PIX_ERRORS[self.pix_key_type])

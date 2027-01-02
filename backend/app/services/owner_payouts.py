@@ -190,9 +190,9 @@ def schedule_due(conn, n=None) -> int:
     payout_deadline.lock(conn)
     n = n or timeutil.now()
     rows = conn.execute(f'''
-        select st.id, st.owner_user_id, st.owner_cents, s.ended_at from owner_settlements st
-        join game_sessions s on s.id=st.session_id
-        where st.status='eligible' and st.owner_cents > 0 and s.ended_at <= %s
+        select st.id, st.owner_user_id, st.owner_cents, (case when st.origin='late_cancel' then st.reference_at else s.ended_at end) ended_at from owner_settlements st
+        left join game_sessions s on s.id=st.session_id
+        where st.status='eligible' and st.owner_cents > 0 and (case when st.origin='late_cancel' then st.reference_at else s.ended_at end) <= %s
           and {with_test_payable(PAYABLE_SETTLEMENT)} and {MATURE_PAYMENT}
           and not exists (select 1 from owner_payouts p where p.settlement_id=st.id)
         for update of st skip locked''', (n - PAYOUT_DELAY, n)).fetchall()
@@ -260,8 +260,8 @@ def dispatch(conn, n=None) -> int:
                     and st.id=p.settlement_id and p.status='waiting_destination' and {with_test(FUNDED_SETTLEMENT)}''', (n,))
     rows = conn.execute(f"""select p.* from owner_payouts p
         join owner_settlements st on st.id=p.settlement_id
-        join game_sessions s on s.id=st.session_id
-        where p.status='scheduled' and p.scheduled_for <= %s and s.ended_at <= %s and {with_test_payable(PAYABLE_SETTLEMENT)} and {MATURE_PAYMENT}
+        left join game_sessions s on s.id=st.session_id
+        where p.status='scheduled' and p.scheduled_for <= %s and (case when st.origin='late_cancel' then st.reference_at else s.ended_at end) <= %s and {with_test_payable(PAYABLE_SETTLEMENT)} and {MATURE_PAYMENT}
         for update of p skip locked""", (n, n - PAYOUT_DELAY, n)).fetchall()
     prov = provider(conn)
     for p in rows:
@@ -338,8 +338,8 @@ def mark_paid(conn, payout_id, by_user, proof_url: str | None, notes: str,
         raise conflict('no_destination', 'O proprietário ainda não cadastrou uma chave Pix.')
     if p['status'] == 'cancelled':
         raise conflict('payout_cancelled', 'Este repasse foi cancelado porque a apuração mudou.')
-    ready = conn.execute(f'''select 1 from owner_settlements st join game_sessions s on s.id=st.session_id
-                            where st.id=%s and s.ended_at <= %s and {with_test_payable(PAYABLE_SETTLEMENT)} and {MATURE_PAYMENT}''', (p['settlement_id'], timeutil.now() - PAYOUT_DELAY, timeutil.now())).fetchone()
+    ready = conn.execute(f'''select 1 from owner_settlements st left join game_sessions s on s.id=st.session_id
+                            where st.id=%s and (case when st.origin='late_cancel' then st.reference_at else s.ended_at end) <= %s and {with_test_payable(PAYABLE_SETTLEMENT)} and {MATURE_PAYMENT}''', (p['settlement_id'], timeutil.now() - PAYOUT_DELAY, timeutil.now())).fetchone()
     if not ready:
         raise conflict('payout_unavailable', 'Repasse indisponível: confira a origem e os prazos do pagamento e da sessão.')
     st = conn.execute('select status, owner_cents from owner_settlements where id=%s for update', (p['settlement_id'],)).fetchone()

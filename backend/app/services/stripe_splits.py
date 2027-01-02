@@ -37,6 +37,13 @@ HOLDS = {
 }
 
 
+def _payout_reference(session_dates: dict, cancel_date):
+    """Uma sessão ativa bloqueia; cancelamento espera a última data de referência."""
+    if session_dates['active']:
+        return None
+    return max((date for date in (session_dates['at'], cancel_date) if date is not None), default=None)
+
+
 def _compute(conn, payment: dict) -> dict:
     root = payment['reservation_id']
     chain = streamer_commissions._chain(conn, root)
@@ -74,7 +81,14 @@ def _compute(conn, payment: dict) -> dict:
     if platform < 0:
         holds.append('venda_nao_cobre')
     # Mesma espera do Pix: 24 h depois do fim da sessão, para dar tempo de abrir incidente.
-    ended = one(conn, 'select case when bool_or(ended_at is null) then null else max(ended_at) end at from game_sessions where reservation_id = any(%s)', (chain,))['at']
+    session_dates = one(conn, '''select bool_or(ended_at is null) active, max(ended_at) at
+                                  from game_sessions where reservation_id = any(%s)''', (chain,))
+    cancel_date = one(conn, '''select max(reference_at) at from (
+        select reference_at from owner_settlements where reservation_id=any(%s) and origin='late_cancel'
+        union all
+        select reference_at from streamer_commissions where reservation_id=any(%s) and origin='late_cancel'
+    ) dates''', (chain, chain))['at']
+    ended = _payout_reference(session_dates, cancel_date)
     if not ended or ended > timeutil.now() - owner_payouts.PAYOUT_DELAY:
         holds.append('aguarda_24h')
     sent = _sent_cents(conn, payment['id'])

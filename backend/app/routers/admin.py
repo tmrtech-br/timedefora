@@ -5313,15 +5313,15 @@ def owner_payouts_list(status: str = 'open', search: str = Query('', max_length=
         origin = {'real': op.FUNDED_SETTLEMENT, 'test': op.TEST_ONLY_SETTLEMENT,
                   'check': f'not {op.FUNDED_SETTLEMENT} and not {op.TEST_ONLY_SETTLEMENT}'}[view]
         rows = all_(conn, f'''
-            select po.*, u.username owner_username, u.email owner_email, g.title game, s.ended_at session_ended_at, r.code reservation_code,
+            select po.*, u.username owner_username, u.email owner_email, g.title game, (case when st.origin='late_cancel' then st.reference_at else s.ended_at end) session_ended_at, r.code reservation_code,
                    {op.COUPON_FUNDED_SETTLEMENT} platform_funded
             from owner_payouts po join users u on u.id=po.owner_user_id join owner_settlements st on st.id=po.settlement_id
-            join reservations r on r.id=st.reservation_id join games g on g.id=r.game_id join game_sessions s on s.id=st.session_id
+            join reservations r on r.id=st.reservation_id join games g on g.id=r.game_id left join game_sessions s on s.id=st.session_id
             where ({origin}) and (%s or po.status = any(%s))
               and (%s or po.status not in ('awaiting_manual','failed','scheduled')
-                   or (s.ended_at <= %s and {op.MATURE_PAYMENT}))
-              and (%s::timestamptz is null or s.ended_at >= %s)
-              and (%s::timestamptz is null or s.ended_at <= %s)
+                   or ((case when st.origin='late_cancel' then st.reference_at else s.ended_at end) <= %s and {op.MATURE_PAYMENT}))
+              and (%s::timestamptz is null or (case when st.origin='late_cancel' then st.reference_at else s.ended_at end) >= %s)
+              and (%s::timestamptz is null or (case when st.origin='late_cancel' then st.reference_at else s.ended_at end) <= %s)
               and strpos(lower(concat_ws(' ', u.username, u.email, g.title, r.code)), %s) > 0
             order by case when %s = 'paid' then po.scheduled_for end desc, po.scheduled_for, po.id limit 300''',
                     (status == 'all', statuses, view == 'check', timeutil.now() - op.PAYOUT_DELAY, timeutil.now(), start, start, end, end, needle, status))
