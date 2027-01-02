@@ -14,7 +14,8 @@ def test_repasses_aguardam_referencia_do_cancelamento(world, freeze, sem_sessao)
     streamer_user = make_user('streamer_673')
     streamer_id = UUID(streamer['id'])
     with tx() as conn:
-        conn.execute('update streamers set user_id=%s where id=%s', (streamer_user['id'], streamer_id))
+        conn.execute("update streamers set user_id=%s, linked_at=now(), linked_via='invite' where id=%s",
+                     (streamer_user['id'], streamer_id))
         for table in ('owner_settlements', 'streamer_commissions'):
             conn.execute(f"""update {table} set origin='late_cancel', reference_at=%s,
                 session_id=case when %s then null else session_id end where reservation_id=%s""",
