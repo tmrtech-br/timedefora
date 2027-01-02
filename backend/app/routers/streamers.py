@@ -13,10 +13,11 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, fi
 from ..core import security, timeutil
 from ..core.db import audit_event, tx
 from ..core.deps import Principal
-from ..core.errors import conflict, unprocessable
+from ..core.errors import AppError, conflict, unprocessable
 from ..core.money import scrub_money
 from ..core.permissions import money_visible, owner_match_visible
-from ..services import streamer_arts, streamer_commissions, streamer_email, streamer_retention, streamer_sales, streamers
+from ..services import (streamer_arts, streamer_commissions, streamer_email, streamer_fraud, streamer_partnership,
+                        streamer_retention, streamer_sales, streamers)
 from ..services.email_quota import ADDRESS
 from .admin import ADMIN, SUPER, _check_range, _report_payment_scope, router
 from .common import DeleteIn, Number, jsonable
@@ -284,6 +285,89 @@ def download_streamer_art(sid: uuid.UUID, kind: Literal['rodape', 'tela-cheia', 
                                                         'Cache-Control': 'no-store'})
 
 
+class _PartnershipIn(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    reason: str = Field(min_length=5, max_length=300, description='Texto curto que o streamer vai ler.')
+    note: str = Field(default='', max_length=2000, description='Anotação interna, só para a equipe.')
+    idempotency_key: str = Field(min_length=8, max_length=128)
+
+
+class TerminateIn(_PartnershipIn):
+    immediate: StrictBool = False
+
+
+class FraudHoldIn(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    reservation_id: uuid.UUID
+    reason: str = Field(min_length=5, max_length=500)
+    idempotency_key: str = Field(min_length=8, max_length=128)
+
+
+class FraudDecisionIn(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    decision: Literal['release', 'confirm']
+    reason: str = Field(min_length=5, max_length=500)
+    idempotency_key: str = Field(min_length=8, max_length=128)
+
+
+def _owner_action(p: Principal) -> None:
+    streamer_partnership.require_owner_level(p)
+    security.rate_limit(f'streamer-write:{p.user_id}', 15, 60)
+
+
+@router.get('/streamers/{sid}/partnership')
+def streamer_partnership_state(sid: uuid.UUID, p: Principal = Depends(ADMIN)):
+    with tx() as conn:
+        return jsonable(streamer_partnership.state(conn, sid, staff=True))
+
+
+@router.post('/streamers/{sid}/partnership/pause')
+def pause_streamer(sid: uuid.UUID, body: _PartnershipIn, p: Principal = Depends(SUPER)):
+    _owner_action(p)
+    with tx(p.user_id) as conn:
+        return jsonable(streamer_partnership.pause(conn, sid, actor=p.user_id, reason=body.reason, note=body.note,
+                                                   key=body.idempotency_key))
+
+
+@router.post('/streamers/{sid}/partnership/resume')
+def resume_streamer(sid: uuid.UUID, body: _PartnershipIn, p: Principal = Depends(SUPER)):
+    _owner_action(p)
+    with tx(p.user_id) as conn:
+        return jsonable(streamer_partnership.resume(conn, sid, actor=p.user_id, reason=body.reason, note=body.note,
+                                                    key=body.idempotency_key))
+
+
+@router.post('/streamers/{sid}/partnership/terminate')
+def terminate_streamer(sid: uuid.UUID, body: TerminateIn, p: Principal = Depends(SUPER)):
+    _owner_action(p)
+    with tx(p.user_id) as conn:
+        return jsonable(streamer_partnership.terminate(conn, sid, actor=p.user_id, reason=body.reason, note=body.note,
+                                                       immediate=body.immediate, key=body.idempotency_key))
+
+
+@router.get('/streamers/{sid}/fraud-holds')
+def streamer_fraud_holds(sid: uuid.UUID, p: Principal = Depends(SUPER)):
+    streamer_partnership.require_owner_level(p)
+    with tx() as conn:
+        return jsonable(streamer_fraud.listing(conn, sid))
+
+
+@router.post('/streamers/{sid}/fraud-holds', status_code=201)
+def open_streamer_fraud_hold(sid: uuid.UUID, body: FraudHoldIn, p: Principal = Depends(SUPER)):
+    _owner_action(p)
+    with tx(p.user_id) as conn:
+        return jsonable(streamer_fraud.open_hold(conn, sid, body.reservation_id, actor=p.user_id,
+                                                 reason=body.reason, key=body.idempotency_key))
+
+
+@router.post('/streamers/fraud-holds/{hold_id}/decision')
+def decide_streamer_fraud_hold(hold_id: uuid.UUID, body: FraudDecisionIn, p: Principal = Depends(SUPER)):
+    _owner_action(p)
+    with tx(p.user_id) as conn:
+        return jsonable(streamer_fraud.decide(conn, hold_id, actor=p.user_id, decision=body.decision,
+                                              reason=body.reason, key=body.idempotency_key))
+
+
 @router.get('/streamers/{sid}')
 def get_streamer(sid: uuid.UUID, p: Principal = Depends(ADMIN)):
     with tx(p.user_id) as conn:
@@ -323,7 +407,12 @@ def patch_streamer(sid: uuid.UUID, body: StreamerPatch, p: Principal = Depends(A
     try:
         with tx(p.user_id) as conn:
             owner_terms.lock(conn)
-            return jsonable(streamers.edit(conn, sid, data, pix, clear_pix, include_owner_match=owner_match_visible(p), stripe_token=token))
+            if 'status' in data:      # card 666: pausar e reativar é só do superadministrador
+                current = one(conn, 'select status from streamers where id=%s', (sid,))
+                if current and current['status'] != data['status']:
+                    streamer_partnership.require_owner_level(p)
+            return jsonable(streamers.edit(conn, sid, data, pix, clear_pix, include_owner_match=owner_match_visible(p),
+                                           stripe_token=token, actor=p.user_id))
     except psycopg.errors.UniqueViolation:
         raise conflict('name_taken', 'Já existe um streamer com este nome.')
 
@@ -332,7 +421,12 @@ def patch_streamer(sid: uuid.UUID, body: StreamerPatch, p: Principal = Depends(A
 def delete_streamer(sid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)):
     try:
         with tx(p.user_id) as conn:
-            return streamers.remove(conn, sid, body.reason)
+            try:
+                streamer_partnership.require_owner_level(p)
+                owner_level = True
+            except AppError:
+                owner_level = False
+            return streamers.remove(conn, sid, body.reason, owner_level=owner_level, actor=p.user_id)
     except psycopg.errors.ForeignKeyViolation:
         raise conflict('streamer_in_use', 'O streamer acabou de ter movimento. Atualize e exclua novamente para arquivar.')
 

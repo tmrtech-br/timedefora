@@ -13,7 +13,7 @@ from ..core.context import actor_ip_var
 from ..core.db import audit_event, insert, one, tx
 from ..core.deps import Principal, verified_user
 from ..core.errors import AppError, forbidden, unprocessable
-from ..services import notifications, refund_receipts, retained_values, streamer_dashboard, streamer_link, streamer_retention, streamer_terms, streamers
+from ..services import notifications, refund_receipts, retained_values, streamer_dashboard, streamer_link, streamer_partnership, streamer_retention, streamer_terms, streamers
 from .common import jsonable
 
 router = APIRouter(prefix='/streamer', tags=['streamer'])
@@ -264,3 +264,52 @@ def save_pix(body: StreamerPixIn, access: tuple[Principal, dict] = Depends(pix_a
             f'Sua chave Pix de streamer foi alterada: {description}. Se não reconhece esta alteração, contate o suporte.',
             admin_message)
         return jsonable(_pix_state(conn, p.user_id, current))
+
+
+# Card 666: sem exigir o aceite dos termos vigentes, para quem quer sair não ficar preso a uma versão nova.
+def _own_streamer(p: Principal = Depends(verified_user)) -> tuple[Principal, dict]:
+    streamer_link._require_personal(p)
+    with tx() as conn:
+        mine = streamer_link.linked(conn, p.user_id)
+    if not mine:
+        raise forbidden('Sua conta não está vinculada a um cadastro de streamer.', code='streamer_not_linked')
+    return p, mine
+
+
+class ExitIn(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+
+    reason: str = Field(default='', max_length=300)
+    idempotency_key: str = Field(min_length=8, max_length=128)
+
+
+class ExitCancelIn(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+
+    idempotency_key: str = Field(min_length=8, max_length=128)
+
+
+@router.get('/partnership')
+def partnership(access: tuple[Principal, dict] = Depends(_own_streamer)):
+    principal, mine = access
+    security.rate_limit(f'streamer-read:{principal.user_id}', 30, 60)
+    with tx() as conn:
+        return jsonable(streamer_partnership.state(conn, mine['id']))
+
+
+@router.post('/partnership/exit')
+def request_exit(body: ExitIn, access: tuple[Principal, dict] = Depends(_own_streamer)):
+    principal, mine = access
+    security.rate_limit(f'streamer-exit:{principal.user_id}', 5, 900)
+    with tx(principal.user_id) as conn:
+        return jsonable(streamer_partnership.request_exit(conn, mine['id'], actor=principal.user_id,
+                                                          reason=body.reason, key=body.idempotency_key))
+
+
+@router.post('/partnership/exit/cancel')
+def cancel_exit(body: ExitCancelIn, access: tuple[Principal, dict] = Depends(_own_streamer)):
+    principal, mine = access
+    security.rate_limit(f'streamer-exit:{principal.user_id}', 5, 900)
+    with tx(principal.user_id) as conn:
+        return jsonable(streamer_partnership.cancel_exit(conn, mine['id'], actor=principal.user_id,
+                                                         key=body.idempotency_key))
