@@ -313,11 +313,8 @@ def _count_notice(conn, streamer: dict, row: dict) -> dict:
 def _expire_pause(conn, streamer: dict, row: dict) -> dict:
     if not row['pause_until'] or timeutil.now() < row['pause_until']:
         return row
-    # Conta excluída durante a pausa: o cadastro continua pausado (LGPD), só a pausa com prazo acaba.
-    released = one(conn, """select 1 from audit_logs where action='streamer.account_released' and record_id=%s
-        and created_at>=%s limit 1""", (str(streamer['id']), row['paused_at']))
     row = _save(conn, row, state='active' if row['state'] == 'paused' else row['state'], **_NO_PAUSE)
-    if not released and streamer['status'] == 'paused':
+    if streamer['status'] == 'paused':
         update(conn, 'streamers', streamer['id'], {'status': 'active'})
         _event(conn, streamer['id'], 'pause_expired', 'A pausa chegou ao limite de 30 dias e a parceria voltou.',
                role='system')

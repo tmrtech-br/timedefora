@@ -72,11 +72,10 @@ def load(conn, r: dict) -> Facts:
     reference = r['starts_at']
     if r.get('mode') == 'queue':
         # O sistema pode antecipar a vez na fila: conta o horário informado na confirmação da compra.
-        bought = conn.execute("""select (new_data->>'starts_at')::timestamptz starts_at from audit_logs
-            where table_name='reservations' and record_id=%s and new_data->>'status'='confirmed'
-            order by id limit 1""", (str(r['id']),)).fetchone()
-        if bought and bought['starts_at']:
-            reference = max(reference, bought['starts_at'])
+        bought = conn.execute('select confirmed_starts_at from reservation_purchase_facts where reservation_id=%s',
+                              (r['id'],)).fetchone()
+        if bought:
+            reference = max(reference, bought['confirmed_starts_at'])
     purchased_at = (pay or {}).get('approved_at') or r.get('confirmed_at') or r.get('created_at')
     return Facts(pay, refundable, purchased_at, reference, used)
 

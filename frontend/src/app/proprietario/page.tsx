@@ -71,9 +71,12 @@ function OwnerPortal() {
   );
   // Card 655: proprietário sem o aceite vigente não usa o portal (vendas feitas e repasses seguem no servidor).
   if (terms.data?.is_owner && !terms.data.accepted_at) return <RestrictedPortal portal="owner" href="/proprietario/termos" />;
+  const enrolling = Boolean(terms.data && !terms.data.is_owner && !terms.data.accepted_at);
   return (
-    <section aria-labelledby="owner-title">
-      <h1 id="owner-title">{isDual ? 'Meu portal' : 'Portal do proprietário'}</h1>
+    <section className={enrolling ? 'stack terms-shell' : undefined} aria-labelledby="owner-title">
+      {enrolling
+        ? <div className="page-header"><div><h1 id="owner-title">Portal do proprietário</h1></div></div>
+        : <h1 id="owner-title">{isDual ? 'Meu portal' : 'Portal do proprietário'}</h1>}
       <ProgramTermsState state={terms}>{(t) => <>
         {!t.accepted_at && !t.is_owner && <OwnerEnrollment terms={t} onDone={() => { void terms.reload(); }} />}
         {t.is_owner && t.accepted_at && (

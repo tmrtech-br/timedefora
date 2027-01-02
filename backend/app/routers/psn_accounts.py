@@ -604,15 +604,14 @@ def change_account(account_id: uuid.UUID, body: ChangeAccount, p: Principal = De
         raise conflict('psn_operation_pending', 'Operação em recuperação. Aguarde e tente novamente.') from None
 
 
-# Card 511: quem desativou fica na auditoria. Sem registro (contas antigas ou histórico expirado) vale como equipe.
+# Card 511: quem desativou fica em psn_account_disable_proofs (card 664). Sem registro (contas antigas) vale como equipe.
 TEAM_DISABLED_MESSAGE = 'Esta conta foi desativada pela equipe. Fale com a equipe para reativar.'
 
 
 def disabled_by_team_sql(alias: str) -> str:
     """Coluna `disabled_by_team`: conta desativada cujo último pedido de desativação não foi do próprio dono."""
-    return f"""({alias}.status='disabled' and coalesce((select d.details->>'by' from audit_logs d
-                 where d.action='psn.account_disable_requested' and d.table_name='psn_accounts' and d.record_id={alias}.id::text
-                 order by d.occurred_at desc, d.id desc limit 1), 'team') <> 'owner') disabled_by_team"""
+    return f"""({alias}.status='disabled' and coalesce((select d.disabled_by from psn_account_disable_proofs d
+                 where d.psn_account_id={alias}.id), 'team') <> 'owner') disabled_by_team"""
 
 
 def reactivate_owner_account(account_id, owner_user_id: str) -> dict:

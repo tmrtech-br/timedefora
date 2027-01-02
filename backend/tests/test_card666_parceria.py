@@ -191,6 +191,17 @@ def test_historico_nao_pode_ser_alterado(world, freeze):
             conn.execute(sql, ('outro texto',) if '%s' in sql else None)
 
 
+def test_conta_excluida_durante_a_pausa_nao_volta_sozinha(world, freeze):
+    admin, streamer = _setup(world, freeze)
+    _, user = _linked(streamer)
+    assert _post(admin, streamer, 'pause').status_code == 200
+    with tx() as conn:
+        streamers.release_account(conn, user['id'], user['email'], email_verified=True)
+    freeze(at(2, 9, month=1, year=2027))
+    streamer_partnership.run()
+    assert _status(streamer) == 'paused' and _state(streamer)['state'] == 'paused'
+
+
 def _hold(api, streamer, rid, key='fraude-666-1'):
     return api.post(f"/admin/streamers/{streamer['id']}/fraud-holds",
                     json={'reservation_id': str(rid), 'reason': 'Venda com cartão de terceiro', 'idempotency_key': key})

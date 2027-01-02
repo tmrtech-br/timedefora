@@ -356,8 +356,7 @@ def _changes_holder(conn, before: dict, changed: dict) -> bool:
     receiver = stripe_readiness.resolve_streamer_user(conn, before['owner_user_id'], before['email'])
     if receiver and receiver != stripe_readiness.resolve_streamer_user(conn, after['owner_user_id'], after['email']):
         return True
-    return bool(one(conn, """select 1 from audit_logs where action='streamer.account_released' and record_id=%s
-        limit 1""", (str(before['id']),)))
+    return bool(one(conn, 'select 1 from streamer_release_proofs where streamer_id=%s', (before['id'],)))
 
 
 def edit(conn, streamer_id, data: dict, pix: tuple[str, str] | None, clear_pix: bool, *,
@@ -569,6 +568,10 @@ def release_account(conn, user_id, email: str, *, email_verified: bool) -> None:
             pix_key_type=null, destination_enc=null, destination_masked=null, pix_updated_at=null, contact='', channel_url='',
             status=case when status='active' then 'paused' else status end
         where {mine} returning id''', params)
+    # Card 666: conta excluída não volta sozinha ao fim da pausa; o cadastro segue pausado até a equipe decidir.
+    conn.execute(f'''update streamer_partnerships set paused_at=null, pause_until=null,
+            state=case when state='paused' then 'active' else state end
+        where streamer_id in (select id from streamers where {mine})''', params)
     # Card 601: nada do que a pessoa escreveu fica no cadastro que veio de candidatura, nem a candidatura dele.
     conn.execute(f"update streamers set notes='' where invite_same_email and {mine}", params)
     conn.execute('delete from streamer_applications where streamer_id = any(%(mine)s)', params)
