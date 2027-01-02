@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { Bell, Camera, Clapperboard, Gamepad2, Home, Info, LayoutGrid, Moon, Newspaper, Search, Settings, ShoppingBag, Sparkles, Trophy, Users } from 'lucide-react';
 import { ModalShell } from '@/components/ui';
+import { cooldownLabel, NOTICE_COOLDOWN_SECONDS, useCooldown } from '@/lib/useCooldown';
 import switchStyles from '@/app/configuracoes/settings.module.css';
 
 /** Jogos fictícios só para a ilustração da tela inicial. */
@@ -247,6 +248,7 @@ export default function ConsoleStateGuide({ label = 'Como deixar o console', ack
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<'rest' | 'menu'>('rest');
   const [checked, setChecked] = useState(false);
+  const remaining = useCooldown(NOTICE_COOLDOWN_SECONDS, open && Boolean(onAcknowledge));
   const isPs5 = platformCode?.toUpperCase() === 'PS5';
   const menuName = isPs5 ? 'Biblioteca de jogos' : 'Novidades';
   const steps = tab === 'rest'
@@ -261,7 +263,7 @@ export default function ConsoleStateGuide({ label = 'Como deixar o console', ack
     setChecked(false);
   }
   function confirmGuide() {
-    if (!checked) return;
+    if (!checked || remaining > 0) return;
     onAcknowledge?.(true);
     closeGuide();
   }
@@ -285,7 +287,7 @@ export default function ConsoleStateGuide({ label = 'Como deixar o console', ack
             <input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={checked}
               onChange={(e) => setChecked(e.target.checked)} />
             Li e entendi como o console deve ficar (em repouso ou no menu “{menuName}”)</label>
-          <button type="button" className="btn primary" disabled={!checked} onClick={confirmGuide}>{confirmLabel}</button>
+          <button type="button" className="btn primary" disabled={!checked || remaining > 0} onClick={confirmGuide}>{cooldownLabel(confirmLabel, remaining)}</button>
         </div>}
       </div>
     </ModalShell>}

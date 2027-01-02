@@ -49,6 +49,12 @@ type DiagState = { run: { id: string; status: string; results: { test_type: stri
 const TEST_LABEL: Record<string, string> = { discover: 'Encontrar o console', pair: 'Pareamento', psn_auth: 'Conta PSN', connection: 'Conexão',
   video_audio: 'Imagem e áudio', controls: 'Controles', heartbeat: 'Agente', latency: 'Latência' };
 const RESULT_LABEL: Record<string, string> = { passed: '✓ Aprovado', failed: '✗ Falhou', inconclusive: '◌ Inconclusivo', not_available: '— Não se aplica' };
+const HIDDEN_NA_OWNER_TESTS = new Set(['discover', 'pair', 'latency']);
+
+/** Oculta no passo 9 os cards que sempre aparecem como "não se aplica", mantendo todas as verificações reais. */
+export function visibleOwnerDiagnosticResults<T extends { test_type: string; result: string }>(results: T[]): T[] {
+  return results.filter((t) => !(HIDDEN_NA_OWNER_TESTS.has(t.test_type) && t.result === 'not_available'));
+}
 
 /** Linha de apoio da etapa em execução. */
 const TEST_SUPPORT: Record<string, string> = {
@@ -343,7 +349,7 @@ function Diagnostics({ consoleId, onValidated, hasPendingConnection = false, pla
   // Só quando o console passa a ficar validado ou um diagnóstico termina (não a cada renderização).
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (v?.validated_at) onValidated(); }, [v?.validated_at, d?.run?.finished_at]);
-  const results = d?.run && !activeRun ? d.run.results : [];
+  const results = visibleOwnerDiagnosticResults(d?.run && !activeRun ? d.run.results : []);
   return <section className="owner-test-block">
     <header>
       <span className="owner-test-icon"><ShieldCheck size={20} aria-hidden /></span>

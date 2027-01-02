@@ -1,9 +1,13 @@
+'use client';
+
 import { ListChecks, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { ModalShell } from '@/components/ui';
+import { cooldownLabel, NOTICE_COOLDOWN_SECONDS, useCooldown } from '@/lib/useCooldown';
 import styles from './PsnSecondaryAccountNotice.module.css';
 
 /** Card 505: orientação exibida antes do cadastro da conta PSN. Só informa: não valida, não grava e não bloqueia. */
 export default function PsnSecondaryAccountNotice({ onAccept, onClose }: { onAccept: () => void; onClose: () => void }) {
+  const remaining = useCooldown(NOTICE_COOLDOWN_SECONDS);
   return <ModalShell title="Antes de cadastrar a conta PSN" onClose={onClose} closeButtonClassName={`sm ${styles.close}`} allowEscape>
     <div className={styles.intro}>
       <div className={styles.cols}>
@@ -35,7 +39,7 @@ export default function PsnSecondaryAccountNotice({ onAccept, onClose }: { onAcc
           </ul>
         </section>
       </div>
-      <div className={styles.foot}><button type="button" className="btn primary" onClick={onAccept}>Entendi</button></div>
+      <div className={styles.foot}><button type="button" className="btn primary" disabled={remaining > 0} onClick={onAccept}>{cooldownLabel('Entendi', remaining)}</button></div>
     </div>
   </ModalShell>;
 }

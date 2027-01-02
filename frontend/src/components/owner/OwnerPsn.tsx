@@ -12,9 +12,29 @@ import AgentNotice from './AgentNotice';
 import PsnSecondaryAccountNotice from './PsnSecondaryAccountNotice';
 import { appLinkBlockReason } from './step2';
 import { withUnlinkHint } from '@/lib/psnRemoval';
+import { cooldownLabel, NOTICE_COOLDOWN_SECONDS, useCooldown } from '@/lib/useCooldown';
 import { BusyButton, BusyOverlay } from '@/components/busy/Busy';
 
 const PSN_STATUS: Record<string, string> = { pending: 'Login pendente', linked: 'Conectada', expired: 'Expirada', error: 'Com erro', disabled: 'Desativada' };
+
+function NewPsnAccountForm({ wizard, label, setLabel, psnConsole, setPsnConsole, playStations, busy, onSaveDraft, onSubmit }: {
+  wizard: boolean; label: string; setLabel: (value: string) => void; psnConsole: string; setPsnConsole: (value: string) => void;
+  playStations: OwnerConsole[]; busy: boolean; onSaveDraft?: () => void; onSubmit: () => void;
+}) {
+  const remaining = useCooldown(NOTICE_COOLDOWN_SECONDS);
+  return <form className="stack" onSubmit={(e) => {
+    e.preventDefault();
+    if (busy || remaining > 0) return;
+    onSubmit();
+  }}>
+    <Field label="Nome para identificar a conta" help="Um apelido para você reconhecer esta conta PSN na lista."><input required minLength={2} maxLength={80} value={label} onChange={(e) => setLabel(e.target.value)} /></Field>
+    {!wizard && <Field label="Console PlayStation" help="Console em que esta conta PSN está logada.">
+      <select required value={psnConsole} onChange={(e) => setPsnConsole(e.target.value)}>
+        <option value="">Selecione</option>{playStations.map((c) => <option key={c.id} value={c.id}>{c.name} · {c.platform_code}</option>)}</select></Field>}
+    <div className="row"><BusyButton shared busy={busy} busyLabel="Cadastrando…" type="submit" className="btn primary" disabled={busy || remaining > 0}>{cooldownLabel('Cadastrar conta PSN', remaining)}</BusyButton>
+      {onSaveDraft && <button type="button" className="btn" onClick={onSaveDraft}>Salvar rascunho</button>}</div>
+  </form>;
+}
 
 /** Contas PSN do proprietário: cadastrar, fazer o login Sony e vincular ao console (a equipe só confere o vínculo). */
 export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadConsoles, selected, setSelected, wizard = false, onSaveDraft }: {
@@ -63,23 +83,17 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
     <BusyOverlay active={connecting} level={3} title="Salvando conexão" message="Salvando a conexão do console…" stalledHref={null} stalledMessage="O pedido continua em andamento. Recarregue a página e confira antes de tentar de novo." />
     <div className="card stack">
       <div className="spread"><h2 style={{ margin: 0 }}>Contas PSN</h2>
-        <NewRecord title="Nova conta PSN" primary intro={(accept, cancel) => <PsnSecondaryAccountNotice onAccept={accept} onClose={cancel} />}>{(close) => <form className="stack" onSubmit={(e) => {
-          e.preventDefault();
-          void run(async () => {
-            const consoleId = wizard ? selected : psnConsole;
-            const created = await post<{ id: string }>('/owner/psn-accounts', { console_id: consoleId || null, label: label.trim() });
-            if (!wizard) setSelected(consoleId);
-            setLabel(''); setPsnConsole(''); reloadAccounts(); reloadConsoles(); close();
-            setWizardAccountId(created.id);   // segue direto para o assistente de vínculo
-          }, 'Conta cadastrada. Siga o assistente para vincular à Sony.');
-        }}>
-          <Field label="Nome para identificar a conta" help="Um apelido para você reconhecer esta conta PSN na lista."><input required minLength={2} maxLength={80} value={label} onChange={(e) => setLabel(e.target.value)} /></Field>
-          {!wizard && <Field label="Console PlayStation" help="Console em que esta conta PSN está logada.">
-            <select required value={psnConsole} onChange={(e) => setPsnConsole(e.target.value)}>
-              <option value="">Selecione</option>{playStations.map((c) => <option key={c.id} value={c.id}>{c.name} · {c.platform_code}</option>)}</select></Field>}
-          <div className="row"><BusyButton shared busy={busy} busyLabel="Cadastrando…" type="submit" className="btn primary" disabled={busy}>Cadastrar conta PSN</BusyButton>
-            {onSaveDraft && <button type="button" className="btn" onClick={onSaveDraft}>Salvar rascunho</button>}</div>
-        </form>}</NewRecord></div>
+        <NewRecord title="Nova conta PSN" primary intro={(accept, cancel) => <PsnSecondaryAccountNotice onAccept={accept} onClose={cancel} />}>{(close) => <NewPsnAccountForm
+          wizard={wizard} label={label} setLabel={setLabel} psnConsole={psnConsole} setPsnConsole={setPsnConsole}
+          playStations={playStations} busy={busy} onSaveDraft={onSaveDraft} onSubmit={() => {
+            void run(async () => {
+              const consoleId = wizard ? selected : psnConsole;
+              const created = await post<{ id: string }>('/owner/psn-accounts', { console_id: consoleId || null, label: label.trim() });
+              if (!wizard) setSelected(consoleId);
+              setLabel(''); setPsnConsole(''); reloadAccounts(); reloadConsoles(); close();
+              setWizardAccountId(created.id);   // segue direto para o assistente de vínculo
+            }, 'Conta cadastrada. Siga o assistente para vincular à Sony.');
+          }} />}</NewRecord></div>
       <DataTable rows={accounts} empty="Nenhuma conta PSN cadastrada."
         cols={[['Conta', (a) => a.label], ['ID PSN', (a) => a.online_id ?? '—'], ['Console', (a) => linkedTo(a.id) || '—'],
           // Card 504 x 511: "Desativada" tem coluna própria; as colunas de vínculo não repetem o estado nem o dão por concluído.
