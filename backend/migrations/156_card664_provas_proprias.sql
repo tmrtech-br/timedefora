@@ -36,7 +36,7 @@ lock table public.audit_logs in share row exclusive mode;
 
 -- Gravação no banco: a API anterior continua alimentando os registros durante a publicação.
 create function public.card664_record_event() returns trigger
-language plpgsql security definer set search_path = pg_catalog, public as $$
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 begin
   if new.action = 'psn.account_disable_requested' and new.table_name = 'psn_accounts' then
     insert into public.psn_account_disable_proofs as p (psn_account_id, disabled_by, requested_at)
@@ -63,7 +63,7 @@ create trigger card664_record_event after insert on public.audit_logs
 
 -- Só a primeira confirmação fica: é o horário informado na compra.
 create function public.card664_record_purchase() returns trigger
-language plpgsql security definer set search_path = pg_catalog, public as $$
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 begin
   insert into public.reservation_purchase_facts (reservation_id, confirmed_starts_at)
     values (new.id, new.starts_at)
@@ -74,17 +74,31 @@ create trigger card664_record_purchase after insert or update on public.reservat
   for each row when (new.status = 'confirmed')
   execute function public.card664_record_purchase();
 
+-- Fatos gravados uma única vez não mudam; a exclusão em cascata continua permitida.
+create function public.card664_keep_fact() returns trigger
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
+begin
+  raise exception '% não aceita alteração', tg_table_name;
+end $$;
+create trigger card664_keep_fact before update on public.reservation_purchase_facts
+  for each row execute function public.card664_keep_fact();
+create trigger card664_keep_fact before update on public.streamer_release_proofs
+  for each row execute function public.card664_keep_fact();
+
+revoke all on function public.card664_keep_fact() from public;
 revoke all on function public.card664_record_event() from public;
 revoke all on function public.card664_record_purchase() from public;
 
 -- Histórico, com o mesmo critério das consultas anteriores. Pode ser repetido.
 -- backfill:begin
-insert into public.psn_account_disable_proofs (psn_account_id, disabled_by, requested_at)
+insert into public.psn_account_disable_proofs as p (psn_account_id, disabled_by, requested_at)
   select distinct on (a.id) a.id, case when d.details ->> 'by' = 'owner' then 'owner' else 'team' end, d.occurred_at
     from public.audit_logs d join public.psn_accounts a on a.id::text = d.record_id
    where d.action = 'psn.account_disable_requested' and d.table_name = 'psn_accounts'
    order by a.id, d.occurred_at desc, d.id desc
-  on conflict (psn_account_id) do nothing;
+  on conflict (psn_account_id) do update
+    set disabled_by = excluded.disabled_by, requested_at = excluded.requested_at
+    where excluded.requested_at > p.requested_at;
 
 insert into public.reservation_purchase_facts (reservation_id, confirmed_starts_at)
   select distinct on (r.id) r.id, (d.new_data ->> 'starts_at')::timestamptz
@@ -106,5 +120,5 @@ update public.stripe_accounts a set activated_at = e.at
          where table_name = 'stripe_accounts' and action = 'payment.stripe_status_changed'
            and details ->> 'to' = 'active'
          group by record_id) e
- where e.record_id = a.user_id::text and a.activated_at is null;
+ where e.record_id = a.user_id::text and (a.activated_at is null or a.activated_at < e.at);
 -- backfill:end
