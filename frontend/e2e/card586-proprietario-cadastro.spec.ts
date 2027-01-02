@@ -2,7 +2,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { ACCOUNT, CONSOLE, mock, open, tab } from './helpers/card504';
+import { continueOwnerRegistration } from './helpers/ownerActions';
 import { assertNotProduction } from './helpers/env';
+
+function futureDay(offsetDays: number) {
+  const base = new Date(Date.now() + offsetDays * 86_400_000);
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Fortaleza',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(base);
+  const y = parts.find((p) => p.type === 'year')!.value;
+  const m = parts.find((p) => p.type === 'month')!.value;
+  const d = parts.find((p) => p.type === 'day')!.value;
+  return { br: `${d}/${m}/${y}`, iso: (hourUtc: string) => `${y}-${m}-${d}T${hourUtc}:00:00Z` };
+}
 
 // Card 586: portal do proprietário (/proprietario#cadastro). API 100% simulada.
 test.beforeEach(() => assertNotProduction('card586-proprietario-cadastro'));
@@ -48,7 +63,10 @@ async function confirmGuide(page: Page, triggerLabel: string, confirmLabel: stri
   const dialog = page.getByRole('dialog', { name: 'Como o console deve ficar' });
   await expect(dialog).toBeVisible();
   await dialog.getByRole('switch', { name: /Li e entendi/ }).check();
-  await dialog.getByRole('button', { name: confirmLabel }).click();
+  // Cooldown de 5 s ao abrir o guia torna o timeout padrão de 5 s justo.
+  const confirm = dialog.getByRole('button', { name: confirmLabel, exact: true });
+  await expect(confirm).toBeEnabled({ timeout: 10_000 });
+  await confirm.click();
   await expect(dialog).toBeHidden();
 }
 
@@ -113,7 +131,13 @@ test('Item 2A: verificação de senha (PsAppLinkWizard e PixDialog) exibe loadin
     return r.fulfill({ json: null });
   });
 
-  await open(page);
+  await page.goto('/proprietario#cadastro');
+  // Sem Pix configurado, o aviso do recebimento abre ao entrar em Cadastro; fechar mantém na lista.
+  const payoutModal = page.getByRole('dialog', { name: 'Configure o recebimento primeiro' });
+  await expect(payoutModal).toBeVisible();
+  await payoutModal.getByRole('button', { name: 'Fechar', exact: true }).click();
+  await expect(payoutModal).toBeHidden();
+  await continueOwnerRegistration(page);
   // Abre o assistente PSN -> etapa PlayStation App -> Vincular PlayStation App -> passo senha
   await page.getByRole('button', { name: /Ações da conta Conta Teste/ }).click();
   await page.getByRole('menuitem', { name: /Ver vínculo|Continuar vínculo|Vincular conta/ }).click();
@@ -167,6 +191,8 @@ test('Item 2B: jogos vinculados exibe loading ao carregar, gira e bloqueia cliqu
       resolve();
     };
   });
+  const start = futureDay(2);
+  const end = futureDay(4);
   let hasAssignment = false;
 
   await mock(page, { draftStep: 3, setup: { connection: true, psn: true, games: true } });
@@ -184,7 +210,7 @@ test('Item 2B: jogos vinculados exibe loading ao carregar, gira e bloqueia cliqu
     return route.fulfill({
       json: {
         games: [],
-        assignments: hasAssignment ? [{ id: 'w1', title: 'Astro Bot', starts_at: '2026-12-28T13:00:00Z', ends_at: '2026-12-30T13:00:00Z', status: 'active', game_status: 'published' }] : [],
+        assignments: hasAssignment ? [{ id: 'w1', title: 'Astro Bot', starts_at: start.iso('13'), ends_at: end.iso('13'), status: 'active', game_status: 'published' }] : [],
         drafts: [],
         owned_games: [{ id: 'g1', title: 'Astro Bot', status: 'published' }],
         inventory: {
@@ -221,9 +247,9 @@ test('Item 2B: jogos vinculados exibe loading ao carregar, gira e bloqueia cliqu
 
   // Adicionar período do jogo: clique duplo no mesmo frame -> 1 POST + spinner
   await page.getByRole('combobox', { name: /^Jogo/ }).selectOption('g1');
-  await page.getByRole('group', { name: 'Disponível de' }).locator('input[placeholder]').fill('28/12/2026');
+  await page.getByRole('group', { name: 'Disponível de' }).locator('input[placeholder]').fill(start.br);
   await page.getByLabel('Hora · Disponível de').fill('10:00');
-  await page.getByRole('group', { name: 'Até' }).locator('input[placeholder]').fill('30/12/2026');
+  await page.getByRole('group', { name: 'Até' }).locator('input[placeholder]').fill(end.br);
   await page.getByLabel('Hora · Até').fill('10:00');
   const addWindow = page.getByRole('button', { name: /Adicionar período do jogo|Adicionando/ });
   await expect(addWindow).toBeEnabled();
@@ -262,8 +288,10 @@ test('Itens 3 e 4: Detectar jogo exige Entendi próprio e reinicia ao alterar jo
     { game_id: 'g1', title: 'Astro Bot', slug: 'astro-bot', steps: [], images: {}, updated_at: null, title_id: null, title_name: null, settle_seconds: null, evidence_png: null, detected_at: null },
     { game_id: 'g2', title: 'Gran Turismo 7', slug: 'gt7', steps: [], images: {}, updated_at: null, title_id: null, title_name: null, settle_seconds: null, evidence_png: null, detected_at: null },
   ];
+  const start = futureDay(2);
+  const end = futureDay(4);
   const assignments = [
-    { id: 'a1', title: 'Astro Bot', starts_at: '2026-12-28T13:00:00Z', ends_at: '2026-12-30T13:00:00Z', status: 'active', game_status: 'published' },
+    { id: 'a1', title: 'Astro Bot', starts_at: start.iso('13'), ends_at: end.iso('13'), status: 'active', game_status: 'published' },
   ];
 
   await mock(page, {
@@ -299,7 +327,7 @@ test('Itens 3 e 4: Detectar jogo exige Entendi próprio e reinicia ao alterar jo
   });
   await page.route(`**/api/owner/consoles/${CONSOLE}/games`, async (r) => {
     if (r.request().method() === 'POST') {
-      assignments.push({ id: 'a3', title: 'Spider-Man 2', starts_at: '2026-12-28T13:00:00Z', ends_at: '2026-12-30T13:00:00Z', status: 'active', game_status: 'published' });
+      assignments.push({ id: 'a3', title: 'Spider-Man 2', starts_at: start.iso('14'), ends_at: end.iso('14'), status: 'active', game_status: 'published' });
       gamesList.push({ game_id: 'g3', title: 'Spider-Man 2', slug: 'sm2', steps: [], images: {}, updated_at: null, title_id: null, title_name: null, settle_seconds: null, evidence_png: null, detected_at: null });
       return r.fulfill({ json: { id: 'a3' } });
     }
@@ -372,9 +400,9 @@ test('Itens 3 e 4: Detectar jogo exige Entendi próprio e reinicia ao alterar jo
   await expect(page.locator('fieldset.launch-games')).not.toHaveAttribute('disabled', '');
   await tab(page, 'Jogos vinculados').click();
   await page.getByRole('combobox', { name: /^Jogo/ }).selectOption('g3');
-  await page.getByRole('group', { name: 'Disponível de' }).locator('input[placeholder]').fill('28/12/2026');
+  await page.getByRole('group', { name: 'Disponível de' }).locator('input[placeholder]').fill(start.br);
   await page.getByLabel('Hora · Disponível de').fill('11:00');
-  await page.getByRole('group', { name: 'Até' }).locator('input[placeholder]').fill('30/12/2026');
+  await page.getByRole('group', { name: 'Até' }).locator('input[placeholder]').fill(end.br);
   await page.getByLabel('Hora · Até').fill('11:00');
   await page.getByRole('button', { name: 'Adicionar período do jogo' }).click();
   await expect(page.getByText('Período adicionado.')).toBeVisible();

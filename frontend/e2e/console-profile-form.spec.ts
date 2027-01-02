@@ -70,6 +70,9 @@ test('proprietário: dois nomes obrigatórios, espaços, limite e controle sem e
   const send = card.getByRole('button', { name: 'Enviar perfil para aprovação' });
   await expect(display).toHaveAttribute('required', '');
   await expect(online).toHaveAttribute('required', '');
+  // O Online ID já vem sugerido da conta PSN vinculada; limpamos para validar a obrigatoriedade dos dois campos.
+  await expect(online).toHaveValue('OnlineTeste');
+  await online.fill('');
   await send.click();
   await expect(card.getByText('Preencha este campo.', { exact: true })).toHaveCount(2);
   for (const input of [display, online]) {

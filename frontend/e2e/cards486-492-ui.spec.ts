@@ -97,7 +97,7 @@ for (const vp of VIEWPORTS) {
 
     test('487 código 2FA usa o campo padrão', async ({ page }) => {
       await open(page, '/admin/parametros');
-      await page.getByRole('button', { name: /Conta de pagamentos e recebimentos/ }).click();
+      await page.getByRole('button', { name: /Pagamentos e recebimentos/ }).click();
       await page.getByLabel(/^Access Token/i).fill('TOKEN-FICTICIO');
       await page.getByRole('button', { name: /etapa 2 de 2/i }).click();
       const box = page.getByLabel('Etapa 2: Confirmação em duas etapas e motivo');
